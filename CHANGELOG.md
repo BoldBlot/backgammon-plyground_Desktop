@@ -2,7 +2,36 @@
 
 The bracket is the Android version this one was last brought up to date with.
 
-## 0.2.1 (A0.8.8) — not released yet
+## 0.3.0 (A0.9.0) — not released yet
+
+Brought up to date with Android 0.9.0 (builds 72 to 81), and the second round of comments. Includes 0.2.1, which was not released.
+
+From Android 0.8.9 to 0.9.0:
+
+- **Licence:** GNU Affero General Public License, version 3 or later (was GPL v3 or later). GNU Backgammon's code stays GPL v3 or later.
+- **PureTD in matches:** the search picks each side's moves by match-winning chance, not money equity. The match equity table is Kazaross XG2. A take that leaves a free redouble is valued as such, and a free double is never shown behind No double.
+- **Searches by played-out games** for match play (Preferences, Analysis: Match play), with a progress card at the bottom of the window. Past a time limit it offers to keep waiting or stop; a stopped search is marked incomplete. New opponent: New Best (experimental).
+- **New installations** start with the compact 4L network and played-out games for matches. Existing settings are kept.
+- **The engine speed test** also times the game searches and recommends match settings.
+- **Training:** a missed double shown in training waits for Continue before the dice are rolled. The mark works while a mistake's card shows. The computer's roll shows before its move is worked out.
+- **Faster:** the computer's cube check takes the 2-ply shortcut, Grandmaster's search is reused by its analysis, and bear-offs inside the bear-off table stay at 1-ply.
+- **Imports:** .xg files with eXtreme Gammon's analysis (Analyze, Restore original analysis puts it back after Analyze again). Several match files at once. Games that can't be replayed are left out and listed. In .mat files, "Cannot Move" and "Losses N points" are read.
+- **Quiz:** neutral answers (Preferences, Quiz: "A neutral answer is"), trend labels (Improved, Same, Worse, Well done), and the verdict and trend as chips.
+- **Analyze Position: your decision.** Set up | Your decision under the board: enter either side's play by clicks or drags, or the cube decision, and "Double offered". The analysis searches your play as deeply as the best.
+- **My positions:** plays set by hand (played, my answer) are searched as deeply as the best; whole cube answers (No double, Double/take, Double/pass).
+- **Pictures:** the decision made is tinted by its error level; the footer names the network and boldblot.com.
+- **Move list:** a line where the shallower plays start.
+- **Error report:** lists every setting; also in About.
+
+Desktop only:
+
+- **Help, Check for updates** reads a small file on boldblot.com and says whether a newer desktop version is out. It fetches only that file and sends nothing about you.
+- **Light or dark:** View, Theme (or Preferences, Display, Colours): as the system, Light or Dark. The menu bar and its menus follow it, with unavailable items grey; before, on desktops with a dark system theme (Cinnamon, GNOME) the menus took the system's colours and unavailable items looked like the rest.
+- **Paste and the command line:** text with one position in it (an XGID anywhere in it) opens Analyze Position, from Ctrl+V, from a command-line argument, or from a second copy of the app.
+- **Menus:** Analyze now and Stop analysis work in Analyze Position (they were greyed out). In a review, Analyze has Restore original analysis for matches from .xg files.
+- **File, Import matches** takes several files at once, .mat or .xg; dropped files and files handed to the app work the same way.
+
+## 0.2.1 (A0.8.8) — not released; came out as part of 0.3.0
 
 Brought up to date with Android 0.8.8, and the first round of comments on 0.2.0.
 

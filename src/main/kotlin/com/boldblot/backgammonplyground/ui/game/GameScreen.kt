@@ -480,7 +480,12 @@ private fun GameCommands(
     RegisterCommand(Cmd.DOUBLE, enabled = preRoll && g.mayDouble(m.rules, m.score)) { double() }
     RegisterCommand(Cmd.UNDO, enabled = moving && st.steps.isNotEmpty()) { vm.undo() }
     RegisterCommand(Cmd.HINT, enabled = canHint) { vm.hint() }
-    RegisterCommand(Cmd.MARK, enabled = viewing != null || myDecision, checked = if (viewing != null) viewing in g.marked else st.marking) { vm.toggleMark() }
+    // With a mistake's card, the mark goes on the decision the card is about.
+    val cardDecision = if (viewing == null) st.feedbackDecision else null
+    RegisterCommand(
+        Cmd.MARK, enabled = viewing != null || cardDecision != null || myDecision,
+        checked = when { viewing != null -> viewing in g.marked; cardDecision != null -> cardDecision in g.marked; else -> st.marking },
+    ) { vm.toggleMark() }
     RegisterCommand(Cmd.MAX_BEAROFF, enabled = inPlay || st.maxBearOff, checked = st.maxBearOff) { vm.toggleMaxBearOff() }
     RegisterCommand(
         Cmd.KEEP_ROLLING, enabled = st.keepRolling || (inPlay && Scoring.mayDouble(m.rules, g.cube, Player.HUMAN, m.score, g.crawford)), checked = st.keepRolling,
@@ -1086,9 +1091,11 @@ private fun Actions(st: GameUiState, m: MatchState, vm: GameViewModel, vertical:
         else -> false
     }
     val markChip: @Composable () -> Unit = {
-        // Looking at an earlier position, the blot marks that one.
+        // Looking at an earlier position, the blot marks that one; with a mistake's card, the decision it is about.
+        val cardDecision = if (viewing == null) st.feedbackDecision else null
         com.boldblot.backgammonplyground.ui.components.MarkChip(
-            on = if (viewing != null) viewing in g.marked else st.marking, enabled = viewing != null || myDecision, onClick = vm::toggleMark,
+            on = when { viewing != null -> viewing in g.marked; cardDecision != null -> cardDecision in g.marked; else -> st.marking },
+            enabled = viewing != null || cardDecision != null || myDecision, onClick = vm::toggleMark,
         )
     }
     // Arrows to the positions of earlier turns: in the same place whatever else changes (Preferences → Display can turn them off).

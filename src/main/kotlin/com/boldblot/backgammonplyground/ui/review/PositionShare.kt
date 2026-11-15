@@ -207,7 +207,7 @@ object PositionShare {
     data class ScoreCheckers(val human: Int, val humanRim: Int, val cpu: Int, val cpuRim: Int)
 
     /** One row of the analysis under a shared board: a play or cube action, its equity and its error. */
-    data class Line(val text: String, val equity: Float, val diff: Float, val severity: Severity, val played: Boolean)
+    data class Line(val text: String, val equity: Float, val diff: Float, val severity: Severity, val played: Boolean, val tag: String? = null)
 
     /** Puts [text] on the clipboard. */
     fun text(text: String) {
@@ -243,17 +243,21 @@ object PositionShare {
     /**
      * The analysis for a shared picture: the five best plays of [checker] (and the one played, [playedIndex],
      * if it is not among them), or else the cube actions of [cube] ([response]: take / pass, otherwise the
-     * doubler's). [playedKind] marks the cube action taken. Empty without an analysis.
+     * doubler's). [playedKind] marks the cube action taken; with [playedAnswer] (Analyze Position's whole cube
+     * decision, "Double, take") the row of that answer is marked, at the level of the whole decision's error.
+     * Empty without an analysis.
      */
     fun analysisLines(
         board: Board, player: Int, checker: CheckerAnalysis?, cube: CubeEval?, response: Boolean, beavers: Boolean,
-        playedIndex: Int?, playedKind: DecisionKind?, factor: Float,
+        playedIndex: Int?, playedKind: DecisionKind?, factor: Float, playedAnswer: DecisionKind? = null,
+        /** Another play to list even past the top five (it is marked in a second set of lines, see [marked]). */
+        alsoIndex: Int? = null,
     ): List<Line> {
         fun line(text: String, equity: Float, best: Float, played: Boolean) =
             Line(text, equity, equity - best, XgRules.severity((best - equity) * factor), played)
         val a = checker
         if (a != null && a.candidates.isNotEmpty()) {
-            val shown = (a.candidates.indices.take(5) + listOfNotNull(playedIndex).filter { it >= 5 && it < a.candidates.size }).distinct()
+            val shown = (a.candidates.indices.take(5) + listOfNotNull(playedIndex, alsoIndex).filter { it >= 5 && it < a.candidates.size }).distinct().sorted()
             return shown.map { i ->
                 val c = a.candidates[i]
                 line("${i + 1}. ${MoveNotation.format(board, player, c.move)}", c.equity, a.bestEquity, i == playedIndex)
@@ -271,11 +275,45 @@ object PositionShare {
         }
         val best = maxOf(e.noDouble, DecisionMath.afterDouble(e, beavers))
         val doubled = playedKind == DecisionKind.DOUBLE
-        return listOf(
+        val takeRow = if (doubled && playedAnswer != null) playedAnswer == DecisionKind.TAKE else e.doubleTake <= e.doublePass
+        val lines = listOf(
             line("No double", e.noDouble, best, playedKind == DecisionKind.NO_DOUBLE),
-            line("Double, take", e.doubleTake, best, doubled && e.doubleTake <= e.doublePass),
-            line("Double, pass", e.doublePass, best, doubled && e.doubleTake > e.doublePass),
+            line("Double, take", e.doubleTake, best, doubled && takeRow),
+            line("Double, pass", e.doublePass, best, doubled && !takeRow),
         )
+        if (!doubled || playedAnswer == null) return lines
+        val whole = (DecisionMath.doubleError(e, doubled = true, beavers = beavers) + DecisionMath.takeError(e, playedAnswer, beavers)) * factor
+        return lines.map { if (it.played) it.copy(severity = XgRules.severity(whole)) else it }
+    }
+
+    /**
+     * The analysis lines of saved position [p] with two decisions marked, each with its own tag: what was played in
+     * the game ([played], "played") and my answer ([mine], "my answer"); a row that is both carries both tags.
+     */
+    fun marked(
+        p: com.boldblot.backgammonplyground.core.StudyPosition, a: com.boldblot.backgammonplyground.core.PositionAnalysis,
+        played: com.boldblot.backgammonplyground.core.MyAnswer?, mine: com.boldblot.backgammonplyground.core.MyAnswer?,
+    ): List<Line> {
+        fun index(ans: com.boldblot.backgammonplyground.core.MyAnswer?): Int? {
+            val m = ans?.move ?: return null
+            val target = p.board.applyMove(Player.HUMAN, m)
+            return a.checker?.candidates?.indexOfFirst { p.board.applyMove(Player.HUMAN, it.move) == target }?.takeIf { it >= 0 }
+        }
+        val factor = XgRules.errorFactor(p.setup.matchLength)
+        fun lines(ans: com.boldblot.backgammonplyground.core.MyAnswer?, also: Int?) = analysisLines(
+            p.board, Player.HUMAN, a.checker, a.cube, response = p.doubled, beavers = p.beavers,
+            playedIndex = index(ans), playedKind = ans?.cube, factor = factor, playedAnswer = ans?.expect, alsoIndex = also,
+        )
+        val first = lines(played, index(mine))
+        val second = lines(mine, index(played))
+        return first.zip(second) { x, y ->
+            when {
+                x.played && y.played -> x.copy(tag = "played, my answer")
+                x.played -> x.copy(tag = "played")
+                y.played -> y.copy(tag = "my answer")
+                else -> x
+            }
+        }
     }
 
     private fun rgb(r: Int, g: Int, b: Int) = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
@@ -297,8 +335,10 @@ object PositionShare {
         val small = text * 0.7f
         val row = text * 1.45f
         val top = pad + row
-        val label = analysisLabel?.takeIf { lines.isNotEmpty() }
-        val below = (if (lines.isNotEmpty()) pad + row * lines.size else 0f) + (if (label != null) small * 1.6f else 0f) +
+        val label = analysisLabel?.takeIf { lines.isNotEmpty() }?.let(::netLabel)
+        // The footer: "Analysis: …" with boldblot.com at its right end (pictures with an analysis).
+        val footer = lines.isNotEmpty()
+        val below = (if (lines.isNotEmpty()) pad + row * lines.size else 0f) + (if (footer) small * 1.6f else 0f) +
             (if (xgid != null) small * 2 else 0f) + pad / 2
         val h = (top + board.height + below).toInt()
         val surface = Surface.makeRasterN32Premul(w, h)
@@ -319,18 +359,20 @@ object PositionShare {
         var y = top + board.height + pad + text
         for (l in lines) {
             if (l.played) {
-                c.drawRect(Rect(pad / 2, y - text * 1.05f, w - pad / 2, y + text * 0.4f), paint(rgb(0xEC, 0xEF, 0xF6)))
+                // The decision made: a tint of its error level's colour, and the level in its tag.
+                c.drawRect(Rect(pad / 2, y - text * 1.05f, w - pad / 2, y + text * 0.4f), paint(tint(Quality.color(l.severity, false).toArgb())))
             }
-            c.string(l.text + if (l.played) "   ($playedTag)" else "", pad, y, if (l.played) bold else sans, paint(dark))
+            c.string(l.text + if (l.played) "   (${l.tag ?: playedTag} · ${l.severity.label})" else "", pad, y, if (l.played) bold else sans, paint(dark))
             c.string(eq(l.equity), w - pad - text * 5.5f, y, mono, paint(dark), alignRight = true)
             if (l.diff < -0.0005f) {
                 c.string(err(l.diff, unit), w - pad, y, mono, paint(Quality.color(l.severity, false).toArgb()), alignRight = true)
             }
             y += row
         }
-        if (label != null) {
+        if (footer) {
             y += small * 0.1f
-            c.string("Analysis: $label", pad, y, smallSans, paint(grey))
+            if (label != null) c.string("Analysis: $label", pad, y, smallSans, paint(grey))
+            c.string(SITE, w - pad, y, smallSans, paint(grey), alignRight = true)
             y += small * 1.6f
         }
         if (xgid != null) {
@@ -338,6 +380,23 @@ object PositionShare {
             c.string(xgid, pad, y, smallMono, paint(grey))
         }
         return surface.makeImageSnapshot()
+    }
+
+    /** The site named at the foot of a picture with an analysis. */
+    const val SITE = "boldblot.com"
+
+    /**
+     * An analysis label as a shared picture prints it: PureTD's network named either way, "PureTD 5L 3-ply"
+     * for the wide network (recorded as plain "PureTD") beside "PureTD 4L 3-ply" for the compact one.
+     */
+    fun netLabel(label: String): String = PLAIN_PURETD.replace(label, "PureTD 5L")
+
+    private val PLAIN_PURETD = Regex("""^PureTD(?! 4L\b)(?=\s|,|$)""")
+
+    /** [argb] lightened most of the way to white: the background of the decision made. */
+    private fun tint(argb: Int): Int {
+        fun mix(c: Int) = c + ((255 - c) * 0.82f).toInt()
+        return rgb(mix((argb shr 16) and 0xFF), mix((argb shr 8) and 0xFF), mix(argb and 0xFF))
     }
 
     /**

@@ -1,5 +1,9 @@
 package com.boldblot.backgammonplyground.ui.positions
 
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.ui.graphics.Color
+import com.boldblot.backgammonplyground.data.QuizVerdict
+import com.boldblot.backgammonplyground.engine.Waiting
 import com.boldblot.backgammonplyground.ui.components.ChipGapH
 import com.boldblot.backgammonplyground.ui.components.ChipGapV
 import androidx.compose.runtime.key
@@ -55,6 +59,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -82,6 +87,7 @@ import com.boldblot.backgammonplyground.core.Labels
 import com.boldblot.backgammonplyground.core.Move
 import com.boldblot.backgammonplyground.ui.components.LabelFilterButton
 import com.boldblot.backgammonplyground.ui.components.LabelTags
+import com.boldblot.backgammonplyground.ui.components.trendStyle
 import com.boldblot.backgammonplyground.ui.components.scrollbar
 import com.boldblot.backgammonplyground.ui.components.LabelsDialog
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -134,6 +140,7 @@ import com.boldblot.backgammonplyground.core.DecisionKind
 import com.boldblot.backgammonplyground.core.MoveGenerator
 import com.boldblot.backgammonplyground.core.MoveNotation
 import com.boldblot.backgammonplyground.core.MyAnswer
+import com.boldblot.backgammonplyground.core.PositionIds
 import com.boldblot.backgammonplyground.core.Player
 import com.boldblot.backgammonplyground.core.Severity
 import com.boldblot.backgammonplyground.core.StudyPosition
@@ -310,9 +317,9 @@ fun PositionsBrowser(app: PlyGroundApp, shell: com.boldblot.backgammonplyground.
         }
     }
     analyzingFolder?.let { c ->
-        ReanalyzeDialog(folderSettings, gameNumber = null, onDismiss = { analyzingFolder = null }, onStart = { r ->
+        ReanalyzeDialog(folderSettings, gameNumber = null, onDismiss = { analyzingFolder = null }, match = true, onStart = { r ->
             analyzingFolder = null
-            FolderAnalysis.start(app, c.id, c.name, r.engine, r.checker, Depth(r.cubePlies))
+            FolderAnalysis.start(app, c.id, c.name, r.engine, r.checker, r.cube)
         })
     }
     if (newCategory) {
@@ -623,8 +630,8 @@ fun CategoryPositionsScreen(
 internal fun PositionRow(
     p: SavedPosition, settings: Settings,
     selected: Boolean = false,
-    /** In a quiz's results: whether the last answer to it was right (a green check or a red X on the right). */
-    quizAnswer: Boolean? = null,
+    /** In a quiz's results: the verdict on the last answer to it (a green check, a grey dash or a red X on the right). */
+    quizAnswer: QuizVerdict? = null,
     /** A press on the row, with whether Ctrl and Shift are held. */
     onPress: (ctrl: Boolean, shift: Boolean) -> Unit = { _, _ -> },
     /** A double click. */
@@ -651,18 +658,19 @@ internal fun PositionRow(
                 LabelTags(settings.visible(p.labels), Modifier.padding(top = 2.dp))
                 p.entity.lastRight?.let {
                     Text(
-                        "Last quiz: " + (p.lastAnswer?.let { a -> "${answerText(sp, a)} · " } ?: "") + if (it) "right" else "missed",
-                        style = MaterialTheme.typography.labelSmall, color = if (it) ArrowColors.best else MaterialTheme.colorScheme.error,
+                        "Last quiz: " + (p.lastAnswer?.let { a -> "${answerText(sp, a)} · " } ?: "") + lastQuizText(p),
+                        style = MaterialTheme.typography.labelSmall, color = verdictColor(lastVerdict(p)),
                     )
                 }
-                if (p.entity.quizRight + p.entity.quizWrong > 0) {
+                if (p.entity.quizRight + p.entity.quizWrong + p.entity.quizNeutral > 0) {
                     Text("Quiz: ${quizCountText(p)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            quizAnswer?.let { right ->
+            quizAnswer?.let { v ->
                 Icon(
-                    if (right) Icons.Default.Check else Icons.Default.Close, if (right) "Right" else "Missed",
-                    Modifier.padding(start = 6.dp).size(28.dp), tint = if (right) ArrowColors.best else MaterialTheme.colorScheme.error,
+                    when (v) { QuizVerdict.RIGHT -> Icons.Default.Check; QuizVerdict.NEUTRAL -> Icons.Default.Remove; QuizVerdict.WRONG -> Icons.Default.Close },
+                    when (v) { QuizVerdict.RIGHT -> "Right"; QuizVerdict.NEUTRAL -> "Neutral"; QuizVerdict.WRONG -> "Missed" },
+                    Modifier.padding(start = 6.dp).size(28.dp), tint = verdictColor(v),
                 )
             }
         }
@@ -698,21 +706,42 @@ fun PositionDetailScreen(app: PlyGroundApp, id: Long, onBack: () -> Unit) {
         scope.launch {
             val s = app.settings.settings.first()
             runCatching {
-                if (r == null) analyzePosition(app, cur.position, s)
-                else analyzePosition(app, cur.position, r.engine, r.checker, Depth(r.cubePlies))
+                if (r == null) analyzePosition(app, cur.position, s, Waiting.ANALYSIS, keep = keepMoves(cur))
+                else analyzePosition(app, cur.position, r.engine, r.checker, r.cube, Waiting.ANALYSIS, keep = keepMoves(cur))
             }
                 .onSuccess { app.positions.setAnalysis(cur.id, it); refresh++ }
                 .onFailure { showMessage("Analysis failed: ${it.message}") }
             analyzing = false
         }
     }
+    // The play marked (played in the game, else my answer) is the one selected, its arrows on the board.
+    LaunchedEffect(p?.analysis, p?.played, p?.answer) {
+        val cur = p ?: return@LaunchedEffect
+        val ch = cur.analysis?.checker ?: return@LaunchedEffect
+        val m = cur.played?.move ?: cur.answer?.move ?: return@LaunchedEffect
+        val target = cur.position.board.applyMove(Player.HUMAN, m)
+        ch.candidates.indexOfFirst { cur.position.board.applyMove(Player.HUMAN, it.move) == target }.takeIf { it >= 0 }?.let { selected = it }
+    }
+    /** A play just set (played or my answer) that the analysis has not searched as deeply as the best: analyze again with it. */
+    fun deepen(ans: MyAnswer?) {
+        val cur = p ?: return
+        val m = ans?.move ?: return
+        val ch = cur.analysis?.checker ?: return
+        // [p] holds the answer just saved, so the new analysis keeps both plays.
+        if (ch.candidates.isNotEmpty() && !searchedDeeply(cur.position, ch, m) && !analyzing) analyze()
+    }
     // A position saved without analysis (an import) is analyzed when opened.
     LaunchedEffect(p?.id, p?.analysis == null) { if (p != null && p?.analysis == null && !analyzing) analyze() }
     RegisterCommand(Cmd.ANALYZE_AGAIN, enabled = p != null && !analyzing) { reanalyzing = true }
     run {
         val cur = p ?: return
+        // What was played in the game and my answer, each marked at its error level.
         ShareCommands(
-            cur.position, cur.analysis, answerIndex = null, answerCube = null, capture = capture,
+            PositionIds.toXgid(cur.position.setup.copy(doubled = cur.position.doubled)),
+            com.boldblot.backgammonplyground.ui.review.PositionShare.title(cur.position, com.boldblot.backgammonplyground.ui.components.LocalScoreAway.current),
+            cur.analysis?.let { com.boldblot.backgammonplyground.ui.review.PositionShare.marked(cur.position, it, cur.played, cur.answer) }.orEmpty(),
+            capture,
+            analysisLabel = cur.analysis?.let { a -> a.label.ifBlank { a.checker?.label ?: a.cube?.label ?: "" } }?.ifBlank { null },
             noAnalysis = {
                 showMessage("Analyzing the position; save it again when it is done.")
                 if (!analyzing) analyze()
@@ -751,14 +780,14 @@ fun PositionDetailScreen(app: PlyGroundApp, id: Long, onBack: () -> Unit) {
                     TextButton(onClick = { settingPlayed = true }) { Text(if (cur.played == null) "Set" else "Change") }
                 }
                 cur.answer?.let { Text("★ My answer: ${answerText(sp, it)}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp)) }
-                cur.entity.lastRight?.let { right ->
+                cur.entity.lastRight?.let {
                     Text(
-                        "Last quiz answer: " + (cur.lastAnswer?.let { answerWithError(sp, a, it, LocalErrorUnit.current) + " · " } ?: "") + if (right) "right" else "missed",
-                        style = MaterialTheme.typography.bodyMedium, color = if (right) ArrowColors.best else MaterialTheme.colorScheme.error,
+                        "Last quiz answer: " + (cur.lastAnswer?.let { answerWithError(sp, a, it, LocalErrorUnit.current) + " · " } ?: "") + lastQuizText(cur),
+                        style = MaterialTheme.typography.bodyMedium, color = verdictColor(lastVerdict(cur)),
                         modifier = Modifier.padding(top = 2.dp),
                     )
                 }
-                if (cur.entity.quizRight + cur.entity.quizWrong > 0) {
+                if (cur.entity.quizRight + cur.entity.quizWrong + cur.entity.quizNeutral > 0) {
                     Text("Quiz answers: ${quizCountText(cur)}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 // Chips on one line (they wrap to a second row only with a very large font).
@@ -827,7 +856,7 @@ fun PositionDetailScreen(app: PlyGroundApp, id: Long, onBack: () -> Unit) {
                             checkIndex = mine?.takeIf { it >= 0 }, playedLabel = "played",
                         )
                     }
-                    a?.cube != null -> CubeTable(a.cube, if (sp.doubled) DecisionKind.TAKE else null, factorOf(sp), sp.beavers, mine = cur.answer?.cube, played = cur.played?.cube, colors = colors, rollerHuman = !sp.doubled)
+                    a?.cube != null -> CubeTable(a.cube, if (sp.doubled) DecisionKind.TAKE else null, factorOf(sp), sp.beavers, mine = cur.answer?.cube, played = cur.played?.cube, colors = colors, rollerHuman = !sp.doubled, mineAnswer = cur.answer?.expect, playedAnswer = cur.played?.expect)
                 }
             }
             BoardAndPanel(panelRight = settings.railRight, board = { m -> board(m) }) {
@@ -845,7 +874,7 @@ fun PositionDetailScreen(app: PlyGroundApp, id: Long, onBack: () -> Unit) {
         if (answering && a != null) {
             AnswerDialog(sp, a.checker, cur.answer, onDismiss = { answering = false }) { ans ->
                 answering = false
-                scope.launch { app.positions.setAnswer(cur.id, ans); refresh++ }
+                scope.launch { app.positions.setAnswer(cur.id, ans); p = app.positions.position(cur.id); refresh++; deepen(ans) }
             }
         }
         if (settingPlayed) {
@@ -855,7 +884,7 @@ fun PositionDetailScreen(app: PlyGroundApp, id: Long, onBack: () -> Unit) {
                 clearLabel = "Not known",
             ) { ans ->
                 settingPlayed = false
-                scope.launch { app.positions.setPlayed(cur.id, ans); refresh++ }
+                scope.launch { app.positions.setPlayed(cur.id, ans); p = app.positions.position(cur.id); refresh++; deepen(ans) }
             }
         }
         if (puttingBack) {
@@ -880,7 +909,7 @@ fun PositionDetailScreen(app: PlyGroundApp, id: Long, onBack: () -> Unit) {
             }
         }
         if (reanalyzing) {
-            ReanalyzeDialog(settings, gameNumber = null, onDismiss = { reanalyzing = false }, onStart = { reanalyzing = false; analyze(it) })
+            ReanalyzeDialog(settings, gameNumber = null, onDismiss = { reanalyzing = false }, match = (p?.position?.ctx()?.matchLength ?: 0) > 0, onStart = { reanalyzing = false; analyze(it) })
         }
         if (removing) {
             AlertDialog(
@@ -932,7 +961,7 @@ private fun AnswerDialog(
         listed + MoveGenerator.legalMoves(p.board, Player.HUMAN, dice.d1, dice.d2).filter { seen.add(p.board.applyMove(Player.HUMAN, it)) }
     }
     var pickedMove by remember { mutableStateOf(current?.move) }
-    var pickedCube by remember { mutableStateOf(current?.cube) }
+    var pickedCube by remember { mutableStateOf(current?.takeIf { it.cube != null }) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
@@ -953,10 +982,11 @@ private fun AnswerDialog(
                         }
                     }
                 } else {
-                    cubeActions(p).forEach { k ->
+                    // The whole decision when on roll (No double, Double/take, Double/pass), as in Analyze Position.
+                    cubeAnswerChoices(p).forEach { k ->
                         Row(Modifier.fillMaxWidth().clickable { pickedCube = k }, verticalAlignment = Alignment.CenterVertically) {
                             RadioButton(selected = pickedCube == k, onClick = { pickedCube = k })
-                            Text(cubeLabel(k))
+                            Text(answerText(p, k))
                         }
                     }
                 }
@@ -964,7 +994,7 @@ private fun AnswerDialog(
         },
         confirmButton = {
             TextButton(
-                onClick = { onSet(if (p.dice != null) pickedMove?.let { MyAnswer(move = it) } else pickedCube?.let { MyAnswer(cube = it) }) },
+                onClick = { onSet(if (p.dice != null) pickedMove?.let { MyAnswer(move = it) } else pickedCube) },
                 enabled = pickedMove != null || pickedCube != null,
             ) { Text("Set") }
         },
@@ -1111,7 +1141,7 @@ private fun QuizSummary(st: QuizState, vm: QuizViewModel, onBack: () -> Unit, on
             "${st.total} position${if (st.total == 1) "" else "s"}, ${st.answered} answer${if (st.answered == 1) "" else "s"}" +
                 if (st.stoppedEarly) " (finished early)." else ".",
         )
-        Text("Right: ${st.right} of ${st.answered}")
+        Text("Right: ${st.right} of ${st.answered}" + if (st.neutral > 0) " · neutral: ${st.neutral} · missed: ${st.answered - st.right - st.neutral}" else "")
         if (st.answered > 0) Text("Average error: ${errWithUnit(st.totalError.toDouble() / st.answered, LocalErrorUnit.current)}")
         val manual = st.deleted - st.learned
         // The Learned chip always moves a position to Learned; the balance threshold may delete it instead (Settings).
@@ -1131,7 +1161,7 @@ private fun QuizSummary(st: QuizState, vm: QuizViewModel, onBack: () -> Unit, on
         val cards = st.history.reversed().distinctBy { it.position.id }.reversed().filter { !it.result.deleted && it.result.removed == null }
         if (cards.isNotEmpty()) {
             Text("Positions in this quiz", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
-            cards.forEach { c -> PositionRow(c.position, st.settings, quizAnswer = c.result.right, onPress = { _, _ -> onOpen(c.position.id) }, onOpen = {}) }
+            cards.forEach { c -> PositionRow(c.position, st.settings, quizAnswer = c.result.verdict, onPress = { _, _ -> onOpen(c.position.id) }, onOpen = {}) }
         }
         // The positions that went to Learned in this quiz: tap one to put it back in My positions.
         val learned = st.history.reversed().distinctBy { it.position.id }.reversed()
@@ -1139,7 +1169,7 @@ private fun QuizSummary(st: QuizState, vm: QuizViewModel, onBack: () -> Unit, on
         if (learned.isNotEmpty()) {
             Text("Learned", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
             Text("Click one to put it back in My positions.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            learned.forEach { c -> PositionRow(c.position, st.settings, quizAnswer = c.result.right, onPress = { _, _ -> puttingBack = c.position.id }, onOpen = {}) }
+            learned.forEach { c -> PositionRow(c.position, st.settings, quizAnswer = c.result.verdict, onPress = { _, _ -> puttingBack = c.position.id }, onOpen = {}) }
         }
     }
 }
@@ -1260,7 +1290,7 @@ private fun QuizContent(st: QuizState, vm: QuizViewModel) {
             )
         }
         Text(
-            "${st.queue.size - if (r != null) 1 else 0} left · right ${st.right} of ${st.answered}",
+            "${st.queue.size - if (r != null) 1 else 0} left · right ${st.right} of ${st.answered}" + if (st.neutral > 0) " · neutral ${st.neutral}" else "",
             style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp),
         )
     }
@@ -1299,17 +1329,23 @@ private fun QuizResultCard(st: QuizState, sp: SavedPosition, r: QuizResult, vm: 
     ShareCommands(p, r.analysis, answerIndex, r.cube, capture)
     Card(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    if (r.right) "Right" else "Not this time", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
-                    color = if (r.right) ArrowColors.best else MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f),
-                )
-                if (!r.deleted && r.removed == null) IconButton(onClick = { filing = true }) { Icon(Icons.Default.Folder, "Move to folder") }
-                if (!readOnly && !r.deleted && r.removed == null) IconButton(onClick = vm::deleteCurrent) { Icon(Icons.Default.Delete, "Delete from My positions") }
-                if (!readOnly) Button(onClick = vm::next) { Text("Next") }
+            // The verdict, then the actions and Next. The verdict takes what is left after them, so it never squeezes Next.
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) {
+                    QuizChip(
+                        when (r.verdict) { QuizVerdict.RIGHT -> "Right"; QuizVerdict.NEUTRAL -> "Neutral"; QuizVerdict.WRONG -> "Wrong" },
+                        verdictChipColor(r.verdict), bold = true,
+                    )
+                }
+                val icon = Modifier.size(40.dp)
+                if (!r.deleted && r.removed == null) IconButton(onClick = { filing = true }, icon) { Icon(Icons.Default.Folder, "Move to folder") }
+                if (!readOnly && !r.deleted && r.removed == null) IconButton(onClick = vm::deleteCurrent, icon) { Icon(Icons.Default.Delete, "Delete from My positions") }
+                if (!readOnly) Button(onClick = vm::next, Modifier.padding(start = 4.dp), contentPadding = PaddingValues(horizontal = 18.dp)) { Text("Next", maxLines = 1, softWrap = false) }
             }
-            if (!readOnly && r.removed == null && (!r.deleted || r.learnedByHand)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(ChipGapH)) {
+            // The trend against the last answer to this position (or the original play), then Learned and Favourite.
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(ChipGapH), verticalArrangement = Arrangement.spacedBy(ChipGapV), itemVerticalAlignment = Alignment.CenterVertically) {
+                r.trend?.let { t -> com.boldblot.backgammonplyground.ui.components.trendStyle(t.name)?.let { (sign, colour) -> QuizChip(sign + t.title, colour) } }
+                if (!readOnly && r.removed == null && (!r.deleted || r.learnedByHand)) {
                     FilterChip(
                         selected = r.learnedByHand, onClick = { if (r.learnedByHand) puttingBack = true else vm.toggleLearned() }, enabled = !r.favourite,
                         leadingIcon = { Icon(Icons.Default.TaskAlt, null, Modifier.size(18.dp)) },
@@ -1385,7 +1421,7 @@ private fun QuizResultCard(st: QuizState, sp: SavedPosition, r: QuizResult, vm: 
                     Text("Analyze again")
                 }
             }
-            if (asking) ReanalyzeDialog(st.settings, gameNumber = null, onDismiss = { asking = false }, onStart = { asking = false; vm.reanalyze(it) })
+            if (asking) ReanalyzeDialog(st.settings, gameNumber = null, onDismiss = { asking = false }, match = p.ctx().matchLength > 0, onStart = { asking = false; vm.reanalyze(it) })
             r.analysis.cube?.let { CubeTable(it, if (p.doubled) DecisionKind.TAKE else null, factorOf(p), p.beavers, colors = boardColorsFor(st.settings), rollerHuman = !p.doubled) }
             r.analysis.checker?.let { c ->
                 ReviewViewChips(st.view, true, vm::setView, null, Modifier.fillMaxWidth())
@@ -1407,4 +1443,44 @@ private fun ContextText(
 ) {
     val (before, score, after) = contextParts(p)
     com.boldblot.backgammonplyground.ui.components.ScoreText(before, score, after, colors, style = style, maxLines = maxLines, matchLength = p.setup.matchLength)
+}
+
+/** The verdict on the last quiz answer to [p] (answered at least once). */
+internal fun lastVerdict(p: SavedPosition): QuizVerdict =
+    if (p.entity.lastRight == true) QuizVerdict.RIGHT else if (p.entity.lastNeutral) QuizVerdict.NEUTRAL else QuizVerdict.WRONG
+
+internal fun lastQuizText(p: SavedPosition): String = when (lastVerdict(p)) {
+    QuizVerdict.RIGHT -> "right"
+    QuizVerdict.NEUTRAL -> "neutral"
+    QuizVerdict.WRONG -> "missed"
+}
+
+/** Green for a right answer, yellow for a neutral one, red for a missed one. */
+@Composable
+internal fun verdictColor(v: QuizVerdict): Color = when (v) {
+    QuizVerdict.RIGHT -> ArrowColors.best
+    QuizVerdict.NEUTRAL -> NEUTRAL_YELLOW
+    QuizVerdict.WRONG -> MaterialTheme.colorScheme.error
+}
+
+private val NEUTRAL_YELLOW = Color(0xFFE6B800)
+
+/** The verdict chip's colour: as the trend chips, green, yellow or red. */
+private fun verdictChipColor(v: QuizVerdict): Color = when (v) {
+    QuizVerdict.RIGHT -> Color(0xFF2ECC71)
+    QuizVerdict.NEUTRAL -> Color(0xFFF1C40F)
+    QuizVerdict.WRONG -> Color(0xFFFF6B6B)
+}
+
+/** A coloured chip on the quiz result, as tall as the Learned and Favourite chips. */
+@Composable
+private fun QuizChip(text: String, colour: Color, bold: Boolean = false) {
+    Surface(shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp), color = colour) {
+        Box(Modifier.heightIn(min = 32.dp).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+            Text(
+                text, style = MaterialTheme.typography.labelLarge, fontWeight = if (bold) FontWeight.Bold else null,
+                color = Color.Black, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
+        }
+    }
 }

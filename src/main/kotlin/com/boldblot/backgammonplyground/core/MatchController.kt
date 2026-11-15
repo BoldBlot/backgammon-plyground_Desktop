@@ -38,6 +38,9 @@ data class AnalysisSettings(
     val none: Boolean = false,
     /** XG plies with which autofinish plays the human's side (no noise). */
     val autoPlies: Int = 1,
+    /** Autofinish's depths as [Depth] codes, when they are more than plies (a [GameSearch] in matches); null = [autoPlies]. */
+    val autoChecker: Int? = null,
+    val autoCube: Int? = null,
     /**
      * The quick cube check (a [Depth] code; 0 = off): when the human rolls and this shallower analysis
      * finds doubling a blunder, it stands in for the analysis at [cubePlies].
@@ -124,6 +127,9 @@ class MatchController(
     fun analyzeChecker(board: Board, ctx: CubeContext, d: Dice, played: Move?, plies: Int = settings.plies): CheckerAnalysis {
         val r = engine.rankMoves(board, ctx, d.d1, d.d2, plies, played)
         val all = r.candidates
+        // What the analysis records: the depth for this kind of game, or what a stopped search reached.
+        @Suppress("NAME_SHADOWING")
+        val plies = all.firstOrNull()?.plies?.takeIf { it >= Depth.INCOMPLETE } ?: Depth.resolve(plies, ctx.matchLength > 0)
         if (all.isEmpty()) {
             return CheckerAnalysis(emptyList(), -1, 0f, 0f, 0f, legalMoves = 0, plies = plies, engine = engine.name.ifEmpty { null })
         }
@@ -212,6 +218,12 @@ class MatchController(
     /** Cube analysis from the point of view of the player on roll (the potential doubler), at [plies]. */
     fun analyzeCube(m: MatchState, plies: Int = settings.cubePlies): CubeEval = engine.cubeDecision(m.game.board, m.ctx(), plies)
 
+    /** The analysis of the computer's own cube decision before its roll, with [CubeShortcut]. */
+    private fun cpuCubeAnalysis(m: MatchState): CubeEval =
+        // The computer's own view may already be the full analysis (same engine and depth): free, and kept.
+        engine.cachedCube(m.game.board, m.ctx(), settings.cubePlies)
+            ?: CubeShortcut.cubeDecision(engine, m.game.board, m.ctx(), settings.cubePlies, DecisionKind.NO_DOUBLE)
+
     /**
      * The analysis of the human's cube decision when they roll: the quick check's ([AnalysisSettings.quickCubePlies])
      * when it is shallower than the cube depth and finds doubling a blunder (or the game hopeless either way, so
@@ -279,19 +291,32 @@ class MatchController(
      * decision is analyzed and recorded first.
      */
     fun humanRoll(m: MatchState, hinted: Boolean = false, auto: Boolean = false): Pair<MatchState, Feedback?> {
+        val (state, feedback) = humanNoDouble(m, hinted, auto)
+        return rollDice(state) to feedback
+    }
+
+    /**
+     * The human chooses to roll: the no-double decision is recorded (when there is one to analyze),
+     * but the dice are not rolled yet; [rollForHuman] rolls them. A missed double shown to the player
+     * waits for Continue between the two.
+     */
+    fun humanNoDouble(m: MatchState, hinted: Boolean = false, auto: Boolean = false): Pair<MatchState, Feedback?> {
         require(m.game.phase == Phase.PRE_ROLL && m.game.turn == Player.HUMAN)
-        var state = m
-        var feedback: Feedback? = null
         val how = humanAnalysis(auto)
         if (how != Analysis.NONE && m.game.mayDouble(m.rules, m.score)) {
             val eval = if (how == Analysis.NOW) rollCubeEval(m) else cubeAnalysis(m, how)
             if (eval == null || eval.cubeAvailable) {
                 val rec = recordDoubleDecision(m, doubled = false, eval = eval, hinted = hinted).later(how)
-                state = state.copy(game = state.game.record(rec))
-                feedback = feedbackFor(m, rec)
+                return m.copy(game = m.game.record(rec)) to feedbackFor(m, rec)
             }
         }
-        return rollDice(state) to feedback
+        return m to null
+    }
+
+    /** Rolls the human's dice, after [humanNoDouble]. */
+    fun rollForHuman(m: MatchState): MatchState {
+        require(m.game.phase == Phase.PRE_ROLL && m.game.turn == Player.HUMAN)
+        return rollDice(m)
     }
 
     /**
@@ -372,6 +397,9 @@ class MatchController(
         return m.copy(game = next) to accepted
     }
 
+    /** The cube depth for winning chances: played-out games add nothing to them, so the plies before the games. */
+    private fun chancesDepth(m: MatchState): Int = Depth.of(Depth.resolve(settings.cubePlies, m.ctx().matchLength > 0)).plain.code
+
     /** The computer's gammon and backgammon chances while the human is to act. */
     private fun cpuWinningChances(m: MatchState): Pair<Float, Float> {
         val g = m.game
@@ -381,10 +409,10 @@ class MatchController(
             val best = engine.rankMoves(g.board, m.ctx(), d.d1, d.d2, settings.plies, null).candidates.firstOrNull()
             if (best != null) return best.probs[3] to best.probs[4]
             // No legal move: the computer is next on roll in the same position.
-            val p = engine.cubeDecision(g.board, m.ctx(Player.CPU), settings.cubePlies).probs
+            val p = engine.cubeDecision(g.board, m.ctx(Player.CPU), chancesDepth(m)).probs
             return p[1] to p[2]
         }
-        val p = engine.cubeDecision(g.board, m.ctx(Player.HUMAN), settings.cubePlies).probs
+        val p = engine.cubeDecision(g.board, m.ctx(Player.HUMAN), chancesDepth(m)).probs
         return p[3] to p[4]
     }
 
@@ -422,12 +450,12 @@ class MatchController(
     /** Autofinish: the human's checker play, the engine's best at [AnalysisSettings.autoPlies] (deeper looks: moves within 0.04). */
     fun autoMove(m: MatchState): Move {
         val d = requireNotNull(m.game.dice)
-        val depth = if (settings.autoPlies <= 1) Depth(1) else Depth(settings.autoPlies, MoveFilter.NARROW)
-        return engine.rankMoves(m.game.board, m.ctx(), d.d1, d.d2, depth.code, null).candidates.firstOrNull()?.move ?: Move.NONE
+        val depth = settings.autoChecker ?: (if (settings.autoPlies <= 1) Depth(1) else Depth(settings.autoPlies, MoveFilter.NARROW)).code
+        return engine.rankMoves(m.game.board, m.ctx(), d.d1, d.d2, depth, null).candidates.firstOrNull()?.move ?: Move.NONE
     }
 
     /** Autofinish: the engine's cube view for the human (as doubler before the roll, or as taker). */
-    fun autoCube(m: MatchState): CubeEval = engine.cubeDecision(m.game.board, m.ctx(), Depth(settings.autoPlies.coerceAtLeast(1)).code)
+    fun autoCube(m: MatchState): CubeEval = engine.cubeDecision(m.game.board, m.ctx(), settings.autoCube ?: Depth(settings.autoPlies.coerceAtLeast(1)).code)
 
     /** Ranked candidate plays for the human's current roll (the hint). */
     /** The best of [moves] (legal for the dice) at [plies], by the resulting position; null if none is legal. */
@@ -472,7 +500,9 @@ class MatchController(
                 if (g.mayDouble(m.rules, m.score)) {
                     val view = cpuCubeView(m)
                     val how = cpuAnalysis
-                    val analysis = cubeAnalysis(m, how) ?: if (cpuLight) analyzeCube(m, LIGHT_PLIES) else null
+                    // A clear decision at 2-ply is not searched deeper (as in the background analysis).
+                    val analysis = (if (how == Analysis.NOW) cpuCubeAnalysis(m) else cubeAnalysis(m, how))
+                        ?: if (cpuLight) analyzeCube(m, LIGHT_PLIES) else null
                     val doubles = mistakeMaker(m)?.double(view, factor(m)) ?: view.shouldDouble
                     if (view.cubeAvailable && doubles) {
                         val rec = recordDoubleDecision(m, doubled = true, eval = analysis, hinted = false).rated().later(how)

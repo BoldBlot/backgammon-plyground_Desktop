@@ -65,5 +65,6 @@ Backgammon PlyGround is made by [Bold Blot](https://boldblot.com). It stands on 
 
 ## Licence
 
-Free software under the GNU General Public License, version 3 or later: see [LICENSE](LICENSE). The parts above keep their own
+Free software under the GNU Affero General Public License, version 3 or later: see [LICENSE](LICENSE). The GNU Backgammon code
+included stays under the GNU GPL v3 or later and is combined with the rest as section 13 of both licences allows. The parts above keep their own
 licences.

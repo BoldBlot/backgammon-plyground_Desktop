@@ -5,6 +5,7 @@ import com.boldblot.backgammonplyground.core.CubeContext
 import com.boldblot.backgammonplyground.core.CubeEval
 import com.boldblot.backgammonplyground.core.CubeView
 import com.boldblot.backgammonplyground.core.Depth
+import com.boldblot.backgammonplyground.core.GameSearch
 import com.boldblot.backgammonplyground.core.MatchCube
 import com.boldblot.backgammonplyground.core.MatchEquityTable
 import com.boldblot.backgammonplyground.core.Player
@@ -17,7 +18,7 @@ import com.boldblot.backgammonplyground.core.moneyJanowski
  * 1-4 and, for checker play, the root filter (moves within a 1-ply equity window of the best go to
  * the full depth). Money cube decisions come from the cube-aware search with PureTD's cubeful
  * network; match cube decisions from the cube-aware match search ([MatchCubeSearch]: our match
- * Janowski and our own match equity table at its leaves), or that Janowski alone at 1-ply. The checker search, levels and luck are [SearchEngine]'s.
+ * Janowski and the Kazaross XG2 match equity table at its leaves), or that Janowski alone at 1-ply. The checker search, levels and luck are [SearchEngine]'s.
  */
 class PureTdEngine(
     private val handle: Long,
@@ -25,7 +26,57 @@ class PureTdEngine(
     /** What an analysis records as its engine: "PureTD" for the wide net, "PureTD 4L" for the compact one. */
     private val netName: String = com.boldblot.backgammonplyground.core.EngineKind.PURETD.label,
 ) : SearchEngine() {
+    /**
+     * In matches, each side picks its moves inside the search by its match-winning chance (true), or by money
+     * equity as up to 0.8.8 (false: for benchmarks only).
+     */
+    internal var matchAwareSearch: Boolean = true
+
     override val name: String get() = netName
+
+    /** Worker threads for the played-out games ([GameSearch]), and what each does first (its priority); set by [EngineService]. */
+    @Volatile var gameThreads: Int = Runtime.getRuntime().availableProcessors()
+    @Volatile var workerInit: (() -> Unit)? = null
+
+    private val games by lazy { GamesSearch(handle) }
+
+    override fun requestStop() = PureTdNative.nativeSetStop(handle, true)
+    override fun clearStop() = PureTdNative.nativeSetStop(handle, false)
+
+    override fun playsGames(ctx: CubeContext): Boolean = ctx.matchLength > 0 && matchAwareSearch
+
+    /** The cube for [player] as the games count it: 0 centred, 1 its own, 2 the opponent's. */
+    private fun cubeOwner(ctx: CubeContext, player: Int) = when (view(ctx, player)) { CubeView.CENTRED -> 0; CubeView.MINE -> 1; CubeView.THEIRS -> 2 }
+
+    override fun gameValues(ctx: CubeContext, posts: List<Board>, search: GameSearch): Pair<List<Float>, Int>? {
+        val me = ctx.onRoll
+        val r = games.posts(
+            posts.map { state(it, me, 1) }, away(ctx, me), away(ctx, Player.other(me)), ctx.crawford, cubeOwner(ctx, me), ctx.cube.value,
+            search.games, search.turns, gameThreads, monitor, workerInit,
+        ) ?: return null
+        return r.first.map { it.toFloat() } to r.second
+    }
+
+    /**
+     * No double ([nd]) when the double is free: with the opponent within the cube of the match a loss costs
+     * [ctx].onRoll the match at this cube already, so doubling is never worse than waiting, and a little better
+     * (the game may end, or the market go, before the next turn). A search values waiting as doubling a turn
+     * later, level with Double/take ([dt]), and its noise can put it above; this keeps it [FREE_DOUBLE_EDGE] below.
+     */
+    private fun freeDoubleCap(ctx: CubeContext, nd: Double, dt: Double): Double =
+        if (ctx.matchLength > 0 && !ctx.crawford && away(ctx, Player.other(ctx.onRoll)) <= ctx.cube.value) minOf(nd, dt - FREE_DOUBLE_EDGE) else nd
+
+    override fun gamesCube(board: Board, ctx: CubeContext, search: GameSearch, base: CubeEval): Pair<CubeEval, Boolean>? {
+        if (!base.cubeAvailable) return null
+        val margin = minOf(kotlin.math.abs(base.afterDouble - base.noDouble), kotlin.math.abs(base.doubleTake - base.doublePass))
+        if (margin > GameSearch.CUBE_CLEAR) return null
+        val me = ctx.onRoll
+        val r = games.cube(
+            state(board, me, 0), away(ctx, me), away(ctx, Player.other(me)), ctx.crawford, cubeOwner(ctx, me), ctx.cube.value,
+            search.games, search.turns, gameThreads, monitor, workerInit,
+        ) ?: return null
+        return evalOf(freeDoubleCap(ctx, r.nd, r.dt), r.dt, base.doublePass.toDouble(), true, base.probs).copy(spread = r.spread.toFloat()) to (r.played == r.games)
+    }
 
 
     /**
@@ -36,7 +87,7 @@ class PureTdEngine(
      */
     @Volatile var cubefulCheckers: Boolean = false
 
-    override val rankingMode: Any? get() = cubefulCheckers
+    override val rankingMode: Any? get() = cubefulCheckers to matchAwareSearch
 
     // ---- positions ------------------------------------------------------------------------------
 
@@ -54,17 +105,17 @@ class PureTdEngine(
     }
 
     /** Probabilities for [mover] of positions right after its move (the opponent to roll). */
-    private fun postProbs(mover: Int, boards: List<Board>, plies: Int): List<List<Float>> {
+    private fun postProbs(mover: Int, boards: List<Board>, plies: Int, weights: FloatArray?): List<List<Float>> {
         if (boards.isEmpty()) return emptyList()
         val s = IntArray(29 * boards.size)
         boards.forEachIndexed { k, b -> state(b, mover, 1, s, 29 * k) }
-        val r = PureTdNative.nativePostProbs(handle, s, plies) ?: error("PureTD evaluation failed")
+        val r = PureTdNative.nativePostProbs(handle, s, plies, weights) ?: error("PureTD evaluation failed")
         return List(boards.size) { k -> List(5) { r[5 * k + it] } }
     }
 
     /** Pre-roll probabilities for the player on roll. */
-    private fun preProbs(board: Board, onRoll: Int, plies: Int): List<Float> {
-        val r = PureTdNative.nativePostProbs(handle, state(board, onRoll, 0), plies) ?: error("PureTD evaluation failed")
+    private fun preProbs(board: Board, onRoll: Int, plies: Int, weights: FloatArray?): List<Float> {
+        val r = PureTdNative.nativePostProbs(handle, state(board, onRoll, 0), plies, weights) ?: error("PureTD evaluation failed")
         return invertProbs(List(5) { r[it] })
     }
 
@@ -75,6 +126,24 @@ class PureTdEngine(
     }
 
     private fun away(ctx: CubeContext, player: Int) = ctx.matchLength - ctx.score[player]
+
+    /**
+     * Weights of a side's 5 probabilities (win, gammon, backgammon, lose gammon, lose backgammon) in its
+     * match-winning chance, for [white] then the other side: what each side maximizes when it picks its
+     * move inside the search. Null for money games (the search then uses money equity).
+     */
+    internal fun matchWeights(ctx: CubeContext, white: Int): FloatArray? {
+        if (ctx.matchLength == 0 || !matchAwareSearch) return null
+        val v = ctx.cube.value
+        fun side(me: Int): List<Float> {
+            val a = away(ctx, me); val b = away(ctx, Player.other(me))
+            fun after(won: Int, lost: Int) = met.after(a, b, ctx.crawford, won, lost)
+            val l1 = after(0, v); val lg = after(0, 2 * v); val lb = after(0, 3 * v)
+            val w1 = after(v, 0); val wg = after(2 * v, 0); val wb = after(3 * v, 0)
+            return listOf(w1 - l1, wg - w1, wb - wg, lg - l1, lb - lg).map { it.toFloat() }
+        }
+        return (side(white) + side(Player.other(white))).toFloatArray()
+    }
 
     /** Cubeful equity (normalized, EMG in matches) for the mover of [post], from its probabilities. */
     private fun postEquity(post: Board, ctx: CubeContext, p: List<Float>): Float {
@@ -97,9 +166,19 @@ class PureTdEngine(
 
     // ---- checker play ---------------------------------------------------------------------------
 
+    /**
+     * Both sides bearing off with a checker off each: PureTD's bear-off table gives exact winning chances at 1-ply (no
+     * gammons left), so the best play is found there. Not with the cubeful network (money cubeful checker play).
+     */
+    override fun exactAtOnePly(ctx: CubeContext, posts: List<Board>): Boolean =
+        !(cubefulCheckers && ctx.matchLength == 0) && hasBearoff &&
+            posts.all { b -> (0..1).all { p -> b.allHome(p) && b.off(p) > 0 } }
+
+    private val hasBearoff: Boolean by lazy { PureTdNative.nativeHasBearoff(handle) }
+
     override fun evaluate(board: Board, ctx: CubeContext, posts: List<Board>, plies: Int): List<PostEval> {
         if (cubefulCheckers && ctx.matchLength == 0) return posts.map { cubefulPost(it, ctx, plies) }
-        val probs = postProbs(ctx.onRoll, posts, plies)
+        val probs = postProbs(ctx.onRoll, posts, plies, matchWeights(ctx, ctx.onRoll))
         return posts.indices.map { PostEval(postEquity(posts[it], ctx, probs[it]), probs[it]) }
     }
 
@@ -108,7 +187,7 @@ class PureTdEngine(
         val mover = ctx.onRoll
         val opp = Player.other(mover)
         if (post.off(mover) == 15) {
-            val probs = postProbs(mover, listOf(post), 1)[0]
+            val probs = postProbs(mover, listOf(post), 1, null)[0]
             return PostEval(postEquity(post, ctx, probs), probs)
         }
         val owner = view(ctx, opp)
@@ -141,11 +220,12 @@ class PureTdEngine(
         } else {
             // Deeper than 1-ply: the cube-aware search, with cube decisions at every node of the tree.
             val search = if (depth >= 2) matchSearch(board, ctx, depth) else null
-            probs = search?.probs() ?: preProbs(board, me, depth)
+            probs = search?.probs() ?: preProbs(board, me, depth, matchWeights(ctx, me))
             val mc = MatchCube(met, probs, away(ctx, me), away(ctx, Player.other(me)), ctx.crawford, cubeLife(board))
             val (a, b, c) = search?.root(owner, v) ?: mc.decision(owner, v)
-            nd = mc.toEmg(a, v); dt = mc.toEmg(b, v); dp = mc.toEmg(c, v)
+            dt = mc.toEmg(b, v); dp = mc.toEmg(c, v)
             available = mc.canDoubleNow(owner, v)
+            nd = mc.toEmg(a, v).let { if (available) freeDoubleCap(ctx, it, dt) else it }
         }
         return evalOf(nd, dt, dp, available, probs)
     }
@@ -154,7 +234,7 @@ class PureTdEngine(
     private fun matchSearch(board: Board, ctx: CubeContext, depth: Int): MatchCubeSearch {
         val me = ctx.onRoll
         val levels = depth - 1
-        val tree = PureTdNative.nativeCubeTree(handle, state(board, me, 0), levels) ?: error("PureTD cube search failed")
+        val tree = PureTdNative.nativeCubeTree(handle, state(board, me, 0), levels, matchWeights(ctx, me)) ?: error("PureTD cube search failed")
         return MatchCubeSearch(met, tree, levels, away(ctx, me), away(ctx, Player.other(me)), ctx.crawford)
     }
 
@@ -172,5 +252,10 @@ class PureTdEngine(
             me[24] = r[o + 24]; them[24] = r[o + 25]
             if (player == Player.HUMAN) Board.fromSides(me, them) else Board.fromSides(them, me)
         }.toSet()
+    }
+
+    companion object {
+        /** How far (normalized equity) No double is kept below Double/take when the double is free. */
+        const val FREE_DOUBLE_EDGE = 0.001
     }
 }

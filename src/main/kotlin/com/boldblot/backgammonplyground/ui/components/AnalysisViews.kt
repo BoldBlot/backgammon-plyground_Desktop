@@ -4,7 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.runtime.remember
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
+import com.boldblot.backgammonplyground.ui.theme.isDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -42,6 +43,7 @@ import com.boldblot.backgammonplyground.core.CheckerAnalysis
 import com.boldblot.backgammonplyground.core.CubeEval
 import com.boldblot.backgammonplyground.core.DecisionMath
 import com.boldblot.backgammonplyground.core.DecisionKind
+import com.boldblot.backgammonplyground.core.Depth
 import com.boldblot.backgammonplyground.core.MoveNotation
 import com.boldblot.backgammonplyground.core.Severity
 import com.boldblot.backgammonplyground.core.XgRules
@@ -56,6 +58,9 @@ fun fmt(v: Double, digits: Int = 1): String = String.format(Locale.US, "%.${digi
 
 /** The unit errors are shown in (Preferences → Display), provided at the top of the app. */
 val LocalErrorUnit = staticCompositionLocalOf { ErrorUnit.EQ }
+
+/** Cube decisions from played-out games show a small ± that opens their standard error (Settings → Analysis). */
+val LocalCubeSpread = staticCompositionLocalOf { false }
 
 /** Match scores as "2-away, 3-away" instead of the score and the match length (Preferences → Display). */
 val LocalScoreAway = staticCompositionLocalOf { false }
@@ -83,7 +88,7 @@ fun errWithUnit(v: Double, unit: ErrorUnit): String = when (unit) {
 fun factorNote(factor: Float): String = if (factor == 1f) "" else " (×${fmt(factor.toDouble())} in PR)"
 
 @Composable
-fun severityColor(s: Severity): Color = Quality.color(s, isSystemInDarkTheme())
+fun severityColor(s: Severity): Color = Quality.color(s, isDarkTheme())
 
 /**
  * Small coloured label like "Blunder -0.124". [error] is the weighted error (as for PR and the
@@ -98,7 +103,7 @@ fun SeverityBadge(severity: Severity, error: Float?, modifier: Modifier = Modifi
 
 /** Whether the app is drawn dark (it follows the system). */
 @Composable
-private fun dark(): Boolean = isSystemInDarkTheme()
+private fun dark(): Boolean = isDarkTheme()
 
 /** The pale fill of a severity (the dark theme's colours), for pills and tinted rows. */
 fun severityFill(s: Severity): Color = Quality.color(s, dark = true)
@@ -280,7 +285,12 @@ fun CandidateList(
     val best = analysis.bestEquity
     Column(Modifier.fillMaxWidth()) {
         val rows = analysis.candidates.withIndex().filter { (i, _) -> i < maxRows || i == highlightIndex || i == checkIndex || i in triedIndices || i == finalIndex }
+        var prevDepth: Depth? = null
         for ((i, c) in rows) {
+            // Deeper plays come first; a line marks where the shallower ones start, as their values are on another scale.
+            val depth = Depth.of(c.plies).copy(incomplete = false)
+            if (prevDepth != null && depth != prevDepth) ShallowerBelow(depth)
+            prevDepth = depth
             val diff = c.equity - best
             val sev = XgRules.severity(-diff * factor)
             val isPlayed = i == highlightIndex
@@ -324,10 +334,23 @@ fun CandidateList(
             }
         }
         Text(
-            "${analysis.legalMoves} legal move${if (analysis.legalMoves == 1) "" else "s"} · ${analysis.label} · cubeful equity (EMG)",
+            "${analysis.legalMoves} legal move${if (analysis.legalMoves == 1) "" else "s"} · ${analysis.label}${if (analysis.imported) " (from the .xg file)" else ""} · cubeful equity (EMG)",
             Modifier.padding(4.dp), style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+}
+
+/** The line above the first play searched less deeply than the ones before it. */
+@Composable
+private fun ShallowerBelow(depth: Depth) {
+    Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        HorizontalDivider(Modifier.width(12.dp))
+        Text(
+            " Only ${depth.plain.plies}-ply below this line ",
+            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+        )
+        HorizontalDivider(Modifier.weight(1f))
     }
 }
 
@@ -448,6 +471,12 @@ fun CubeTable(
     /** Checker colours for the chances; [rollerHuman]: the player on roll (the doubler, whose view [eval] is) is the human. */
     colors: com.boldblot.backgammonplyground.ui.board.BoardColors? = null,
     rollerHuman: Boolean = true,
+    /** With [mine] = DOUBLE: the answer the doubler expected (Analyze Position's whole decision), whose row is marked. */
+    mineAnswer: DecisionKind? = null,
+    /** The tag of [mine]'s row. */
+    mineLabel: String = "my answer",
+    /** With [played] = DOUBLE: the answer expected, whose row is marked (a whole cube decision set by hand). */
+    playedAnswer: DecisionKind? = null,
 ) {
     Column(Modifier.fillMaxWidth().padding(4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         if (kind?.isRaccoonDecision == true) {
@@ -467,22 +496,29 @@ fun CubeTable(
             // My answer "Double" goes on the row of the opponent's best answer to it.
             val doubled = mine == DecisionKind.DOUBLE
             val answerRow = when {
+                doubled && mineAnswer == DecisionKind.TAKE -> 1
+                doubled && mineAnswer == DecisionKind.PASS -> 2
                 beaver -> 3
                 eval.doubleTake <= eval.doublePass -> 1
                 else -> 2
             }
             val playedDouble = played == DecisionKind.DOUBLE
-            CubeRow("No double", eval.noDouble, eval.noDouble - optimal, factor, mine == DecisionKind.NO_DOUBLE, played == DecisionKind.NO_DOUBLE)
-            CubeRow("Double, take", eval.doubleTake, eval.doubleTake - optimal, factor, doubled && answerRow == 1, playedDouble && answerRow == 1)
-            CubeRow("Double, pass", eval.doublePass, eval.doublePass - optimal, factor, doubled && answerRow == 2, playedDouble && answerRow == 2)
-            if (beaver) CubeRow("Double, beaver", 2 * eval.doubleTake, 2 * eval.doubleTake - optimal, factor, doubled && answerRow == 3, playedDouble && answerRow == 3)
+            val playedRow = when {
+                playedAnswer == DecisionKind.TAKE -> 1
+                playedAnswer == DecisionKind.PASS -> 2
+                else -> answerRow
+            }
+            CubeRow("No double", eval.noDouble, eval.noDouble - optimal, factor, mine == DecisionKind.NO_DOUBLE, played == DecisionKind.NO_DOUBLE, mineLabel)
+            CubeRow("Double, take", eval.doubleTake, eval.doubleTake - optimal, factor, doubled && answerRow == 1, playedDouble && playedRow == 1, mineLabel)
+            CubeRow("Double, pass", eval.doublePass, eval.doublePass - optimal, factor, doubled && answerRow == 2, playedDouble && playedRow == 2, mineLabel)
+            if (beaver) CubeRow("Double, beaver", 2 * eval.doubleTake, 2 * eval.doubleTake - optimal, factor, doubled && answerRow == 3, playedDouble && playedRow == 3, mineLabel)
             Text("Best: $best", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
         } else {
             val (take, pass, beaver) = DecisionMath.responseEquities(eval, beavers || kind == DecisionKind.BEAVER)
             val best = maxOf(take, pass, beaver ?: take)
-            CubeRow("Take", take, take - best, factor, mine == DecisionKind.TAKE, played == DecisionKind.TAKE)
-            CubeRow("Pass", pass, pass - best, factor, mine == DecisionKind.PASS, played == DecisionKind.PASS)
-            if (beaver != null) CubeRow("Beaver", beaver, beaver - best, factor, mine == DecisionKind.BEAVER, played == DecisionKind.BEAVER)
+            CubeRow("Take", take, take - best, factor, mine == DecisionKind.TAKE, played == DecisionKind.TAKE, mineLabel)
+            CubeRow("Pass", pass, pass - best, factor, mine == DecisionKind.PASS, played == DecisionKind.PASS, mineLabel)
+            if (beaver != null) CubeRow("Beaver", beaver, beaver - best, factor, mine == DecisionKind.BEAVER, played == DecisionKind.BEAVER, mineLabel)
             val bestName = when {
                 beaver != null && beaver > take && beaver >= pass -> "Beaver"
                 take >= pass -> "Take"
@@ -494,22 +530,35 @@ fun CubeTable(
         val human = c.human to c.humanRim
         val cpu = c.cpu to c.cpuRim
         if (eval.probs.size >= 5) ChancesRows(eval.probs, if (rollerHuman) human else cpu, if (rollerHuman) cpu else human)
-        Text(
-            "${eval.label} · cubeless chances",
+        val spread = eval.spread?.takeIf { LocalCubeSpread.current }
+        val spreadShown = androidx.compose.runtime.remember(eval) { androidx.compose.runtime.mutableStateOf(false) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "${eval.label}${if (eval.imported) " (from the .xg file)" else ""} · cubeless chances",
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            // Played-out games: a small ± that opens their standard error (a setting, off by default).
+            if (spread != null) Text(
+                " ±", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.clickable { spreadShown.value = !spreadShown.value }.padding(horizontal = 6.dp),
+            )
+        }
+        if (spread != null && spreadShown.value) Text(
+            "No double against Double/take: ± ${"%.3f".format(java.util.Locale.US, spread)} (standard error of the played-out games). Closer than that is a toss-up.",
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
 
 @Composable
-private fun CubeRow(label: String, equity: Float, diff: Float, factor: Float, mine: Boolean = false, played: Boolean = false) {
+private fun CubeRow(label: String, equity: Float, diff: Float, factor: Float, mine: Boolean = false, played: Boolean = false, mineLabel: String = "my answer") {
     val sev = XgRules.severity(-diff * factor)
     Row(
         Modifier.fillMaxWidth().let { if (mine) it.background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f), RoundedCornerShape(6.dp)) else it },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, fontWeight = if (mine) FontWeight.Bold else null)
-        if (mine) Tag("my answer")
+        if (mine) Tag(mineLabel)
         if (played) Tag("played")
         Text(eq(equity), Modifier.width(70.dp), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodyMedium)
         Box(Modifier.width(76.dp), contentAlignment = Alignment.CenterEnd) {

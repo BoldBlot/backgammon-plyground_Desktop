@@ -95,6 +95,20 @@ val DesktopTypography: Typography = Typography().let {
 }
 
 @Composable
-fun GammonTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) Dark else Light, typography = DesktopTypography, content = content)
+fun GammonTheme(theme: com.boldblot.backgammonplyground.data.AppTheme = com.boldblot.backgammonplyground.data.AppTheme.SYSTEM, content: @Composable () -> Unit) {
+    val dark = when (theme) {
+        com.boldblot.backgammonplyground.data.AppTheme.SYSTEM -> isSystemInDarkTheme()
+        com.boldblot.backgammonplyground.data.AppTheme.LIGHT -> false
+        com.boldblot.backgammonplyground.data.AppTheme.DARK -> true
+    }
+    androidx.compose.runtime.CompositionLocalProvider(LocalDarkTheme provides dark) {
+        MaterialTheme(colorScheme = if (dark) Dark else Light, typography = DesktopTypography, content = content)
+    }
 }
+
+/** Whether the app is in its dark colours (Preferences → Display, or View → Theme); use this, not isSystemInDarkTheme. */
+val LocalDarkTheme = androidx.compose.runtime.staticCompositionLocalOf { false }
+
+/** The same as a call, where isSystemInDarkTheme() was used. */
+@Composable
+fun isDarkTheme(): Boolean = LocalDarkTheme.current

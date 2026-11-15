@@ -1,5 +1,6 @@
 package com.boldblot.backgammonplyground.ui.review
 
+import com.boldblot.backgammonplyground.engine.Waiting
 import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material3.AssistChip
 import com.boldblot.backgammonplyground.ui.components.ChipGapH
@@ -46,6 +47,8 @@ import androidx.compose.material.icons.automirrored.filled.NavigateNext
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.CircularProgressIndicator
@@ -345,7 +348,7 @@ class ReviewViewModel(
         _state.update { it.copy(cubeShown = true, turnCube = TurnCube(rec, null, true, busy = true)) }
         viewModelScope.launch {
             val s = _state.value.settings
-            val e = runCatching { app.engine.run { cubeDecision(d.board, ctx, Depth(s.cubePlies).code) } }.getOrNull()
+            val e = runCatching { app.engine.run(waiting = Waiting.ANALYSIS) { cubeDecision(d.board, ctx, s.cubeCode) } }.getOrNull()
             _state.update { st2 ->
                 if (st2.decisions.getOrNull(st2.position)?.value !== d) st2
                 else st2.copy(turnCube = TurnCube(rec, e, e?.cubeAvailable ?: false))
@@ -399,7 +402,7 @@ class ReviewViewModel(
         val match = s.match ?: return
         if (reanalysis?.isActive == true) return
         val targets = if (r.wholeMatch) s.games.indices.toList() else listOf(s.gameIndex)
-        val re = Reanalysis(app.engine.of(r.engine), r.checker.code, Depth(r.cubePlies).code)
+        val re = Reanalysis(app.engine.of(r.engine), r.checker.code, r.cube.code)
         val total = targets.sumOf { i -> s.games[i].second.decisions.count { re.wanted(it, r.cpu) } }
         reanalysis = viewModelScope.launch {
             var done = 0
@@ -411,7 +414,7 @@ class ReviewViewModel(
                     val decisions = g.decisions.toMutableList()
                     for ((k, d) in g.decisions.withIndex()) {
                         if (!re.wanted(d, r.cpu)) continue
-                        decisions[k] = app.engine.run { re.decision(d, match.length, match.jacoby) }
+                        decisions[k] = app.engine.run(r.engine) { re.decision(d, match.length, match.jacoby) }
                         done++
                         _state.update { it.copy(progress = done to total) }
                     }
@@ -420,8 +423,8 @@ class ReviewViewModel(
                     games++
                     _state.update { st -> st.copy(games = st.games.toMutableList().also { it[i] = e2 to g2 }) }
                 }
-                val depth = "${r.engine.label} ${r.checker.label()}, cube ${r.cubePlies}-ply"
-                _state.update { it.copy(progress = null, message = "Analyzed again: $depth.") }
+                // Done: the new analysis shows in the review itself, so no message.
+                _state.update { it.copy(progress = null) }
             } catch (c: kotlinx.coroutines.CancellationException) {
                 _state.update { it.copy(progress = null, message = "Stopped. $games of ${targets.size} games were analyzed again.") }
                 throw c
@@ -444,20 +447,20 @@ class ReviewViewModel(
         val turnCube = s.turnCube.takeIf { s.cubeShown }
         val gameIndex = s.gameIndex
         val engine = app.engine.of(r.engine)
-        val cubeDepth = Depth(r.cubePlies).code
-        val done = "Evaluated: ${r.engine.label} ${if (turnCube != null || d.kind != DecisionKind.CHECKER) "cube ${r.cubePlies}-ply" else r.checker.label()}."
+        val cubeDepth = r.cube.code
+        val done = "Evaluated: ${r.engine.label} ${if (turnCube != null || d.kind != DecisionKind.CHECKER) "cube ${r.cube.label()}" else r.checker.label()}."
         reanalysis = viewModelScope.launch {
             _state.update { it.copy(progress = 0 to 1, message = null) }
             try {
                 if (turnCube != null && turnCube.record == null) {
                     val ctx = CubeContext(match.length, d.score, d.crawford, match.jacoby, d.cube, d.player)
-                    val e = app.engine.run { engine.cubeDecision(d.board, ctx, cubeDepth) }
+                    val e = app.engine.run(waiting = Waiting.ANALYSIS) { engine.cubeDecision(d.board, ctx, cubeDepth) }
                     _state.update { it.copy(progress = null, message = done, turnCube = TurnCube(null, e, e.cubeAvailable)) }
                 } else {
                     val (shownEntity, shown) = _state.value.games[gameIndex]
                     val target = turnCube?.record?.let { shown.decisions.indexOf(it) } ?: index
                     val re = Reanalysis(engine, r.checker.code, cubeDepth)
-                    val fresh = app.engine.run { re.decision(shown.decisions[target], match.length, match.jacoby) }.copy(pending = false)
+                    val fresh = app.engine.run(waiting = Waiting.ANALYSIS) { re.decision(shown.decisions[target], match.length, match.jacoby) }.copy(pending = false)
                     // As saved now: the background analysis may have filled in other decisions of this game meanwhile.
                     val (entity, g) = app.repository.savedGame(match.id, shownEntity.number) ?: (shownEntity to shown)
                     val g2 = g.copy(decisions = g.decisions.toMutableList().also { it[target] = fresh })
@@ -479,6 +482,19 @@ class ReviewViewModel(
     }
 
     fun stopReanalysis() { reanalysis?.cancel() }
+
+    /** Puts back the analysis the match came with from its .xg file, in every game analyzed again since. */
+    fun restoreOriginal() {
+        val s = _state.value
+        val match = s.match ?: return
+        if (reanalysis?.isActive == true) return
+        viewModelScope.launch {
+            val games = s.games.map { (e, g) ->
+                if (app.repository.reanalyzedSinceImport(e, g)) app.repository.restoreOriginal(e, g, match.length) ?: (e to g) else e to g
+            }
+            _state.update { it.copy(games = games, candidate = null) }
+        }
+    }
 
     fun dismissMessage() = _state.update { it.copy(message = null) }
 
@@ -559,6 +575,14 @@ private fun ReviewCommands(st: ReviewState, vm: ReviewViewModel, capture: BoardC
     val n = st.decisions.size
     val game = st.games.getOrNull(st.gameIndex)?.first?.number
     RegisterCommand(Cmd.ANALYZE_AGAIN, enabled = st.progress == null) { ask = true }
+    // A match from an .xg file keeps the file's analysis: it can be put back once some game was analyzed again.
+    val fromXg = st.games.any { (e, _) -> e.originalRecord != null }
+    val restorable by androidx.compose.runtime.produceState(false, st.games) {
+        value = fromXg && kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            st.games.any { (e, g) -> e.originalRecord != null && vm.app.repository.reanalyzedSinceImport(e, g) }
+        }
+    }
+    RegisterCommand(Cmd.RESTORE_ORIGINAL, enabled = restorable && st.progress == null) { vm.restoreOriginal() }
     RegisterCommand(Cmd.STOP_ANALYSIS, enabled = st.progress != null) { vm.stopReanalysis() }
     RegisterCommand(Cmd.PREVIOUS, enabled = st.position > 0 || st.gameIndex > 0) { vm.previous() }
     RegisterCommand(Cmd.NEXT, enabled = st.position < n - 1 || st.gameIndex < st.games.size - 1) { vm.next() }
@@ -583,6 +607,7 @@ private fun ReviewCommands(st: ReviewState, vm: ReviewViewModel, capture: BoardC
             st.settings, gameNumber = game,
             onDismiss = { ask = false },
             cpuDefault = st.settings.cpuAnalysis || st.games.any { (_, g) -> Reanalysis.unanalyzedCpu(g) },
+            match = (st.match?.length ?: 0) > 0,
             onStart = { ask = false; vm.reanalyze(it) },
         )
     }
@@ -854,6 +879,7 @@ private fun DecisionAnalysis(st: ReviewState, vm: ReviewViewModel, d: DecisionRe
                     title = if (cube) "Evaluate this cube decision" else "Evaluate this move", confirm = "Evaluate",
                     note = if (st.cubeShown && st.turnCube?.record == null) "This cube decision wasn't recorded, so the result is only shown."
                     else "The new evaluation replaces the old one, in the review and in your statistics.",
+                    match = (st.match?.length ?: 0) > 0,
                     onStart = { evaluating = false; vm.evaluate(it) },
                 )
             }

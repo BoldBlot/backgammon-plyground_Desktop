@@ -13,11 +13,13 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import com.boldblot.backgammonplyground.core.CpuLevel
 import com.boldblot.backgammonplyground.core.Depth
 import com.boldblot.backgammonplyground.core.EngineKind
+import com.boldblot.backgammonplyground.core.GameSearch
 import com.boldblot.backgammonplyground.core.MistakeRate
 import com.boldblot.backgammonplyground.core.MoveFilter
 import com.boldblot.backgammonplyground.core.PureTdNet
 import com.boldblot.backgammonplyground.core.Severity
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
 
@@ -77,7 +79,17 @@ enum class QuickCubeCheck(val label: String, val plies: Int) { OFF("Off", 0), ON
 /** How errors (equity lost) are shown everywhere: equity (-0.026) or thousandths of it (-26.0 mEq). */
 enum class ErrorUnit(val label: String) { EQ("Eq (0.026)"), MEQ("mEq (26.0)") }
 
-enum class QuizCorrect(val label: String) { NOT_ERROR("Not an error"), BEST_ONLY("Best play only"), FIXED("Fixed level"), ADAPTIVE("Adaptive") }
+/** Light or dark colours (desktop only): as the system says, or chosen. Stored by name. */
+enum class AppTheme(val label: String) { SYSTEM("As the system"), LIGHT("Light"), DARK("Dark") }
+
+/** What the quiz takes as a right answer, the strictest first (stored by name). */
+enum class QuizCorrect(val label: String) { BEST_ONLY("Best play only"), NOT_ERROR("Not an error"), FIXED("Fixed level"), ADAPTIVE("Adaptive") }
+
+/** Up to where an answer that is not right is neutral (it counts neither as right nor as missed), the strictest first. */
+enum class QuizNeutral(val label: String) { NOT_ERROR("Not an error"), NOT_BLUNDER("Not a blunder"), FIXED("Fixed level"), ADAPTIVE("Adaptive") }
+
+/** The quiz's verdict on an answer: [NEUTRAL] leaves the position's counts and balance alone. */
+enum class QuizVerdict { RIGHT, NEUTRAL, WRONG }
 
 /**
  * Sets the level of errors kept for My positions and the level the quiz accepts, both to [level].
@@ -116,10 +128,18 @@ enum class ErrorsSort(val label: String) { NO_FOLDER("No folder"), SPLIT("Checke
 enum class BlunderSort(val label: String) { BIGGEST("Biggest first"), NEWEST("Newest first") }
 
 /** The analysis depth while mistakes are shown immediately (Intuition training); [plies] 0 = as in Settings → Analysis. */
-enum class IntuitionDepth(val label: String, val plies: Int) { SAME("Same as Analysis", 0), ONE("1-ply", 1), TWO("2-ply", 2), THREE("3-ply", 3) }
+enum class IntuitionDepth(val label: String, val plies: Int) {
+    SAME("Same as Analysis", 0), ONE("1-ply", 1), TWO("2-ply", 2), THREE("3-ply", 3),
+    /** Matches only (money games: 3-ply): [plies] is the checker [GameSearch] code; cube decisions [GameSearch.C44]. */
+    G36("3/36/7", GameSearch.G36.code), G144("3/144/7", GameSearch.G144.code),
+}
 
 /** How deep autofinish looks when it plays the human's side; never noise. */
-enum class AutoFinishDepth(val label: String, val plies: Int) { ONE("1-ply", 1), TWO("2-ply", 2), THREE("3-ply", 3) }
+enum class AutoFinishDepth(val label: String, val plies: Int) {
+    ONE("1-ply", 1), TWO("2-ply", 2), THREE("3-ply", 3),
+    /** Matches only (money games: 3-ply): [plies] is the checker [GameSearch] code; cube decisions [GameSearch.C44]. */
+    G36("3/36/7", GameSearch.G36.code),
+}
 
 /** Pause after each move while autofinish plays the game out. */
 enum class AutoFinishSpeed(val label: String, val pauseMillis: Long) {
@@ -190,6 +210,23 @@ data class Settings(
     val moveFilter: MoveFilter = MoveFilter.WIDE,
     /** Cube analysis depth (XG plies 1-4); 4-ply halves the cube error of 3-ply against XG. */
     val cubePlies: Int = 4,
+    /**
+     * Match play's own depths, as [Depth] codes (plies, or a [GameSearch]); -1 = as money games above, which is
+     * where they start. Money games keep [checkerPlies], [moveFilter] and [cubePlies].
+     */
+    val matchChecker: Int = -1,
+    val matchCube: Int = -1,
+    /** Seconds after which a one-position analysis offers to stop (the search goes on until told). */
+    val analysisLimit: Int = 15,
+    /** The same for the searches of play: the computer's decisions, Intuition training, autofinish. */
+    val playLimit: Int = 5,
+    /**
+     * Analyses of whole games (during play, in the background, Analyze again): played-out games only for the
+     * checker plays the search before them calls an error (true), or for every decision.
+     */
+    val gamesOnErrorsOnly: Boolean = true,
+    /** A small ± beside cube decisions that came from played-out games: tap for their standard error. */
+    val showCubeSpread: Boolean = false,
     val blunderSort: BlunderSort = BlunderSort.BIGGEST,
     /** The order of a My positions folder: newest saved, or the biggest error made in the game (positions without one last). */
     val positionsSort: BlunderSort = BlunderSort.NEWEST,
@@ -246,7 +283,13 @@ data class Settings(
     /** [QuizCorrect.FIXED]: an answer costing up to this is right. */
     val quizFixedError: Float = 0.04f,
     /** [QuizCorrect.ADAPTIVE]: an answer costing up to this share of My positions' average error is right (never below the error threshold). */
-    val quizAdaptiveRatio: Float = 0.9f,
+    val quizAdaptiveRatio: Float = 0.2f,
+    /** Answers that are not right but cost no more than this level are neutral; at or below the right level nothing is. */
+    val quizNeutral: QuizNeutral = QuizNeutral.NOT_BLUNDER,
+    /** [QuizNeutral.FIXED]: an answer costing up to this is neutral. */
+    val quizNeutralFixedError: Float = 0.08f,
+    /** [QuizNeutral.ADAPTIVE]: an answer costing up to this share of My positions' average error is neutral (never below the error threshold). */
+    val quizNeutralAdaptiveRatio: Float = 0.5f,
     val trainingPlan: TrainingPlan = TrainingPlan.CUSTOM,
     /** The quiz brings missed positions back until each has been answered right. */
     val quizRepeat: Boolean = false,
@@ -289,6 +332,7 @@ data class Settings(
     val crawfordSign: Boolean = true,
     /** Errors in equity or in thousandths of it (mEq), everywhere. */
     val errorUnit: ErrorUnit = ErrorUnit.EQ,
+    val appTheme: AppTheme = AppTheme.SYSTEM,
     /** The quick cube check before the deep one during play ([QuickCubeCheck]). */
     val quickCubeCheck: QuickCubeCheck = QuickCubeCheck.OFF,
     /** The quiz shows the position's labels under the board. */
@@ -347,6 +391,26 @@ data class Settings(
         )
     }
 
+    /** Up to what cost (after the 1-point factor) an answer that is not right is neutral. */
+    fun quizNeutralLevel(average: Float?): Float = when (quizNeutral) {
+        QuizNeutral.NOT_ERROR -> com.boldblot.backgammonplyground.core.XgRules.ERROR_THRESHOLD
+        QuizNeutral.NOT_BLUNDER -> com.boldblot.backgammonplyground.core.XgRules.BLUNDER_THRESHOLD
+        QuizNeutral.FIXED -> quizNeutralFixedError
+        QuizNeutral.ADAPTIVE -> com.boldblot.backgammonplyground.core.NewErrors.adaptiveThreshold(
+            com.boldblot.backgammonplyground.core.NewErrors.MIN_ERROR, quizNeutralAdaptiveRatio, average,
+        )
+    }
+
+    /** The verdict on an answer costing [error] (after the 1-point factor): right, neutral (up to the neutral level) or wrong. */
+    fun quizVerdict(error: Float, average: Float?): QuizVerdict = when {
+        quizRight(error, average) -> QuizVerdict.RIGHT
+        error <= quizNeutralLevel(average) -> QuizVerdict.NEUTRAL
+        else -> QuizVerdict.WRONG
+    }
+
+    /** Whether the quiz needs My positions' average error to judge an answer. */
+    val quizNeedsAverage: Boolean get() = quizCorrect == QuizCorrect.ADAPTIVE || quizNeutral == QuizNeutral.ADAPTIVE
+
     /** What a new error must cost to enter New errors: the minimum with Manual; any error with the automatic methods (kept on a rolling list). */
     val newErrorsMin: Float get() = if (errorsMode == ErrorsMode.MANUAL) errorMin else XgRulesDefaults.ERROR
 
@@ -360,11 +424,32 @@ data class Settings(
     val checkerDepth: Depth get() = Depth(checkerPlies, moveFilter)
     val cubeDepth: Depth get() = Depth(cubePlies)
 
+    /** The analysis depths for a match ([match]) or a money game. */
+    fun checkerDepth(match: Boolean): Depth = if (match && matchChecker >= 0) Depth.of(matchChecker) else checkerDepth
+    fun cubeDepth(match: Boolean): Depth = if (match && matchCube >= 0) Depth.of(matchCube) else cubeDepth
+
+    /** Both kinds of game in one number ([Depth.dual]): the engine takes the half that fits the position. */
+    val checkerCode: Int get() = Depth.dual(checkerDepth.code, checkerDepth(true).code)
+    val cubeCode: Int get() = Depth.dual(cubeDepth.code, cubeDepth(true).code)
+
     /** The depths decisions are analyzed at during play: in Intuition training [intuitionDepth] when set. */
-    val playCheckerDepth: Depth
-        get() = intuitionPlies?.let { Depth(it, moveFilter) } ?: checkerDepth
-    val playCubeDepth: Depth
-        get() = intuitionPlies?.let { Depth(it) } ?: cubeDepth
+    val playCheckerCode: Int
+        get() = when (val p = intuitionPlies) {
+            null -> checkerCode
+            in 1..Depth.MAX_SEARCH_PLIES -> Depth(p, moveFilter).code
+            else -> Depth.dual(Depth(3, moveFilter).code, p)
+        }
+    val playCubeCode: Int
+        get() = when (val p = intuitionPlies) {
+            null -> cubeCode
+            in 1..Depth.MAX_SEARCH_PLIES -> Depth(p).code
+            else -> Depth.dual(Depth(3).code, GameSearch.C44.code)
+        }
+    /** What autofinish plays the human's side with (see [AutoFinishDepth]). */
+    val autoCheckerCode: Int
+        get() = autoFinishDepth.plies.let { if (it <= 1) Depth(1).code else if (it <= Depth.MAX_SEARCH_PLIES) Depth(it, MoveFilter.NARROW).code else Depth.dual(Depth(3, MoveFilter.NARROW).code, it) }
+    val autoCubeCode: Int
+        get() = autoFinishDepth.plies.let { if (it <= Depth.MAX_SEARCH_PLIES) Depth(it.coerceAtLeast(1)).code else Depth.dual(Depth(3).code, GameSearch.C44.code) }
     private val intuitionPlies: Int?
         get() = intuitionDepth.plies.takeIf { it > 0 && trainingMode == TrainingMode.IMMEDIATE }
 
@@ -375,7 +460,11 @@ data class Settings(
     val quietPlay: Boolean get() = trainingMode == TrainingMode.AFTER_GAME || (trainingMode == TrainingMode.IMMEDIATE && feedback == FeedbackLevel.OFF)
 }
 
-
+/**
+ * The defaults of a new installation (from 0.8.15): PureTD's compact 4L network, and match play analyzed by short
+ * played-out games (checker 3/36/7, cube 3/44/7). Installations from before keep [Settings]'s defaults.
+ */
+val NEW_INSTALL = Settings(puretdNet = PureTdNet.COMPACT, matchChecker = GameSearch.G36.code, matchCube = GameSearch.C44.code)
 
 class SettingsStore(file: File) {
 
@@ -398,6 +487,12 @@ class SettingsStore(file: File) {
         val moveFilter = stringPreferencesKey("move_filter")
         val welcomeSeen = stringPreferencesKey("welcome_shown_version")
         val cubePlies = intPreferencesKey("cube_plies")
+        val matchChecker = intPreferencesKey("match_checker_depth")
+        val matchCube = intPreferencesKey("match_cube_depth")
+        val analysisLimit = intPreferencesKey("analysis_limit_seconds")
+        val playLimit = intPreferencesKey("play_limit_seconds")
+        val gamesOnErrorsOnly = booleanPreferencesKey("games_on_errors_only")
+        val showCubeSpread = booleanPreferencesKey("show_cube_spread")
         val errorRate = floatPreferencesKey("mistake_errors")
         val blunderRate = floatPreferencesKey("mistake_blunders")
         val mistakeCheckerPlies = intPreferencesKey("mistake_checker_plies")
@@ -439,6 +534,9 @@ class SettingsStore(file: File) {
         val quizCorrect = stringPreferencesKey("quiz_correct")
         val quizFixedError = floatPreferencesKey("quiz_fixed_error")
         val quizAdaptiveRatio = floatPreferencesKey("quiz_adaptive_ratio")
+        val quizNeutral = stringPreferencesKey("quiz_neutral")
+        val quizNeutralFixedError = floatPreferencesKey("quiz_neutral_fixed_error")
+        val quizNeutralAdaptiveRatio = floatPreferencesKey("quiz_neutral_adaptive_ratio")
         val trainingPlan = stringPreferencesKey("training_plan")
         val quizRepeat = booleanPreferencesKey("quiz_repeat")
         val quizMyCube = stringPreferencesKey("quiz_my_cube")
@@ -463,6 +561,7 @@ class SettingsStore(file: File) {
         val cubefulCheckers = booleanPreferencesKey("cubeful_checkers")
         val crawfordSign = booleanPreferencesKey("crawford_sign")
         val errorUnit = stringPreferencesKey("error_unit")
+        val appTheme = stringPreferencesKey("app_theme")
         val quickCubeCheck = stringPreferencesKey("quick_cube_check")
         val quizLabels = booleanPreferencesKey("quiz_labels")
         val speedTestAt = longPreferencesKey("speed_test_at")
@@ -486,7 +585,9 @@ class SettingsStore(file: File) {
         this[key]?.let { v -> enumValues<E>().firstOrNull { it.name == v } } ?: default
 
     private fun read(p: Preferences): Settings {
-        val d = Settings()
+        // Nothing stored yet: a new installation, which starts from the newer defaults. An installation that has
+        // settings keeps the old defaults for the keys it lacks, so updating changes nothing it had.
+        val d = if (p.asMap().isEmpty()) NEW_INSTALL else Settings()
         return Settings(
             cpuLevel = p.enum(Keys.level, d.cpuLevel),
             matchLength = p[Keys.length] ?: d.matchLength,
@@ -510,6 +611,12 @@ class SettingsStore(file: File) {
             // Pruning is on or off now; the older ±0.04 and ±0.08 settings become on.
             moveFilter = p.enum(Keys.moveFilter, d.moveFilter).let { if (it == MoveFilter.ALL) it else MoveFilter.WIDE },
             cubePlies = (p[Keys.cubePlies] ?: d.cubePlies).coerceIn(1, Depth.MAX_SEARCH_PLIES),
+            matchChecker = p[Keys.matchChecker] ?: d.matchChecker,
+            matchCube = p[Keys.matchCube] ?: d.matchCube,
+            analysisLimit = (p[Keys.analysisLimit] ?: d.analysisLimit).coerceIn(1, 3600),
+            playLimit = (p[Keys.playLimit] ?: d.playLimit).coerceIn(1, 3600),
+            gamesOnErrorsOnly = p[Keys.gamesOnErrorsOnly] ?: d.gamesOnErrorsOnly,
+            showCubeSpread = p[Keys.showCubeSpread] ?: d.showCubeSpread,
             welcomeSeen = p[Keys.welcomeSeen] ?: d.welcomeSeen,
             blunderSort = p.enum(Keys.blunderSort, d.blunderSort),
             positionsSort = p.enum(Keys.positionsSort, d.positionsSort),
@@ -547,6 +654,9 @@ class SettingsStore(file: File) {
             quizCorrect = p.enum(Keys.quizCorrect, d.quizCorrect),
             quizFixedError = p[Keys.quizFixedError] ?: d.quizFixedError,
             quizAdaptiveRatio = p[Keys.quizAdaptiveRatio] ?: d.quizAdaptiveRatio,
+            quizNeutral = p.enum(Keys.quizNeutral, d.quizNeutral),
+            quizNeutralFixedError = p[Keys.quizNeutralFixedError] ?: d.quizNeutralFixedError,
+            quizNeutralAdaptiveRatio = p[Keys.quizNeutralAdaptiveRatio] ?: d.quizNeutralAdaptiveRatio,
             trainingPlan = p.enum(Keys.trainingPlan, d.trainingPlan),
             quizRepeat = p[Keys.quizRepeat] ?: d.quizRepeat,
             quizMyCube = p.enum(Keys.quizMyCube, d.quizMyCube),
@@ -574,6 +684,7 @@ class SettingsStore(file: File) {
             cubefulCheckers = p[Keys.cubefulCheckers] ?: d.cubefulCheckers,
             crawfordSign = p[Keys.crawfordSign] ?: d.crawfordSign,
             errorUnit = p.enum(Keys.errorUnit, d.errorUnit),
+            appTheme = p.enum(Keys.appTheme, d.appTheme),
             quickCubeCheck = p.enum(Keys.quickCubeCheck, d.quickCubeCheck),
             quizLabels = p[Keys.quizLabels] ?: d.quizLabels,
             speedTestAt = p[Keys.speedTestAt] ?: d.speedTestAt,
@@ -592,6 +703,9 @@ class SettingsStore(file: File) {
     }
 
     val settings: Flow<Settings> = dataStore.data.map { read(it) }
+
+    /** Every setting with its value, one per line (for the error report). */
+    suspend fun reportText(): String = settingsReport(settings.first())
 
     suspend fun update(transform: (Settings) -> Settings) {
         dataStore.edit { p ->
@@ -617,6 +731,12 @@ class SettingsStore(file: File) {
             p[Keys.moveFilter] = s.moveFilter.name
             p[Keys.welcomeSeen] = s.welcomeSeen
             p[Keys.cubePlies] = s.cubePlies
+            p[Keys.matchChecker] = s.matchChecker
+            p[Keys.matchCube] = s.matchCube
+            p[Keys.analysisLimit] = s.analysisLimit
+            p[Keys.playLimit] = s.playLimit
+            p[Keys.gamesOnErrorsOnly] = s.gamesOnErrorsOnly
+            p[Keys.showCubeSpread] = s.showCubeSpread
             p[Keys.blunderSort] = s.blunderSort.name
             p[Keys.positionsSort] = s.positionsSort.name
             p[Keys.autoFinish] = s.autoFinishSpeed.name
@@ -651,6 +771,9 @@ class SettingsStore(file: File) {
             p[Keys.quizCorrect] = s.quizCorrect.name
             p[Keys.quizFixedError] = s.quizFixedError
             p[Keys.quizAdaptiveRatio] = s.quizAdaptiveRatio
+            p[Keys.quizNeutral] = s.quizNeutral.name
+            p[Keys.quizNeutralFixedError] = s.quizNeutralFixedError
+            p[Keys.quizNeutralAdaptiveRatio] = s.quizNeutralAdaptiveRatio
             p[Keys.trainingPlan] = s.trainingPlan.name
             p[Keys.quizRepeat] = s.quizRepeat
             p[Keys.quizMyCube] = s.quizMyCube.name
@@ -675,6 +798,7 @@ class SettingsStore(file: File) {
             p[Keys.cubefulCheckers] = s.cubefulCheckers
             p[Keys.crawfordSign] = s.crawfordSign
             p[Keys.errorUnit] = s.errorUnit.name
+            p[Keys.appTheme] = s.appTheme.name
             p[Keys.quickCubeCheck] = s.quickCubeCheck.name
             p[Keys.quizLabels] = s.quizLabels
             p[Keys.speedTestAt] = s.speedTestAt
@@ -691,4 +815,28 @@ class SettingsStore(file: File) {
             p[Keys.folders074] = s.folders074
         }
     }
+}
+
+/**
+ * [s] as "name = value" lines, every field of [Settings] (so a setting added later is listed too). The player's
+ * name is left out: it is personal and never explains a problem.
+ */
+fun settingsReport(s: Settings): String {
+    val text = s.toString().removePrefix("Settings(").removeSuffix(")")
+    val out = StringBuilder()
+    var depth = 0
+    var start = 0
+    fun field(end: Int) {
+        val f = text.substring(start, end).trim()
+        if (f.isNotEmpty() && !f.startsWith("playerName=")) out.append(f.replaceFirst("=", " = ")).append('\n')
+    }
+    for (i in text.indices) {
+        when (text[i]) {
+            '(', '[', '{' -> depth++
+            ')', ']', '}' -> depth--
+            ',' -> if (depth == 0) { field(i); start = i + 1 }
+        }
+    }
+    field(text.length)
+    return out.toString()
 }

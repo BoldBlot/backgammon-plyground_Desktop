@@ -57,12 +57,20 @@ object AppLog {
     }
 
     /** The log, copied to a file in the data folder's reports folder. */
+    /** Every setting with its value, for the top of a saved report (set by [PlyGroundApp]). */
+    @Volatile var settingsText: (suspend () -> String)? = null
+
     fun saveReport(): File {
         val out = DataDirs.dir("reports")
         val name = "plyground-log-${SimpleDateFormat("yyyyMMdd-HHmm", Locale.ROOT).format(Date())}.txt"
         val copy = File(out, name)
         out.listFiles()?.forEach { it.delete() }
-        synchronized(this) { copy.writeText(file?.takeIf { it.exists() }?.readText() ?: "(empty log)\n") }
+        // The settings first (all of them), then the log.
+        val settings = runCatching {
+            kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeoutOrNull(2000) { settingsText?.invoke() } }
+        }.getOrNull() ?: "(not available)\n"
+        val header = "Settings\n$settings\n--- Log ---\n"
+        synchronized(this) { copy.writeText(header + (file?.takeIf { it.exists() }?.readText() ?: "(empty log)\n")) }
         return copy
     }
 

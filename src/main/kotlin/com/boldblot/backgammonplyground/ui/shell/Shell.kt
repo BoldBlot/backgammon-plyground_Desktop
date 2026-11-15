@@ -40,6 +40,20 @@ class ShellState(val app: PlyGroundApp) {
     var positionsOpen by mutableStateOf(false)
     var statisticsOpen by mutableStateOf(false)
     var aboutOpen by mutableStateOf(false)
+    /** Help → Check for updates: its answer, shown in a dialog (null: none, or still checking). */
+    var updateResult by mutableStateOf<com.boldblot.backgammonplyground.UpdateCheck.Result?>(null)
+    var checkingUpdate by mutableStateOf(false)
+
+    fun checkForUpdates() {
+        if (checkingUpdate) return
+        checkingUpdate = true
+        app.appScope.launch {
+            val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.boldblot.backgammonplyground.UpdateCheck.check() }
+            com.boldblot.backgammonplyground.AppLog.i("Update check: $r")
+            checkingUpdate = false
+            updateResult = r
+        }
+    }
     var speedTestOpen by mutableStateOf(false)
     /** The Welcome dialog: null is closed; true when it comes up on a new install. */
     var welcome by mutableStateOf<Boolean?>(null)

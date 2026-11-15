@@ -1,6 +1,8 @@
 package com.boldblot.backgammonplyground.ui.shell
 
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -77,7 +79,14 @@ private fun SeparateWindow(name: String, title: String, width: Int, height: Int,
     }) {
         window.minimumSize = java.awt.Dimension(520, 400)
         CompositionLocalProvider(LocalEscape provides escape) {
-            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { content() }
+            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                content()
+                // Searches started here (an analysis in My positions, the quiz) can be watched and stopped here too.
+                val shell = LocalShell.current
+                com.boldblot.backgammonplyground.ui.components.SearchOverlay(shell.app.engine) {
+                    shell.openPreferences(com.boldblot.backgammonplyground.ui.home.SettingsGroup.ANALYSIS)
+                }
+            }
         }
     }
 }
@@ -159,6 +168,38 @@ fun ShellWindows(shell: ShellState, gameVm: GameViewModel) {
                 onSpeedTest = { shell.speedTestOpen = true },
                 onWelcome = { shell.welcome = false },
             )
+        }
+    }
+    shell.updateResult?.let { r ->
+        val close = { shell.updateResult = null }
+        AppDialog("Check for updates", 480, 260, onClose = close) {
+            val uri = androidx.compose.ui.platform.LocalUriHandler.current
+            androidx.compose.foundation.layout.Column(
+                androidx.compose.ui.Modifier.fillMaxSize().padding(20.dp),
+                verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
+            ) {
+                androidx.compose.material3.Text(
+                    when (r) {
+                        is com.boldblot.backgammonplyground.UpdateCheck.Result.UpToDate -> "You have the latest version, ${r.current}."
+                        is com.boldblot.backgammonplyground.UpdateCheck.Result.Available ->
+                            "Version ${r.latest.version} is available; you have ${r.current}." + r.latest.notes.takeIf { it.isNotBlank() }?.let { "\n\n$it" }.orEmpty()
+                        is com.boldblot.backgammonplyground.UpdateCheck.Result.Failed -> "The check didn't work: ${r.reason}. Try again later, or look at boldblot.com."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                androidx.compose.foundation.layout.Spacer(androidx.compose.ui.Modifier.weight(1f))
+                androidx.compose.foundation.layout.Row(
+                    androidx.compose.ui.Modifier.fillMaxWidth(),
+                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp, androidx.compose.ui.Alignment.End),
+                ) {
+                    if (r is com.boldblot.backgammonplyground.UpdateCheck.Result.Available) {
+                        androidx.compose.material3.TextButton(onClick = close) { androidx.compose.material3.Text("Later") }
+                        androidx.compose.material3.Button(onClick = { uri.openUri(r.latest.url); close() }) { androidx.compose.material3.Text("Open download page") }
+                    } else {
+                        androidx.compose.material3.Button(onClick = close) { androidx.compose.material3.Text("OK") }
+                    }
+                }
+            }
         }
     }
     if (shell.speedTestOpen) {

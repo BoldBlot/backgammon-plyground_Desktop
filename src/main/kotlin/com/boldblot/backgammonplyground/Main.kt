@@ -79,6 +79,8 @@ import com.boldblot.backgammonplyground.generated.resources.Res
 import com.boldblot.backgammonplyground.generated.resources.plyground_logo
 
 fun main(args: Array<String>) {
+    // Keep Java's own look for the menu bar: Compose would switch to the system's, which ignores the app's theme (MenuColours).
+    System.setProperty("skiko.rendering.laf.global", "false")
     // A second copy hands its files to the first and quits: two would fight over the database.
     val pending = java.util.concurrent.ConcurrentLinkedQueue<String>()
     val raise = java.util.concurrent.atomic.AtomicInteger(0)
@@ -88,13 +90,11 @@ fun main(args: Array<String>) {
     // Whether this is the first run, before anything creates the data folder's files.
     val newInstall = !DataDirs.file("settings.preferences_pb").exists()
     // The menu bar is Swing's: the same smallest text size as the rest.
-    for (key in listOf("MenuBar.font", "Menu.font", "MenuItem.font", "CheckBoxMenuItem.font", "MenuItem.acceleratorFont", "CheckBoxMenuItem.acceleratorFont", "Menu.acceleratorFont")) {
+    for (key in listOf("MenuBar.font", "Menu.font", "MenuItem.font", "CheckBoxMenuItem.font", "MenuItem.acceleratorFont", "CheckBoxMenuItem.acceleratorFont", "Menu.acceleratorFont", "RadioButtonMenuItem.font", "RadioButtonMenuItem.acceleratorFont")) {
         javax.swing.UIManager.getFont(key)?.let { javax.swing.UIManager.put(key, it.deriveFont(14f)) }
     }
-    // An unavailable menu item is plainly grey, also in a menu where every item is.
-    for (key in listOf("Menu.disabledForeground", "MenuItem.disabledForeground", "CheckBoxMenuItem.disabledForeground")) {
-        javax.swing.UIManager.put(key, javax.swing.plaf.ColorUIResource(0xB0, 0xB0, 0xB0))
-    }
+    // The menus in the app's colours, unavailable items plainly grey; again whenever the theme changes (below).
+    MenuColours.apply(dark = false)
     val app = PlyGroundApp()
     pending.addAll(args)
     val crash = MutableStateFlow<Throwable?>(null)
@@ -134,13 +134,19 @@ fun main(args: Array<String>) {
         val errorUnit by androidx.compose.runtime.remember { app.settings.settings.map { it.errorUnit } }.collectAsState(initial = com.boldblot.backgammonplyground.data.ErrorUnit.EQ)
         val checkerStyle by androidx.compose.runtime.remember { app.settings.settings.map { it.checkerStyle } }.collectAsState(initial = com.boldblot.backgammonplyground.data.CheckerStyle.RIMMED)
         val scoreAway by androidx.compose.runtime.remember { app.settings.settings.map { it.scoreAway } }.collectAsState(initial = false)
+        val cubeSpread by androidx.compose.runtime.remember { app.settings.settings.map { it.showCubeSpread } }.collectAsState(initial = false)
+        // Light or dark (View → Theme, Preferences → Display); as the system says until the settings are read.
+        val appTheme by androidx.compose.runtime.remember { app.settings.settings.map { it.appTheme } }.collectAsState(initial = com.boldblot.backgammonplyground.data.AppTheme.SYSTEM)
         val crashed by crash.collectAsState()
-        GammonTheme {
+        GammonTheme(appTheme) {
+            val dark = com.boldblot.backgammonplyground.ui.theme.LocalDarkTheme.current
+            androidx.compose.runtime.LaunchedEffect(dark) { MenuColours.apply(dark) }
             CompositionLocalProvider(
                 LocalViewModelStoreOwner provides owner, LocalApp provides app,
                 LocalShell provides shell, LocalCommands provides commands, LocalStatus provides status,
                 com.boldblot.backgammonplyground.ui.components.LocalScoreAway provides scoreAway,
                 com.boldblot.backgammonplyground.ui.components.LocalErrorUnit provides errorUnit,
+                com.boldblot.backgammonplyground.ui.components.LocalCubeSpread provides cubeSpread,
                 com.boldblot.backgammonplyground.ui.components.LocalCheckerStyle provides checkerStyle,
                 // A mouse needs no touch-sized targets.
                 androidx.compose.material3.LocalMinimumInteractiveComponentSize provides 24.dp,
@@ -173,7 +179,11 @@ fun main(args: Array<String>) {
                     }
                     val wakeups by androidx.compose.runtime.remember { kotlinx.coroutines.flow.flow { while (true) { emit(raise.get()); kotlinx.coroutines.delay(300) } } }.collectAsState(initial = 0)
                     LaunchedEffect(wakeups) {
-                        while (true) { val path = pending.poll() ?: break; app.openFile(java.io.File(path)) }
+                        val args = generateSequence { pending.poll() }.toList()
+                        // Dropped or handed-over files together (several matches make one import); other arguments one by one.
+                        val (files, others) = args.partition { java.io.File(it).isFile }
+                        if (files.isNotEmpty()) app.openFiles(files.map { java.io.File(it) })
+                        others.forEach(app::openArgument)
                         if (wakeups > 0) { window.toFront(); window.requestFocus() }
                     }
                     AppMenuBar(shell, gameVm, onFullScreen = ::toggleFullScreen, onQuit = ::quit)
@@ -223,8 +233,8 @@ fun AppNav(app: PlyGroundApp, shell: ShellState, gameVm: GameViewModel, newInsta
     // A positions file to import opens My positions, a match file the Match Library: each shows the import dialog.
     val pendingImport by app.pendingImport.collectAsState()
     LaunchedEffect(pendingImport != null) { if (pendingImport != null) shell.positionsOpen = true }
-    val pendingMatch by app.pendingMatch.collectAsState()
-    LaunchedEffect(pendingMatch != null) { if (pendingMatch != null) shell.libraryOpen = true }
+    val pendingMatches by app.pendingMatches.collectAsState()
+    LaunchedEffect(pendingMatches != null) { if (pendingMatches != null) shell.libraryOpen = true }
 
     // The welcome dialog: only when it has never been shown (a new install, or the app's data cleared).
     LaunchedEffect(Unit) {

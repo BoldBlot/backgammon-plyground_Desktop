@@ -16,6 +16,14 @@ object FileDialogs {
         return d.file?.let { File(d.directory, it) }
     }
 
+    /** Several files at once (an empty list when cancelled). */
+    fun openMany(title: String): List<File> {
+        val d = FileDialog(null as Frame?, title, FileDialog.LOAD)
+        d.isMultipleMode = true
+        d.isVisible = true
+        return d.files?.toList().orEmpty()
+    }
+
     fun save(title: String, suggestedName: String): File? {
         val d = FileDialog(null as Frame?, title, FileDialog.SAVE)
         d.file = suggestedName

@@ -32,22 +32,42 @@ class PlyGroundApp {
     val settings: SettingsStore by lazy { SettingsStore(DataDirs.file("settings.preferences_pb")) }
     /** A positions file opened with PlyGround (or picked in My positions), waiting for its import dialog. */
     val pendingImport = MutableStateFlow<String?>(null)
-    /** A .mat match file opened with PlyGround, waiting for the Match Library's import dialog. */
-    val pendingMatch = MutableStateFlow<String?>(null)
+    /** Match files (.mat or .xg; name and contents) opened with PlyGround, picked or dropped, waiting for the Match Library's import. */
+    val pendingMatches = MutableStateFlow<List<Pair<String, ByteArray>>?>(null)
     /** Routes the menu bar, the toolbar and the separate windows show on the main board (collected in AppNav). */
     val navRequests = MutableSharedFlow<String>(extraBufferCapacity = 4)
     /** XGID text from the Edit menu's Paste, for the Analyze Position screen. */
     val pasteXgid = MutableSharedFlow<String>(extraBufferCapacity = 1)
 
     /** A file opened from the system, the menu or a drop: a match goes to the Match Library, positions to My positions. */
-    fun openFile(file: java.io.File): Boolean {
-        val text = runCatching { file.readText() }.getOrNull() ?: run { showMessage("The file could not be read."); return false }
-        if (com.boldblot.backgammonplyground.ui.home.looksLikeMatch(text)) pendingMatch.value = text else pendingImport.value = text
-        return true
+    fun openFile(file: java.io.File) = openFiles(listOf(file))
+
+    /** Files opened together: the matches (.mat or .xg) go to the Match Library as one import, positions to My positions. */
+    fun openFiles(files: List<java.io.File>) {
+        val matches = mutableListOf<Pair<String, ByteArray>>()
+        for (file in files) {
+            val bytes = runCatching { file.readBytes() }.getOrNull() ?: run { showMessage("${file.name} could not be read."); continue }
+            if (com.boldblot.backgammonplyground.core.XgImport.isXg(bytes)) { matches += file.name to bytes; continue }
+            val text = String(bytes)
+            if (com.boldblot.backgammonplyground.ui.home.looksLikeMatch(text)) matches += file.name to bytes else pendingImport.value = text
+        }
+        if (matches.isNotEmpty()) pendingMatches.value = pendingMatches.value.orEmpty() + matches
+    }
+
+    /**
+     * A command-line argument (also one handed over by a second copy): a file opens as [openFile]; text with one
+     * position in it (an XGID or a GNU ID) opens Analyze Position with it.
+     */
+    fun openArgument(arg: String) {
+        val file = java.io.File(arg)
+        if (file.isFile) { openFile(file); return }
+        val one = com.boldblot.backgammonplyground.core.PositionIds.single(arg)
+        if (one != null) pasteXgid.tryEmit(one) else showMessage("Not a file or a position: $arg")
     }
 
     init {
         AppLog.init()
+        AppLog.settingsText = { settings.reportText() }
         // Warm up the engine (data extraction + neural net loading) in the background.
         appScope.launch { engine.start() }
         // 0.7.4, for the testers' phones; remove before the production release (see Positions.migrateFolders074).
@@ -96,6 +116,9 @@ class PlyGroundApp {
                 engine.backgroundLow = it.backgroundPriority == BackgroundPriority.LOW
                 engine.net = it.puretdNet
                 engine.cubefulCheckers = it.cubefulCheckers
+                engine.analysisLimitMs = it.analysisLimit * 1000L
+                engine.playLimitMs = it.playLimit * 1000L
+                engine.gamesOnErrorsOnly = it.gamesOnErrorsOnly
             }
         }
     }

@@ -3,7 +3,7 @@ package com.boldblot.backgammonplyground.ui.components
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.isSystemInDarkTheme
+import com.boldblot.backgammonplyground.ui.theme.isDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -50,7 +50,7 @@ import kotlin.math.pow
 object ChartColors {
     @Composable
     fun series(i: Int): Color {
-        val dark = isSystemInDarkTheme()
+        val dark = isDarkTheme()
         return when (i) {
             0 -> if (dark) Color(0xFF3987E5) else Color(0xFF2A78D6)
             else -> if (dark) Color(0xFFD95926) else Color(0xFFEB6834)

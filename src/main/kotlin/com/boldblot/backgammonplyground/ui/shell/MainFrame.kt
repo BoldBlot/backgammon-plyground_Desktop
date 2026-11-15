@@ -73,14 +73,20 @@ fun MainFrame(shell: ShellState, gameVm: GameViewModel, content: @Composable () 
             Toolbar(shell)
             HorizontalDivider()
         }
-        Box(Modifier.weight(1f).fillMaxWidth()) { content() }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            content()
+            // The search someone is waiting for, at the bottom: what it is doing, and past its limit the offer to stop.
+            com.boldblot.backgammonplyground.ui.components.SearchOverlay(shell.app.engine) {
+                shell.openPreferences(com.boldblot.backgammonplyground.ui.home.SettingsGroup.ANALYSIS)
+            }
+        }
         HorizontalDivider()
         StatusBar(shell, gameVm)
     }
 }
 
 private fun importMatch(shell: ShellState) {
-    FileDialogs.open("Import a .mat file")?.let { shell.app.openFile(it) }
+    FileDialogs.openMany("Import matches (.mat or .xg)").takeIf { it.isNotEmpty() }?.let { shell.app.openFiles(it) }
 }
 
 @Composable
@@ -190,7 +196,7 @@ fun FrameWindowScope.AppMenuBar(shell: ShellState, gameVm: GameViewModel, onFull
             Item("New game…", shortcut = KeyShortcut(Key.N, ctrl = true), onClick = shell::newGame)
             Item("Continue match", enabled = hasMatch) { shell.open("game") }
             Separator()
-            Item("Import match…", shortcut = KeyShortcut(Key.O, ctrl = true)) { importMatch(shell) }
+            Item("Import matches…", shortcut = KeyShortcut(Key.O, ctrl = true)) { importMatch(shell) }
             Item("Import positions…", shortcut = KeyShortcut(Key.O, ctrl = true, shift = true)) {
                 FileDialogs.open("Import positions")?.let { app.openFile(it) }
             }
@@ -215,7 +221,9 @@ fun FrameWindowScope.AppMenuBar(shell: ShellState, gameVm: GameViewModel, onFull
                 val text = runCatching {
                     java.awt.Toolkit.getDefaultToolkit().systemClipboard.getData(java.awt.datatransfer.DataFlavor.stringFlavor) as String
                 }.getOrNull()
-                if (text.isNullOrBlank()) showMessage("The clipboard has no text.") else app.pasteXgid.tryEmit(text.trim())
+                if (text.isNullOrBlank()) showMessage("The clipboard has no text.")
+                // The one position in the text (an XGID anywhere in it), else the text as it is, for the message.
+                else app.pasteXgid.tryEmit(com.boldblot.backgammonplyground.core.PositionIds.single(text) ?: text.trim())
             }
             CmdItem(cmds, Cmd.IMPORT_XGID, "Import XGID…")
             Separator()
@@ -230,6 +238,12 @@ fun FrameWindowScope.AppMenuBar(shell: ShellState, gameVm: GameViewModel, onFull
             CheckboxItem("Match score as away", s.scoreAway) { v -> update { it.copy(scoreAway = v) } }
             CheckboxItem("Crawford and DMP sign", s.crawfordSign) { v -> update { it.copy(crawfordSign = v) } }
             CheckboxItem("Arrows to past positions", s.pastPositions) { v -> update { it.copy(pastPositions = v) } }
+            Separator()
+            Menu("Theme") {
+                com.boldblot.backgammonplyground.data.AppTheme.entries.forEach { t ->
+                    RadioButtonItem(t.label, selected = s.appTheme == t) { update { it.copy(appTheme = t) } }
+                }
+            }
             Separator()
             Item("Full screen", shortcut = KeyShortcut(Key.F11), onClick = onFullScreen)
         }
@@ -256,6 +270,7 @@ fun FrameWindowScope.AppMenuBar(shell: ShellState, gameVm: GameViewModel, onFull
             Item("Analyze Position", shortcut = KeyShortcut(Key.E, ctrl = true)) { shell.open("position") }
             CmdItem(cmds, Cmd.ANALYZE_NOW, "Analyze now")
             CmdItem(cmds, Cmd.ANALYZE_AGAIN, "Analyze again…")
+            CmdItem(cmds, Cmd.RESTORE_ORIGINAL, "Restore original analysis")
             CmdItem(cmds, Cmd.STOP_ANALYSIS, "Stop analysis")
             Separator()
             CmdItem(cmds, Cmd.REVIEW_MATCH, "Review match")
@@ -284,6 +299,7 @@ fun FrameWindowScope.AppMenuBar(shell: ShellState, gameVm: GameViewModel, onFull
             Item("Manual (boldblot.com)", shortcut = KeyShortcut(Key.F1)) { uri.openUri(MANUAL_URL) }
             Item("Welcome screen") { shell.welcome = false }
             Item("Send error report") { AppLog.sendReport().let { showMessage("Log saved to ${it.path}") } }
+            Item(if (shell.checkingUpdate) "Checking for updates…" else "Check for updates…", enabled = !shell.checkingUpdate) { shell.checkForUpdates() }
             Separator()
             Item("About") { shell.aboutOpen = true }
         }
