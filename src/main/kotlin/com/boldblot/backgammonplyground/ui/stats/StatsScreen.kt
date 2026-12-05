@@ -35,6 +35,7 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -92,18 +93,30 @@ private val dateFmt = SimpleDateFormat("d MMM", Locale.getDefault())
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun StatsScreen(vm: StatsViewModel) {
+fun StatsScreen(
+    vm: StatsViewModel, app: com.boldblot.backgammonplyground.PlyGroundApp, quizFirst: Boolean = false,
+    onOpenFolder: (Long) -> Unit = {}, onOpenLabel: (String) -> Unit = {},
+) {
     val st by vm.state.collectAsState()
+    // The Quiz chip (top right) switches to the quiz statistics and then reads Games.
+    var quiz by remember { mutableStateOf(quizFirst) }
     // Coming back to this window: games may have finished meanwhile.
     val focused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
     LaunchedEffect(focused) { if (focused) vm.load(st.filter) }
     Scaffold(
         topBar = {
             com.boldblot.backgammonplyground.ui.components.DesktopBar(
-                title = { Text("Statistics") },
-                            )
+                title = { Text(if (quiz) "Quiz statistics" else "Statistics") },
+                actions = {
+                    AssistChip(onClick = { quiz = !quiz }, label = { Text(if (quiz) "Games" else "Quiz", maxLines = 1, softWrap = false) }, modifier = Modifier.padding(end = 8.dp))
+                },
+            )
         },
     ) { padding ->
+        if (quiz) {
+            com.boldblot.backgammonplyground.ui.positions.QuizStatsBody(app, onOpenFolder, onOpenLabel, Modifier.padding(padding))
+            return@Scaffold
+        }
         Column(Modifier.padding(padding).fillMaxSize()) {
             Filters(st.filter, vm::load)
             Box(Modifier.fillMaxSize()) {
@@ -229,7 +242,7 @@ private fun Report(r: StatsReport) {
             )
         }
         Text(
-            "Updated after every completed match against the computer (not money sessions, nor matches you left out of the statistics).",
+            "Updated after every completed match against the computer (not unlimited sessions, nor matches you left out of the statistics).",
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
@@ -241,8 +254,8 @@ private fun Report(r: StatsReport) {
         Labelled("Backgammons won / lost", "${r.backgammonsWon} / ${r.backgammonsLost}")
         if (r.moneyGames > 0) {
             val net = r.moneyPointsWon - r.moneyPointsLost
-            Labelled("Money points won / lost", "${r.moneyPointsWon} / ${r.moneyPointsLost}")
-            Labelled("Money net per game", fmt(net.toDouble() / r.moneyGames, 3))
+            Labelled("Unlimited: points won / lost", "${r.moneyPointsWon} / ${r.moneyPointsLost}")
+            Labelled("Unlimited: net per game", fmt(net.toDouble() / r.moneyGames, 3))
         }
     }
 

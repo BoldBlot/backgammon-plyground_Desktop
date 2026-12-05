@@ -13,7 +13,10 @@ import java.util.Locale
  * the log saved to a file and the support address filled in.
  */
 object AppLog {
-    private const val MAX_BYTES = 256 * 1024
+    /** The log's size: past it, the newest half is kept (about a few weeks of play). */
+    private const val MAX_BYTES = 1024 * 1024
+    /** One entry at most (a crash's stack trace excepted): a runaway line cannot push the history out. */
+    private const val MAX_ENTRY = 4000
     const val SUPPORT_EMAIL = "support@boldblot.com"
 
     /** Told about an uncaught exception (the window shows a dialog once). */
@@ -36,7 +39,7 @@ object AppLog {
         i("App started: ${BuildConfig.VERSION_NAME}")
     }
 
-    fun i(message: String) = write("I", message)
+    fun i(message: String) = write("I", if (message.length > MAX_ENTRY) message.take(MAX_ENTRY) + " [cut]" else message)
 
     fun error(message: String, e: Throwable? = null) {
         val trace = e?.let { StringWriter().also { w -> it.printStackTrace(PrintWriter(w)) }.toString() }
@@ -59,6 +62,8 @@ object AppLog {
     /** The log, copied to a file in the data folder's reports folder. */
     /** Every setting with its value, for the top of a saved report (set by [PlyGroundApp]). */
     @Volatile var settingsText: (suspend () -> String)? = null
+    /** The GPU games' state and the last GPU check, for the same report (set by [PlyGroundApp]). */
+    @Volatile var gpuText: (() -> String)? = null
 
     fun saveReport(): File {
         val out = DataDirs.dir("reports")
@@ -69,7 +74,8 @@ object AppLog {
         val settings = runCatching {
             kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeoutOrNull(2000) { settingsText?.invoke() } }
         }.getOrNull() ?: "(not available)\n"
-        val header = "Settings\n$settings\n--- Log ---\n"
+        val gpu = runCatching { gpuText?.invoke() ?: "(not available)\n" }.getOrElse { "(not available: $it)\n" }
+        val header = "Settings\n$settings\n--- GPU ---\n$gpu\n--- Log ---\n"
         synchronized(this) { copy.writeText(header + (file?.takeIf { it.exists() }?.readText() ?: "(empty log)\n")) }
         return copy
     }

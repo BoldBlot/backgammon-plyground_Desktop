@@ -142,9 +142,17 @@ fun ShellWindows(shell: ShellState, gameVm: GameViewModel) {
         }
     }
     if (shell.statisticsOpen) {
-        SeparateWindow("statistics", "Statistics", 780, 760, onClose = { shell.statisticsOpen = false }) {
+        SeparateWindow("statistics", "Statistics", 780, 760, onClose = { shell.statisticsOpen = false; shell.statisticsQuiz = false }) {
             val vm: StatsViewModel = viewModel { StatsViewModel(app) }
-            StatsScreen(vm)
+            val scope = androidx.compose.runtime.rememberCoroutineScope()
+            StatsScreen(
+                vm, app, quizFirst = shell.statisticsQuiz,
+                onOpenFolder = { id -> shell.openPositions(PositionsPane.Folder(id)) },
+                onOpenLabel = { label ->
+                    scope.launch { app.settings.update { it.copy(positionsFilter = setOf(label)) } }
+                    shell.openPositions(PositionsPane.Folder(null))
+                },
+            )
         }
     }
     if (shell.preferencesOpen) {
@@ -154,7 +162,11 @@ fun ShellWindows(shell: ShellState, gameVm: GameViewModel) {
     }
     shell.quizSetup?.let { setup ->
         AppDialog("Quiz", 620, 680, onClose = { shell.quizSetup = null }) {
-            QuizMenuScreen(app, setup.folders, preFilter = setup.filter) { spec ->
+            QuizMenuScreen(
+                app, setup.folders, preFilter = setup.filter,
+                onGameQuiz = { shell.quizSetup = null; shell.open("gamequizmenu") },
+                onStats = { shell.quizSetup = null; shell.statisticsQuiz = true; shell.statisticsOpen = true },
+            ) { spec ->
                 shell.quizSetup = null
                 shell.open("positions/quiz/${spec.encode()}")
             }
@@ -203,8 +215,8 @@ fun ShellWindows(shell: ShellState, gameVm: GameViewModel) {
         }
     }
     if (shell.speedTestOpen) {
-        AppDialog("Engine speed test", 680, 620, onClose = { shell.speedTestOpen = false }) {
-            SpeedTestScreen(app)
+        AppDialog("Engine speed test", 680, 620, onClose = { shell.speedTestOpen = false; shell.speedTestAuto = false }) {
+            SpeedTestScreen(app, autoStart = shell.speedTestAuto)
         }
     }
     shell.welcome?.let { newInstall ->
@@ -216,7 +228,7 @@ fun ShellWindows(shell: ShellState, gameVm: GameViewModel) {
         AppDialog("Welcome", 720, 800, onClose = seen) {
             WelcomeScreen(
                 app, newInstall,
-                onSpeedTest = { shell.welcome = null; shell.speedTestOpen = true },
+                onSpeedTest = { shell.welcome = null; shell.speedTestAuto = true; shell.speedTestOpen = true },
                 onDone = { shell.welcome = null },
             )
         }

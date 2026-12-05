@@ -160,6 +160,8 @@ import kotlinx.coroutines.delay
 fun GameScreen(
     vm: GameViewModel,
     onBack: () -> Unit,
+    /** Opens the game quiz's menu on a finished match. */
+    onQuiz: ((matchId: Long) -> Unit)? = null,
     onReview: (matchId: Long) -> Unit,
     /** Opens the review on [gameNumber]'s errors and blunders. */
     onReviewMistakes: (matchId: Long, gameNumber: Int) -> Unit = { id, _ -> onReview(id) },
@@ -228,7 +230,7 @@ fun GameScreen(
     }
 
     st.gameOver?.let { info ->
-        key(summaryKey) { GameOverDialog(info, st.inStats, st.settings.gameSummary, st.analysisLeft, st.analysisEta, vm, onReview, onReviewMistakes, onReviewMarked, onBack) {
+        key(summaryKey) { GameOverDialog(info, st.inStats, st.settings.gameSummary, st.analysisLeft, st.analysisEta, vm, onReview, onReviewMistakes, onReviewMarked, onBack, onQuiz) {
             endSession(info.matchId, true, vm::endSession)
         } }
     }
@@ -237,6 +239,7 @@ fun GameScreen(
             vm.app, id, gameNumber = null, startWithMatch = true, onDismiss = { endedSession = null; onBack() },
             onReviewMistakes = { game -> endedSession = null; onReviewMistakes(id, game) },
             onDeleted = { endedSession = null; onBack() },
+            onQuiz = onQuiz?.let { q -> { q(id) } },
         )
     }
 }
@@ -332,7 +335,7 @@ private fun ResignDialog(m: MatchState, onDismiss: () -> Unit, onResign: (WinTyp
 }
 
 private fun title(m: MatchState): String =
-    if (m.rules.isMoney) "Money game" else "${m.rules.length}-point match"
+    if (m.rules.isMoney) "Unlimited game" else "${m.rules.length}-point match"
 
 private fun subtitle(m: MatchState, inStats: Boolean): String =
     "vs ${m.opponentLabel} · game ${m.gameNumber}" + (if (m.game.crawford) " · Crawford" else "") +
@@ -600,6 +603,7 @@ private fun BoardArea(
                 arrows = if (previewing || st.hint != null) st.previewArrows else emptyList(),
                 onTap = if (interactive) vm::tap else null,
                 onDrag = if (interactive) vm::drag else null,
+                onRightClick = if (interactive) vm::undo else null,
                 onDiceTap = if (interactive) vm::tapDice else null,
             )
             // On-board buttons in the human's half of the board.
@@ -1039,7 +1043,7 @@ private fun Panels(st: GameUiState, m: MatchState, vm: GameViewModel) {
                     highlightIndex = null, selectedIndex = st.previewCandidate, detailed = true,
                     moverColor = boardColorsFor(st.settings).human, opponentColor = boardColorsFor(st.settings).cpu,
                     moverRim = boardColorsFor(st.settings).humanRim, opponentRim = boardColorsFor(st.settings).cpuRim,
-                    onSelect = { i, c -> vm.showHintPlay(i, arrowsFor(Player.HUMAN, c.move, ArrowColors.best)) },
+                    onSelect = { i, c -> if (st.previewCandidate == i) vm.clearHintPlay() else vm.showHintPlay(i, arrowsFor(Player.HUMAN, c.move, ArrowColors.best)) },
                 )
                 if (st.previewArrows.isNotEmpty()) TextButton(onClick = { vm.preview(null) }) { Text("Clear arrows") }
             }
@@ -1312,7 +1316,8 @@ private fun FeedbackCard(st: GameUiState, m: MatchState, vm: GameViewModel) {
                         detailed = true, moverColor = colors.human, opponentColor = colors.cpu, moverRim = colors.humanRim, opponentRim = colors.cpuRim,
                         onSelect = { i, c ->
                             val sev = XgRules.severity((a.bestEquity - c.equity) * factor)
-                            vm.preview(d.board, arrowsFor(Player.HUMAN, c.move, ArrowColors.forSeverity(sev)), i)
+                            if (st.previewCandidate == i) vm.clearHintPlay()
+                            else vm.preview(d.board, arrowsFor(Player.HUMAN, c.move, ArrowColors.forSeverity(sev)), i)
                         },
                     )
                     OutlinedButton(onClick = { showBoth() }) { Text("Played vs best") }
@@ -1375,7 +1380,7 @@ private fun TryAgainCard(fb: Feedback, vm: GameViewModel) {
 private fun GameOverDialog(
     info: GameOverInfo, inStats: Boolean, gameSummary: Boolean, analysisLeft: Int, analysisEta: Long?, vm: GameViewModel, onReview: (Long) -> Unit,
     onReviewMistakes: (matchId: Long, gameNumber: Int) -> Unit, onReviewMarked: (matchId: Long, gameNumber: Int) -> Unit,
-    onBack: () -> Unit, onEndSession: () -> Unit,
+    onBack: () -> Unit, onQuiz: ((Long) -> Unit)?, onEndSession: () -> Unit,
 ) {
     val won = info.result.winner == Player.HUMAN
     val kind = when (info.result.type) {
@@ -1436,7 +1441,7 @@ private fun GameOverDialog(
                     }
                     if (analysisLeft > 0) {
                         Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = com.boldblot.backgammonplyground.ui.components.BackgroundSpinner)
                             Spacer(Modifier.width(8.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(
@@ -1486,7 +1491,7 @@ private fun GameOverDialog(
                     HorizontalDivider(Modifier.padding(vertical = 6.dp))
                     if (report != null && showMatch) {
                         SummaryRow(
-                            if (info.matchLength > 0) "${info.matchLength}-point match" else "Money session",
+                            if (info.matchLength > 0) "${info.matchLength}-point match" else "Unlimited session",
                             "You", "Computer", header = true,
                         )
                         SummaryRow("Games won", report.gamesWon[0].toString(), report.gamesWon[1].toString(), strong = true)
@@ -1557,6 +1562,7 @@ private fun GameOverDialog(
                         TextButton(onClick = { onReview(info.matchId) }) { Text("Review") }
                     }
                     if (info.marked > 0) TextButton(onClick = { onReviewMarked(info.matchId, info.markedGame) }) { Text("Review marked") }
+                    if (info.matchOver && onQuiz != null) TextButton(onClick = { onQuiz(info.matchId) }, enabled = analysisLeft == 0) { Text("Quiz this match") }
                     if (info.isMoney && !info.matchOver) {
                         TextButton(onClick = onEndSession) { Text("End session") }
                     }

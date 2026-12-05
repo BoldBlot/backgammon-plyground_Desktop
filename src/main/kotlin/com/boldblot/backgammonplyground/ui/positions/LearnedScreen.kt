@@ -1,6 +1,13 @@
 package com.boldblot.backgammonplyground.ui.positions
 
+import com.boldblot.backgammonplyground.ui.components.LabelFilterButton
 import com.boldblot.backgammonplyground.ui.components.ScrollingLazyColumn
+
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
+
+import androidx.compose.runtime.saveable.rememberSaveable
+
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -53,53 +60,86 @@ fun LearnedScreen(app: PlyGroundApp, refreshKey: Int = 0, onChanged: () -> Unit 
     val scope = rememberCoroutineScope()
     val settings by app.settings.settings.collectAsState(initial = null)
     var refresh by remember { mutableIntStateOf(0) }
-    var list by remember { mutableStateOf<List<SavedPosition>?>(null) }
-    var menu by remember { mutableStateOf(false) }
-    var confirmClear by remember { mutableStateOf(false) }
+    var all by remember { mutableStateOf<List<SavedPosition>?>(null) }
+    // Positions to delete, waiting for the confirmation.
+    var deleteIds by remember { mutableStateOf<List<Long>?>(null) }
     // Positions to put back, waiting for the answer about their counters.
     var putBack by remember { mutableStateOf<List<Long>?>(null) }
-    LaunchedEffect(refresh, refreshKey) { list = app.positions.learned() }
-    Scaffold(
-        topBar = {
-            com.boldblot.backgammonplyground.ui.components.DesktopBar(
-                title = { Title("Learned" + (list?.let { " (${it.size})" } ?: "")) },
-                                actions = {
-                    IconButton(onClick = { menu = true }, enabled = !list.isNullOrEmpty()) { Icon(Icons.Default.MoreVert, "More") }
-                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        DropdownMenuItem(text = { Text("Put all back") }, onClick = {
-                            menu = false
-                            putBack = list.orEmpty().map { it.id }
-                        })
-                        DropdownMenuItem(text = { Text("Delete all") }, onClick = { menu = false; confirmClear = true })
-                    }
-                },
-            )
-        },
-    ) { padding ->
-        val l = list
-        val s = settings
-        if (l == null || s == null) {
-            CircularProgressIndicator(Modifier.padding(padding).padding(24.dp))
-            return@Scaffold
-        }
-        ScrollingLazyColumn(Modifier.padding(padding).fillMaxSize()) {
-            item {
-                Text(
-                    "Positions you learned in the quiz (Preferences → Quiz → Move to Learned). They are out of the quiz " +
-                        "and the folders; put one back to have it asked again. The newest ${s.learnedKeep} are kept, older ones are deleted.",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(16.dp),
+    var selected by remember { mutableStateOf<Set<Long>?>(null) }
+    var help by rememberSaveable { mutableStateOf(false) }
+    val snackbar = remember { androidx.compose.material3.SnackbarHostState() }
+    LaunchedEffect(refresh) { all = app.positions.learned() }
+    val s = settings
+    val filter = s?.learnedFilter.orEmpty()
+    // The list as filtered (Settings.learnedFilter) and sorted (Settings.learnedSort), as in the folders.
+    val list = if (s == null) null else all?.filter { passesFilter(it, filter, s) }?.let { l ->
+        s.learnedSort.sort(
+            l, error = { sp -> sp.played?.let { answerError(sp.position, sp.analysis, it) } }, balance = { it.quizBalance },
+            answered = { it.entity.quizRight + it.entity.quizWrong + it.entity.quizNeutral > 0 },
+        )
+    }
+    FolderScaffold(
+        title = "Learned" + (list?.let { " (${it.size})" } ?: ""), onBack = {}, railRight = s?.railRight ?: true, snackbar = snackbar,
+        topActions = { IconButton(onClick = { help = !help }) { Icon(Icons.AutoMirrored.Filled.HelpOutline, "Help") } },
+        options = if (s == null || all.isNullOrEmpty()) null else {
+            {
+                SortChip(com.boldblot.backgammonplyground.data.PositionsSort.entries, s.learnedSort, { it.label }) { o ->
+                    scope.launch { app.settings.update { it.copy(learnedSort = o) } }
+                }
+                LabelFilterButton(
+                    s.labelKeys, filter, { f -> scope.launch { app.settings.update { it.copy(learnedFilter = f) } } }, quiz = true,
+                    count = { f -> all.orEmpty().count { passesFilter(it, f, s) } }, total = all.orEmpty().size, ids = true,
                 )
-                if (l.isEmpty()) Text("Nothing learned yet.", Modifier.padding(horizontal = 16.dp))
             }
-            items(l, key = { it.id }) { p ->
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) { PositionRow(p, s, onOpen = { onOpen(p.id) }) }
-                    IconButton(onClick = { putBack = listOf(p.id) }) {
-                        Icon(Icons.AutoMirrored.Filled.Undo, "Put back in My positions")
-                    }
-                    IconButton(onClick = { scope.launch { app.positions.remove(p.id); refresh++; onChanged() } }) {
-                        Icon(Icons.Default.Delete, "Delete")
+        },
+        actions = selected?.let { sel ->
+            {
+                val shown = list.orEmpty().map { it.id }.toSet()
+                val allOn = sel.containsAll(shown) && shown.isNotEmpty()
+                SelectionActions(sel.size, allOn, onAll = { selected = if (allOn) emptySet() else shown }, onDone = { selected = null }) {
+                    FolderAction("Put back", Icons.AutoMirrored.Filled.Undo, enabled = sel.isNotEmpty()) { putBack = sel.toList() }
+                    FolderAction("Delete", Icons.Default.Delete, enabled = sel.isNotEmpty()) { deleteIds = sel.toList() }
+                }
+            }
+        } ?: if (list.isNullOrEmpty()) null else {
+            {
+                // What the list shows: everything, or what passes the filter.
+                FolderAction(if (filter.isEmpty()) "Put all back" else "Put ${list.size} back", Icons.AutoMirrored.Filled.Undo) { putBack = list.map { it.id } }
+                FolderAction(if (filter.isEmpty()) "Delete all" else "Delete ${list.size}", Icons.Default.Delete) { deleteIds = list.map { it.id } }
+            }
+        },
+    ) { area ->
+        val l = list
+        when {
+            l == null || s == null -> ListLoading(area)
+            else -> ScrollingLazyColumn(area) {
+                if (help) item {
+                    Text(
+                        "Positions you learned in the quiz (Settings → Quiz → Move to Learned). They are out of the quiz " +
+                            "and the folders; put one back to have it asked again. The newest ${s.learnedKeep} are kept, older ones are deleted.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 8.dp),
+                    )
+                }
+                if (l.isEmpty()) item { EmptyListText("Nothing learned yet.", filtered = !all.isNullOrEmpty()) }
+                items(l, key = { it.id }) { p ->
+                    val sel = selected
+                    fun toggle() { selected = sel?.let { if (p.id in it) it - p.id else it + p.id } }
+                    PositionRow(
+                        p, s, selection = sel?.let { p.id in it },
+                        onLongClick = { if (sel == null) selected = setOf(p.id) else toggle() },
+                        actions = {
+                            RowAction(Icons.AutoMirrored.Filled.Undo, "Put back in My positions") { putBack = listOf(p.id) }
+                            RowAction(Icons.Default.Delete, "Delete") {
+                                scope.launch {
+                                    val d = app.positions.removeForUndo(p.id)
+                                    refresh++; onChanged()
+                                    if (d != null) offerUndo(scope, snackbar, "Position deleted.") { app.positions.restore(d); refresh++; onChanged() }
+                                }
+                            }
+                        },
+                    ) {
+                        if (sel != null) toggle() else { BrowseList.ids = l.map { it.id }; onOpen(p.id) }
                     }
                 }
             }
@@ -108,21 +148,26 @@ fun LearnedScreen(app: PlyGroundApp, refreshKey: Int = 0, onChanged: () -> Unit 
     putBack?.let { ids ->
         PutBackDialog(ids.size, onDismiss = { putBack = null }) { reset ->
             putBack = null
+            selected = null
             scope.launch { app.positions.unlearn(ids, reset); refresh++; onChanged() }
         }
     }
-    if (confirmClear) AlertDialog(
-        onDismissRequest = { confirmClear = false },
-        title = { Text("Delete all learned positions?") },
-        text = { Text("They are deleted for good.") },
-        confirmButton = {
-            TextButton(onClick = {
-                confirmClear = false
-                scope.launch { list.orEmpty().forEach { app.positions.remove(it.id) }; refresh++; onChanged() }
-            }) { Text("Delete") }
-        },
-        dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Cancel") } },
-    )
+    deleteIds?.let { ids ->
+        val n = ids.size
+        AlertDialog(
+            onDismissRequest = { deleteIds = null },
+            title = { Text("Delete $n learned position${if (n == 1) "" else "s"}?") },
+            text = { Text("They are deleted for good.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    deleteIds = null
+                    selected = null
+                    scope.launch { ids.forEach { app.positions.remove(it) }; refresh++; onChanged() }
+                }) { Text("Delete") }
+            },
+            dismissButton = { TextButton(onClick = { deleteIds = null }) { Text("Cancel") } },
+        )
+    }
 }
 
 /**

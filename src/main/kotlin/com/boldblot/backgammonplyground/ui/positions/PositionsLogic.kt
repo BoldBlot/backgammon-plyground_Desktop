@@ -11,6 +11,7 @@ import com.boldblot.backgammonplyground.core.DecisionKind
 import com.boldblot.backgammonplyground.core.DecisionMath
 import com.boldblot.backgammonplyground.core.Depth
 import com.boldblot.backgammonplyground.core.EngineKind
+import com.boldblot.backgammonplyground.engine.SearchEngine
 import com.boldblot.backgammonplyground.core.DiceSource
 import com.boldblot.backgammonplyground.core.MatchController
 import com.boldblot.backgammonplyground.core.Move
@@ -42,6 +43,12 @@ fun quizCountText(p: SavedPosition): String {
     return "${p.entity.quizRight} right, ${p.entity.quizWrong} missed$neutral · balance ${if (b > 0) "+$b" else "$b"}"
 }
 
+/** Analyzes [p] for the quiz: at the quiz's depths (Settings → Quiz → Analysis in the quiz), with the analysis engine. */
+suspend fun analyzeForQuiz(app: PlyGroundApp, p: StudyPosition, s: Settings, keep: List<Move> = emptyList()): PositionAnalysis {
+    val match = p.ctx().matchLength > 0
+    return analyzePosition(app, p, s.analysisEngine, s.quizCheckerDepth(match), s.quizCubeDepth(match), null, keep)
+}
+
 /** Analyzes [p] at the analysis depths in Settings, with the analysis engine; [keep]: see the other [analyzePosition]. */
 suspend fun analyzePosition(app: PlyGroundApp, p: StudyPosition, s: Settings, waiting: Waiting? = null, keep: List<Move> = emptyList()): PositionAnalysis {
     val match = p.ctx().matchLength > 0
@@ -56,29 +63,101 @@ suspend fun analyzePosition(app: PlyGroundApp, p: StudyPosition, s: Settings, wa
 suspend fun analyzePosition(
     app: PlyGroundApp, p: StudyPosition, engine: EngineKind, checker: Depth, cube: Depth, waiting: Waiting? = null,
     keep: List<Move> = emptyList(),
-): PositionAnalysis =
-    app.engine.run(engine, waiting) {
+): PositionAnalysis = app.engine.run(engine, waiting, positionAnalysis(p, engine, checker, cube, keep))
+
+/**
+ * Analyzes [p] at the analysis depths in Settings in the background: in the background analysis slot when it has one
+ * (PureTD), so a game never waits for it; otherwise on the analysis engine, in turn with the game.
+ */
+suspend fun analyzeInBackground(app: PlyGroundApp, p: StudyPosition, s: Settings, keep: List<Move> = emptyList()): PositionAnalysis {
+    val match = p.ctx().matchLength > 0
+    val block = positionAnalysis(p, s.analysisEngine, s.checkerDepth(match), s.cubeDepth(match), keep)
+    return if (app.engine.twoSlots) app.engine.runBackground(block) else app.engine.run(s.analysisEngine, null, block)
+}
+
+/** [analyzeForQuiz] in the background analysis slot (the quiz's look-ahead): the next cards, while the player answers this one. */
+suspend fun analyzeForQuizInBackground(app: PlyGroundApp, p: StudyPosition, s: Settings, keep: List<Move> = emptyList()): PositionAnalysis {
+    val match = p.ctx().matchLength > 0
+    val block = positionAnalysis(p, s.analysisEngine, s.quizCheckerDepth(match), s.quizCubeDepth(match), keep)
+    return if (app.engine.twoSlots) app.engine.runBackground(block) else app.engine.run(s.analysisEngine, null, block)
+}
+
+/** The engine work of [analyzePosition]. */
+fun positionAnalysis(p: StudyPosition, engine: EngineKind, checker: Depth, cube: Depth, keep: List<Move>): SearchEngine.() -> PositionAnalysis =
+    {
         val dice = p.dice
         if (dice != null) {
             val c = MatchController(this, DiceSource.secure(), AnalysisSettings(plies = checker.code, cubePlies = cube.code))
             val moves = keep.filter { !it.isEmpty }.distinctBy { p.board.applyMove(Player.HUMAN, it) }
             // The label says what was searched: without the games where they cannot be played, or stopped early.
-            var a = c.analyzeChecker(p.board, p.ctx(), dice, moves.firstOrNull(), checker.code)
-            for (m in moves.drop(1)) {
-                if (searchedDeeply(p, a, m)) continue
-                val other = c.analyzeChecker(p.board, p.ctx(), dice, m, checker.code)
-                other.candidates.getOrNull(other.playedIndex)?.let { a = a.withCandidate(p.board, Player.HUMAN, it) }
-            }
-            PositionAnalysis(checker = a, label = "${engine.label} ${Depth.of(a.plies).label()}")
+            val a = deepenIn(c, p, c.analyzeChecker(p.board, p.ctx(), dice, moves.firstOrNull(), checker.code), moves.drop(1), checker.code)
+            PositionAnalysis(checker = a, label = "${name.ifBlank { engine.label }} ${Depth.of(a.plies).label()}")
         } else {
             val e = cubeDecision(p.board, p.ctx(), cube.code)
-            PositionAnalysis(cube = e, label = "${engine.label} ${Depth.of(e.plies ?: cube.code).label(cube = true)}")
+            PositionAnalysis(cube = e, label = "${name.ifBlank { engine.label }} ${Depth.of(e.plies ?: cube.code).label(cube = true)}")
         }
+    }
+
+/** [a] with each of [moves] not searched as deeply as its best play searched now at [plies] (as the played move is). */
+private fun SearchEngine.deepenIn(c: MatchController, p: StudyPosition, start: CheckerAnalysis, moves: List<Move>, plies: Int): CheckerAnalysis {
+    var a = start
+    for (m in moves) {
+        if (searchedDeeply(p, a, m)) continue
+        // The play alone at the best play's depth (its stages and games as the ranking would value it), not a new ranking of
+        // every play: much faster for a play added later. Without a usable depth on the best, the ranking as before.
+        val want = a.candidates.firstOrNull()?.plies?.takeIf { it < Depth.INCOMPLETE }
+        val one = if (want != null) { val t0 = System.nanoTime(); valuePlay(p.board, p.ctx(), m, want)?.also {
+            com.boldblot.backgammonplyground.AppLog.i("Play valued alone at ${Depth.of(want).label()} in ${(System.nanoTime() - t0) / 1_000_000} ms (${p.xgid})")
+        } } else null
+        if (one != null) { a = a.withCandidate(p.board, Player.HUMAN, one); continue }
+        val other = c.analyzeChecker(p.board, p.ctx(), p.dice!!, m, plies)
+        other.candidates.getOrNull(other.playedIndex)?.let { a = a.withCandidate(p.board, Player.HUMAN, it) }
+    }
+    return a
+}
+
+/** Analysis [pa] of [p] with [moves] searched as deeply as its best play (only those that were not): the rest is kept. */
+fun deepenPlays(p: StudyPosition, pa: PositionAnalysis, checker: Depth, cube: Depth, moves: List<Move>): SearchEngine.() -> PositionAnalysis =
+    {
+        val a = pa.checker
+        if (a == null || p.dice == null) pa
+        else {
+            val c = MatchController(this, DiceSource.secure(), AnalysisSettings(plies = checker.code, cubePlies = cube.code))
+            pa.copy(checker = deepenIn(c, p, a, moves.filter { !it.isEmpty }.distinctBy { p.board.applyMove(Player.HUMAN, it) }, a.plies))
+        }
+    }
+
+/**
+ * Deep dive's comparison: only [plays] valued, at 1-ply and then a ply deeper at a time up to [maxPlies]; a play that loses
+ * more than [cut] to the best of them is not deepened (it keeps the depth it had). No other play is searched.
+ */
+fun comparePlays(p: StudyPosition, engine: EngineKind, plays: List<Move>, maxPlies: Int, cut: Float): SearchEngine.() -> PositionAnalysis =
+    {
+        val ctx = p.ctx()
+        val dice = p.dice!!
+        val moves = plays.filter { !it.isEmpty }.distinctBy { p.board.applyMove(Player.HUMAN, it) }
+        var cands = moves.mapNotNull { valuePlay(p.board, ctx, it, Depth(1).code) }
+        for (n in 2..maxPlies) {
+            if (cands.isEmpty()) break
+            val best = cands.maxOf { it.equity }
+            cands = cands.map { c ->
+                if (best - c.equity > cut || Depth.of(c.plies).plies < n - 1) c else valuePlay(p.board, ctx, c.move, Depth(n).code) ?: c
+            }
+        }
+        // Deeper plays first (their values on the deeper scale), each group by equity, as a ranking orders them.
+        val sorted = cands.sortedWith(compareByDescending<com.boldblot.backgammonplyground.core.Candidate> { it.plies }.thenByDescending { it.equity })
+        val legal = com.boldblot.backgammonplyground.core.MoveGenerator.legalMoves(p.board, Player.HUMAN, dice.d1, dice.d2).size
+        val a = CheckerAnalysis(
+            sorted, -1, sorted.firstOrNull()?.equity ?: 0f, sorted.firstOrNull()?.equity ?: 0f, sorted.minOfOrNull { it.equity } ?: 0f,
+            legalMoves = legal, plies = Depth(maxPlies).code, engine = engine.label,
+        )
+        PositionAnalysis(checker = a, label = "${name.ifBlank { engine.label }} ${Depth(maxPlies).label()}, followed plays only")
     }
 
 /** Whether analysis [a] has [move] searched as deeply as its best play. */
 fun searchedDeeply(p: StudyPosition, a: CheckerAnalysis, move: Move): Boolean {
-    val target = p.board.applyMove(Player.HUMAN, move)
+    // A play this position can't make (a Deep dive version that moved its checker away): nothing to deepen.
+    val target = runCatching { p.board.applyMove(Player.HUMAN, move) }.getOrNull() ?: return true
     val c = a.candidates.firstOrNull { p.board.applyMove(Player.HUMAN, it.move) == target } ?: return false
     return c.plies == a.candidates[0].plies
 }
@@ -202,7 +281,7 @@ fun answerText(p: StudyPosition, a: MyAnswer): String = when {
 /** The weighted error factor of [p] (×1.5 in a 1-point match, as for PR). */
 fun factorOf(p: StudyPosition): Float = XgRules.errorFactor(p.setup.matchLength)
 
-/** "Money game", "5-point match, 2–3, Crawford" and the cube, for a saved position: the text before the score, the score, the rest. */
+/** "Unlimited game", "5-point match, 2–3, Crawford" and the cube, for a saved position: the text before the score, the score, the rest. */
 fun contextParts(p: StudyPosition): Triple<String, List<Int>?, String> {
     val s = p.setup
     val cube = when {
@@ -215,7 +294,7 @@ fun contextParts(p: StudyPosition): Triple<String, List<Int>?, String> {
         p.doubled -> " · you are doubled"
         else -> " · cube decision"
     }
-    return if (s.matchLength == 0) Triple("Money game", null, cube + what)
+    return if (s.matchLength == 0) Triple("Unlimited game", null, cube + what)
     else Triple("${s.matchLength}-point match, ", s.score.toList(), (if (s.crawford) ", Crawford" else "") + cube + what)
 }
 
@@ -223,11 +302,55 @@ fun contextParts(p: StudyPosition): Triple<String, List<Int>?, String> {
 fun decisionText(p: StudyPosition, move: Move?, kind: DecisionKind?): String =
     if (move != null) describeAction(DecisionKind.CHECKER, p.board, Player.HUMAN, move) else kind?.let { cubeLabel(it) } ?: ""
 
-/** My positions' average error (weighted): of the positions whose game play is known and was an error. */
-suspend fun libraryAverageError(app: PlyGroundApp): Float? =
-    com.boldblot.backgammonplyground.core.NewErrors.average(
-        app.positions.positions(null).mapNotNull { sp -> sp.played?.let { answerError(sp.position, sp.analysis, it) } },
+/**
+ * Whether [a] is below the standard of Settings → Analysis for [p] (the quiz then analyzes it again): searched by the
+ * same engine at a shallower depth, or stopped early; an analysis of another engine of ours is left alone (it was
+ * asked for), one read from another program's file counts as below unless [Settings.quizKeepForeign]. Played-out games
+ * that were skipped because the decision was clear ([Settings.gamesOnErrorsOnly]) do not make an analysis shallow.
+ */
+fun belowStandard(p: StudyPosition, a: PositionAnalysis, s: Settings): Boolean {
+    val match = p.ctx().matchLength > 0
+    val checker = p.dice != null
+    val engine: String?
+    val code: Int?
+    val imported: Boolean
+    if (checker) {
+        val c = a.checker ?: return false
+        engine = c.engine; code = c.plies; imported = c.imported
+    } else {
+        val e = a.cube ?: return false
+        engine = e.engine; code = e.plies; imported = e.imported
+    }
+    if (imported) return !s.quizKeepForeign
+    if (engine != null && engine != s.analysisEngine.label) return false
+    val standard = (if (checker) s.quizCheckerDepth(match) else s.quizCubeDepth(match)).let { if (!match || s.analysisEngine != EngineKind.PURETD) it.plain else it }
+    val have = Depth.of(code ?: return true)
+    if (have.atLeast(standard)) return false
+    // Games skipped because the decision was clear: the plies before them were the standard's.
+    if (standard.search != null && have.search == null && have.plies >= standard.plies && !have.incomplete) {
+        val c = a.checker
+        val e = a.cube
+        if (checker && c != null && s.gamesOnErrorsOnly && c.candidates.size >= 2 && c.candidates[0].equity - c.candidates[1].equity > s.gamesGap) return false
+        if (!checker && e != null && kotlin.math.abs(e.noDouble - e.doubleTake) > com.boldblot.backgammonplyground.core.GameSearch.CUBE_CLEAR) return false
+    }
+    return true
+}
+
+/**
+ * My positions' average error (weighted), by the basis of Settings → My positions: the game play's error, the last
+ * quiz answer's, or both averaged per position (the analysis each has now).
+ */
+suspend fun libraryAverageError(app: PlyGroundApp): Float? {
+    val basis = app.settings.settings.first().averageBasis
+    return com.boldblot.backgammonplyground.core.NewErrors.average(
+        app.positions.positions(null).mapNotNull { sp ->
+            basis.of(
+                sp.played?.let { answerError(sp.position, sp.analysis, it) },
+                sp.lastAnswer?.let { answerError(sp.position, sp.analysis, it) },
+            )
+        },
     )
+}
 
 /** The keys (XGID, doubled) of everything in My positions, to tell which game decisions are in it. */
 suspend fun libraryKeys(app: PlyGroundApp): Set<Pair<String, Boolean>> =
@@ -292,4 +415,28 @@ object FolderAnalysis {
     }
 
     fun stop() { job?.cancel() }
+}
+
+/**
+ * A long press on a play in an analysis list: [move] searched to [a]'s full depth (as the played move is) and joined to [a] in
+ * place of its shallower value; [a] as it was when it is already searched that deeply. [player] decides on [board].
+ */
+suspend fun deepenMove(
+    app: com.boldblot.backgammonplyground.PlyGroundApp, engine: com.boldblot.backgammonplyground.core.EngineKind?,
+    board: com.boldblot.backgammonplyground.core.Board, player: Int, ctx: com.boldblot.backgammonplyground.core.CubeContext,
+    dice: com.boldblot.backgammonplyground.core.Dice, a: CheckerAnalysis, move: Move, cubeCode: Int,
+): CheckerAnalysis {
+    val target = board.applyMove(player, move)
+    val c = a.candidates.firstOrNull { board.applyMove(player, it.move) == target }
+    if (c != null && c.plies == a.candidates.firstOrNull()?.plies) return a
+    val t0 = (System.nanoTime() / 1_000_000)
+    val out = app.engine.run(engine, Waiting.ANALYSIS) {
+        val r = MatchController(this, DiceSource.secure(), AnalysisSettings(plies = a.plies, cubePlies = cubeCode)).analyzeChecker(board, ctx, dice, move, a.plies)
+        r.candidates.getOrNull(r.playedIndex)?.let { a.withCandidate(board, player, it) } ?: a
+    }
+    com.boldblot.backgammonplyground.AppLog.i(
+        "Deepen play ${MoveNotation.format(board, player, move)} at ${Depth.of(a.plies).label()} in ${(System.nanoTime() / 1_000_000) - t0} ms " +
+            "(${com.boldblot.backgammonplyground.core.PositionIds.toXgid(com.boldblot.backgammonplyground.core.PositionSetup(board, player, dice = dice, matchLength = ctx.matchLength, score = ctx.score, crawford = ctx.crawford, cube = ctx.cube, format = "XGID"))})",
+    )
+    return out
 }

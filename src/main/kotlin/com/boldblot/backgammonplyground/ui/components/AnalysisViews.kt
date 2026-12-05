@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.runtime.remember
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import com.boldblot.backgammonplyground.ui.theme.isDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -61,6 +62,10 @@ val LocalErrorUnit = staticCompositionLocalOf { ErrorUnit.EQ }
 
 /** Cube decisions from played-out games show a small ± that opens their standard error (Settings → Analysis). */
 val LocalCubeSpread = staticCompositionLocalOf { false }
+/** Settings → Display: shared pictures print the chances under each play. */
+val LocalShareChances = staticCompositionLocalOf { true }
+/** Shared pictures dark (dark grey, light text) or light. */
+val LocalShareDark = staticCompositionLocalOf { false }
 
 /** Match scores as "2-away, 3-away" instead of the score and the match length (Preferences → Display). */
 val LocalScoreAway = staticCompositionLocalOf { false }
@@ -257,7 +262,7 @@ fun odds(probs: List<Float>): Pair<String, String> {
  * each row also shows win / gammon / backgammon chances for both sides (dots in the
  * players' checker colours).
  */
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun CandidateList(
     board: Board,
@@ -281,6 +286,8 @@ fun CandidateList(
     /** "Try again": plays tried and taken back (a yellow "tried" marker) and the play made at last (a green ✓). */
     triedIndices: Set<Int> = emptySet(),
     finalIndex: Int? = null,
+    /** A long press on a play searched less deeply than the best: search it to the analysis's full depth. */
+    onDeepen: ((Int, Candidate) -> Unit)? = null,
 ) {
     val best = analysis.bestEquity
     Column(Modifier.fillMaxWidth()) {
@@ -296,7 +303,7 @@ fun CandidateList(
             val isPlayed = i == highlightIndex
             // The played row is tinted with its severity's colour and outlined.
             val bg = when {
-                i == selectedIndex -> MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
+                i == selectedIndex -> MaterialTheme.colorScheme.primary.copy(alpha = if (dark()) 0.55f else 0.38f)
                 isPlayed -> severityFill(sev).copy(alpha = if (dark()) 0.22f else 0.45f)
                 else -> Color.Transparent
             }
@@ -305,7 +312,11 @@ fun CandidateList(
                     .fillMaxWidth()
                     .background(bg, RoundedCornerShape(8.dp))
                     .let { if (isPlayed) it.border(1.5.dp, MaterialTheme.colorScheme.onSurface, RoundedCornerShape(8.dp)) else it }
-                    .let { if (onSelect != null) it.clickable { onSelect(i, c) } else it }
+                    .let { if (i == selectedIndex) it.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(8.dp)) else it }
+                    .let {
+                        if (onDeepen != null) it.combinedClickable(onClick = { onSelect?.invoke(i, c) }, onLongClick = { onDeepen(i, c) })
+                        else if (onSelect != null) it.clickable { onSelect(i, c) } else it
+                    }
                     .padding(horizontal = 8.dp, vertical = 6.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -508,17 +519,29 @@ fun CubeTable(
                 playedAnswer == DecisionKind.PASS -> 2
                 else -> answerRow
             }
-            CubeRow("No double", eval.noDouble, eval.noDouble - optimal, factor, mine == DecisionKind.NO_DOUBLE, played == DecisionKind.NO_DOUBLE, mineLabel)
-            CubeRow("Double, take", eval.doubleTake, eval.doubleTake - optimal, factor, doubled && answerRow == 1, playedDouble && playedRow == 1, mineLabel)
-            CubeRow("Double, pass", eval.doublePass, eval.doublePass - optimal, factor, doubled && answerRow == 2, playedDouble && playedRow == 2, mineLabel)
-            if (beaver) CubeRow("Double, beaver", 2 * eval.doubleTake, 2 * eval.doubleTake - optimal, factor, doubled && answerRow == 3, playedDouble && playedRow == 3, mineLabel)
+            // The decision made (my answer, else played, else the decision recorded): only its row carries the error pill.
+            val made: Int? = when {
+                mine == DecisionKind.NO_DOUBLE -> 0
+                mine == DecisionKind.DOUBLE -> answerRow
+                played == DecisionKind.NO_DOUBLE -> 0
+                played == DecisionKind.DOUBLE -> playedRow
+                kind == DecisionKind.NO_DOUBLE -> 0
+                kind == DecisionKind.DOUBLE -> answerRow
+                else -> null
+            }
+            CubeRow("No double", eval.noDouble, eval.noDouble - optimal, factor, mine == DecisionKind.NO_DOUBLE, played == DecisionKind.NO_DOUBLE, mineLabel, pill = made == null || made == 0)
+            CubeRow("Double, take", eval.doubleTake, eval.doubleTake - optimal, factor, doubled && answerRow == 1, playedDouble && playedRow == 1, mineLabel, pill = made == null || made == 1)
+            CubeRow("Double, pass", eval.doublePass, eval.doublePass - optimal, factor, doubled && answerRow == 2, playedDouble && playedRow == 2, mineLabel, pill = made == null || made == 2)
+            if (beaver) CubeRow("Double, beaver", 2 * eval.doubleTake, 2 * eval.doubleTake - optimal, factor, doubled && answerRow == 3, playedDouble && playedRow == 3, mineLabel, pill = made == null || made == 3)
             Text("Best: $best", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
         } else {
             val (take, pass, beaver) = DecisionMath.responseEquities(eval, beavers || kind == DecisionKind.BEAVER)
             val best = maxOf(take, pass, beaver ?: take)
-            CubeRow("Take", take, take - best, factor, mine == DecisionKind.TAKE, played == DecisionKind.TAKE, mineLabel)
-            CubeRow("Pass", pass, pass - best, factor, mine == DecisionKind.PASS, played == DecisionKind.PASS, mineLabel)
-            if (beaver != null) CubeRow("Beaver", beaver, beaver - best, factor, mine == DecisionKind.BEAVER, played == DecisionKind.BEAVER, mineLabel)
+            // The answer made: only its row carries the error pill (a pass that is right shows no pill on Take).
+            val made = (mine ?: played ?: kind)?.takeIf { it == DecisionKind.TAKE || it == DecisionKind.PASS || it == DecisionKind.BEAVER }
+            CubeRow("Take", take, take - best, factor, mine == DecisionKind.TAKE, played == DecisionKind.TAKE, mineLabel, pill = made == null || made == DecisionKind.TAKE)
+            CubeRow("Pass", pass, pass - best, factor, mine == DecisionKind.PASS, played == DecisionKind.PASS, mineLabel, pill = made == null || made == DecisionKind.PASS)
+            if (beaver != null) CubeRow("Beaver", beaver, beaver - best, factor, mine == DecisionKind.BEAVER, played == DecisionKind.BEAVER, mineLabel, pill = made == null || made == DecisionKind.BEAVER)
             val bestName = when {
                 beaver != null && beaver > take && beaver >= pass -> "Beaver"
                 take >= pass -> "Take"
@@ -551,7 +574,11 @@ fun CubeTable(
 }
 
 @Composable
-private fun CubeRow(label: String, equity: Float, diff: Float, factor: Float, mine: Boolean = false, played: Boolean = false, mineLabel: String = "my answer") {
+private fun CubeRow(
+    label: String, equity: Float, diff: Float, factor: Float, mine: Boolean = false, played: Boolean = false, mineLabel: String = "my answer",
+    /** The error as a coloured pill (the decision made, or none known); otherwise the difference in plain grey. */
+    pill: Boolean = true,
+) {
     val sev = XgRules.severity(-diff * factor)
     Row(
         Modifier.fillMaxWidth().let { if (mine) it.background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f), RoundedCornerShape(6.dp)) else it },
@@ -562,7 +589,10 @@ private fun CubeRow(label: String, equity: Float, diff: Float, factor: Float, mi
         if (played) Tag("played")
         Text(eq(equity), Modifier.width(70.dp), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodyMedium)
         Box(Modifier.width(76.dp), contentAlignment = Alignment.CenterEnd) {
-            if (diff < -0.0005f) ErrorPill(errText(diff), sev, style = MaterialTheme.typography.bodySmall, mono = true)
+            if (diff < -0.0005f) {
+                if (pill) ErrorPill(errText(diff), sev, style = MaterialTheme.typography.bodySmall, mono = true)
+                else Text(errText(diff), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
 }

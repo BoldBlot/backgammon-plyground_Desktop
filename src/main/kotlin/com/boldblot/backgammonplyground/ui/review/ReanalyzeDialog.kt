@@ -58,43 +58,51 @@ fun ReanalyzeDialog(
     note: String? = null,
     /** A match position or game: the match depths in Settings to start from, and the searches by played-out games on offer. */
     match: Boolean = false,
+    /** The whole match (from the game quiz's menu): no game to pick, the computer's decisions on offer. */
+    wholeMatch: Boolean = false,
     onStart: (ReanalyzeRequest) -> Unit,
 ) {
-    var r by remember { mutableStateOf(ReanalyzeRequest(settings.analysisEngine, settings.checkerDepth(match), settings.cubeDepth(match), cpu = cpuDefault)) }
+    val landscape = true   // the desktop dialog is wide: Android's two-column form
+    var r by remember { mutableStateOf(ReanalyzeRequest(settings.analysisEngine, settings.checkerDepth(match), settings.cubeDepth(match), wholeMatch = wholeMatch, cpu = cpuDefault)) }
+    // The options below the depths: this game or the match, the computer's decisions.
+    val options: @Composable () -> Unit = {
+        if (gameNumber != null || wholeMatch) {
+            Spacer(Modifier.height(if (landscape) 4.dp else 10.dp))
+            if (gameNumber != null) SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                listOf(false to "Game $gameNumber", true to "Whole match").forEachIndexed { i, (whole, label) ->
+                    SegmentedButton(
+                        selected = r.wholeMatch == whole, onClick = { r = r.copy(wholeMatch = whole) },
+                        shape = SegmentedButtonDefaults.itemShape(i, 2),
+                    ) { Text(label, maxLines = 1) }
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("The computer's decisions too", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                Switch(r.cpu, { r = r.copy(cpu = it) })
+            }
+            Text(
+                "The new analysis replaces the old one, in the review and in your statistics.",
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
-        // Wider than the default, so that four depth buttons fit across.
-        modifier = Modifier.widthIn(max = 520.dp).fillMaxWidth(0.94f),
+        // Wider than the default, so that four depth buttons fit across (two columns on the desktop).
+        modifier = Modifier.fillMaxWidth(0.94f).widthIn(max = 760.dp),
         properties = DialogProperties(usePlatformDefaultWidth = false),
-        title = { Text(title) },
+        title = null,
         text = {
             Column(Modifier.desktopVerticalScroll()) {
+                Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 4.dp))
                 AnalysisLevelPicker(
                     engine = r.engine, onEngine = { r = r.copy(engine = it) },
                     checker = r.checker, cube = r.cube, onChange = { c, cube -> r = r.copy(checker = c, cube = cube) }, match = match,
+                    landscape = landscape, extra = if (landscape) options else null,
                 )
                 if (note != null) {
                     Spacer(Modifier.height(6.dp))
                     Text(note, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                if (gameNumber != null) {
-                    Spacer(Modifier.height(10.dp))
-                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                        listOf(false to "Game $gameNumber", true to "Whole match").forEachIndexed { i, (whole, label) ->
-                            SegmentedButton(
-                                selected = r.wholeMatch == whole, onClick = { r = r.copy(wholeMatch = whole) },
-                                shape = SegmentedButtonDefaults.itemShape(i, 2),
-                            ) { Text(label, maxLines = 1) }
-                        }
-                    }
-                    Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Switch(r.cpu, { r = r.copy(cpu = it) }, modifier = Modifier.padding(end = 10.dp))
-                        Text("The computer's decisions too", style = MaterialTheme.typography.bodyMedium)
-                    }
-                    Text(
-                        "The new analysis replaces the old one, in the review and in your statistics.",
-                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                 }
             }
         },

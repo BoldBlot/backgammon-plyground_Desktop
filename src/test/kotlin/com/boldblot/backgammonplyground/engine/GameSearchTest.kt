@@ -34,6 +34,7 @@ class GameSearchTest {
     @Test
     fun `depth codes of the game searches`() {
         for (g in GameSearch.entries) {
+            if (g == GameSearch.FAST4) continue   // code 50 reads as 44 (4-ply, fast)
             val d = Depth.of(g.code)
             assertEquals(g, d.search)
             assertEquals(g.code, d.code)
@@ -47,7 +48,15 @@ class GameSearchTest {
         assertEquals(Depth(1), Depth.of(0))
         assertEquals(Depth(3, MoveFilter.WIDE), Depth.of(3))
         assertEquals(Depth(3, MoveFilter.ALL), Depth.of(4))
-        for (plies in 1..4) for (f in MoveFilter.entries) assertEquals(Depth(plies, f), Depth.of(10 * plies + f.ordinal))
+        for (plies in 1..4) for (f in MoveFilter.entries) if (plies > 1 || f != MoveFilter.FAST) assertEquals(Depth(plies, f), Depth.of(10 * plies + f.ordinal))
+        // 4-ply fast: code 50 (0.8.10 to 0.9.20) and 44 are the same search; 44 is written.
+        assertEquals(Depth(4, MoveFilter.FAST), Depth.of(50))
+        assertEquals(44, Depth.of(50).code)
+        assertEquals("4-ply, fast", Depth.of(50).label())
+        assertEquals("3-ply, fast", Depth.of(34).label(cube = true))
+        assertEquals("T-Roller 144, T3", Depth.of(74).label())
+        assertEquals(GameSearch.T288G2, GameSearch.tRoller(288, cube = false, gate = GameSearch.TGate.T2))
+        assertEquals(GameSearch.TC144, GameSearch.tRoller(144, cube = true))
         assertEquals("3-ply, pruned, incomplete", Depth.of(132).label())
         assertTrue(Depth.of(132).incomplete)
         assertEquals(Depth(3, MoveFilter.WIDE), Depth.of(53).plain)
@@ -145,22 +154,32 @@ class GameSearchTest {
     }
 
     @Test
-    fun `whole-game analysis plays games out only for errors`() {
+    fun `whole-game analysis plays games out only where the second play is close`() {
         val e = TestEngine.engine
         assumeTrue(e != null)
         e!!
-        val full = e.rankMoves(play.board, play.ctx, play.d1, play.d2, GameSearch.G36.code, null)
         val quick = e.rankMoves(play.board, play.ctx, play.d1, play.d2, Depth(3, MoveFilter.WIDE).code, null)
+        val gap = quick.candidates[0].equity - quick.candidates[1].equity
         e.gamesOnErrorsOnly = true
         try {
-            // The 3-ply best play, played: no games.
-            val best = e.rankMoves(play.board, play.ctx, play.d1, play.d2, GameSearch.G36.code, quick.candidates[0].move)
-            assertEquals(Depth(3, MoveFilter.WIDE).code, best.candidates[best.playedIndex].plies)
-            // A clear error: played out, and the move played goes through the games.
-            val bad = e.rankMoves(play.board, play.ctx, play.d1, play.d2, GameSearch.G36.code, full.candidates.last().move)
-            assertEquals(GameSearch.G36.code, bad.candidates[bad.playedIndex].plies)
-            assertEquals(GameSearch.G36.code, bad.candidates[0].plies)
-        } finally { e.gamesOnErrorsOnly = false }
+            // The second play is farther than the gap: no games, and the analysis says 3-ply.
+            e.gamesGap = (gap - 0.001f).coerceAtLeast(0f)
+            val far = e.rankMoves(play.board, play.ctx, play.d1, play.d2, GameSearch.G36.code, quick.candidates[0].move)
+            assertEquals(Depth(3, MoveFilter.WIDE).code, far.candidates[far.playedIndex].plies)
+            // The analysis a game records says so too: 3-ply, not the games asked for.
+            val mc = com.boldblot.backgammonplyground.core.MatchController(
+                e, com.boldblot.backgammonplyground.core.DiceSource.secure(),
+                com.boldblot.backgammonplyground.core.AnalysisSettings(plies = GameSearch.G36.code, cubePlies = Depth(3).code),
+            )
+            e.rankMoves(cube.board, cube.ctx, 1, 2, Depth(1).code, null)
+            val rec = mc.analyzeChecker(play.board, play.ctx, play.s.dice!!, quick.candidates[0].move, GameSearch.G36.code)
+            assertEquals(Depth(3, MoveFilter.WIDE).code, rec.plies)
+            // The second play is within the gap: played out, whichever play was played.
+            e.gamesGap = gap + 0.001f
+            val close = e.rankMoves(play.board, play.ctx, play.d1, play.d2, GameSearch.G36.code, quick.candidates.last().move)
+            assertEquals(GameSearch.G36.code, close.candidates[close.playedIndex].plies)
+            assertEquals(GameSearch.G36.code, close.candidates[0].plies)
+        } finally { e.gamesOnErrorsOnly = false; e.gamesGap = SearchEngine.DEFAULT_GAMES_GAP }
     }
 
     @Test

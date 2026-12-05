@@ -8,6 +8,9 @@ import com.boldblot.backgammonplyground.core.CubeContext
 import com.boldblot.backgammonplyground.core.CubeEval
 import com.boldblot.backgammonplyground.core.Depth
 import com.boldblot.backgammonplyground.core.GameSearch
+import com.boldblot.backgammonplyground.core.PositionIds
+import com.boldblot.backgammonplyground.core.PositionSetup
+import com.boldblot.backgammonplyground.AppLog
 import com.boldblot.backgammonplyground.core.SearchMonitor
 import com.boldblot.backgammonplyground.core.MAX_PLIES
 import com.boldblot.backgammonplyground.core.Move
@@ -44,15 +47,35 @@ abstract class SearchEngine : AnalysisEngine {
 
     /**
      * Everything but the analysis of one position (play, whole games, the background): played-out games
-     * ([GameSearch]) only for the checker plays that the plies before them call an error of [ERROR_FLOOR] or
-     * more (a setting). A roll ranked without a move played (a hint, the computer's choice) is played out when
+     * ([GameSearch]) only for the checker plays where the plies before them leave the second play within
+     * [gamesGap] of the best (settings). A roll ranked without a move played (a hint, the computer's choice) is played out when
      * someone waits for it ([monitor]), and not when it is only ranked ahead.
      */
     @Volatile var gamesOnErrorsOnly: Boolean = false
 
+    /**
+     * Background analysis with T-Roller (Settings → Advanced engine settings): the search stops at the T-Roller gate, before
+     * its played-out games (checker play keeps its 4-ply values, a cube decision its 3-ply ones); the games are played on a
+     * tap in the review ("Play out").
+     */
+    @Volatile var gatesOnly: Boolean = false
+
+    /** The deepest search in a pure race, XG plies (Settings → Analysis → Races; [Depth.inRace]); 0 = no race rule. Set per call by
+     * [EngineService]: only a game's own searches (the computer's play, the analysis during the game) have it. */
+    @Volatile var raceDepth: Int = 0
+
+    /** The last race depth change logged (one line per decision, not per call). */
+    private var raceLogged: Any? = null
+
+    /** With [gamesOnErrorsOnly]: the largest equity gap (normalized) between the best and the second play that is played out. */
+    @Volatile var gamesGap: Float = DEFAULT_GAMES_GAP
+
     /** Makes a running native search return at once ([requestStop]), and allows searches again ([clearStop]). */
     protected open fun requestStop() {}
     protected open fun clearStop() {}
+
+    /** Makes the search running on this engine return at once with what it has (a search nobody watches: the background analysis). */
+    fun stopNow() = requestStop()
 
     /**
      * Equity for [ctx].onRoll of each of [posts] (positions after its play, none of them a finished game) by
@@ -71,7 +94,24 @@ abstract class SearchEngine : AnalysisEngine {
     protected open fun gamesCube(board: Board, ctx: CubeContext, search: GameSearch, base: CubeEval): Pair<CubeEval, Boolean>? = null
 
     /** The plain code a search runs with: the half of a dual code for [ctx], without games where they cannot be played. */
-    private fun codeFor(plies: Int, ctx: CubeContext, cube: Boolean): Int {
+    private fun codeFor(board: Board, plies: Int, ctx: CubeContext, cube: Boolean): Int {
+        val code = plainCodeFor(plies, ctx, cube)
+        if (raceDepth <= 0 || !board.isRace()) return code
+        val race = Depth.inRace(code, raceDepth, cube)
+        if (race != code) {
+            val key = listOf(board, ctx, cube, code, race)
+            if (key != raceLogged) {
+                raceLogged = key
+                val xgid = runCatching {
+                    PositionIds.toXgid(PositionSetup(board, ctx.onRoll, cube = ctx.cube, matchLength = ctx.matchLength, score = ctx.score, crawford = ctx.crawford, jacoby = ctx.jacoby, format = "XGID"))
+                }.getOrDefault("?")
+                AppLog.i("Race: ${if (cube) "cube" else "checker"} depth $code -> $race (race setting $raceDepth-ply) $xgid")
+            }
+        }
+        return race
+    }
+
+    private fun plainCodeFor(plies: Int, ctx: CubeContext, cube: Boolean): Int {
         val code = Depth.resolve(plies, ctx.matchLength > 0)
         val d = Depth.of(code)
         val gs = d.search ?: return code
@@ -93,21 +133,33 @@ abstract class SearchEngine : AnalysisEngine {
     private var cachedPlies: Int = 0
 
     override fun rankMoves(board: Board, ctx: CubeContext, d1: Int, d2: Int, plies: Int, played: Move?): RankResult {
-        val code = codeFor(plies, ctx, cube = false)
+        val code = codeFor(board, plies, ctx, cube = false)
         if (monitor?.stop != true) clearStop()
         val games = Depth.of(code).search?.takeIf { it.games > 0 }
-        if (games != null && gamesOnErrorsOnly && cacheKey != keyOf(board, ctx, d1, d2, code)) {
-            val plain = Depth.of(code).plain.code
-            if (played == null) {
-                if (monitor == null) return ranked(board, ctx, d1, d2, plain, null)
-            } else {
-                val quick = ranked(board, ctx, d1, d2, plain, played)
-                val i = quick.playedIndex
-                if (i <= 0 || quick.candidates[0].equity - quick.candidates[i].equity < ERROR_FLOOR) return quick
-            }
-        }
-        return ranked(board, ctx, d1, d2, code, played)
+        if (games == null || !gamesOnErrorsOnly || cacheKey == keyOf(board, ctx, d1, d2, code)) return ranked(board, ctx, d1, d2, code, played)
+        val plain = Depth.of(code).plain.code
+        // A roll ranked ahead, or the computer's choice: nobody waits for games.
+        if (played == null) return if (monitor == null) ranked(board, ctx, d1, d2, plain, null) else ranked(board, ctx, d1, d2, code, played)
+        // The same decision again, settled before by its plies: no games, as before (unless the gap asked for has grown).
+        val settled = cached?.takeIf { cachedSettled && cacheKey == keyOf(board, ctx, d1, d2, plain) }
+        if (settled != null && gapOf(settled) > gamesGap) return ranked(board, ctx, d1, d2, plain, played)
+        // Played out only when the second play is within [gamesGap] of the best: the games search looks at the gap after
+        // its first stage (the plies, which the plain search would do too), and stops there for a clear decision.
+        gate = gamesGap
+        try { return ranked(board, ctx, d1, d2, code, played) } finally { gate = null }
     }
+
+    /** The equity between the best two plays of [r] (the searched ones come first, best first); infinite with one play. */
+    private fun gapOf(r: RankResult): Float = if (r.candidates.size < 2) Float.POSITIVE_INFINITY else r.candidates[0].equity - r.candidates[1].equity
+
+    /** With [gamesOnErrorsOnly]: the gap the games search in progress checks after its plies; null = play them out. */
+    private var gate: Float? = null
+
+    /** Set by [rank]: the last games search stopped after its plies, the decision being clear. */
+    private var gatedOut = false
+
+    /** [cached] is such a ranking, kept under the key of its plain depth. */
+    private var cachedSettled = false
 
     private fun keyOf(board: Board, ctx: CubeContext, d1: Int, d2: Int, plies: Int): Any =
         listOf(board, ctx, minOf(d1, d2), maxOf(d1, d2), Depth.of(plies), rankingMode)
@@ -141,10 +193,15 @@ abstract class SearchEngine : AnalysisEngine {
                 return RankResult(list, list.indexOf(moved)).also { cached = it; cachedPlies = plies }
             }
         }
+        gatedOut = false
         return rank(board, ctx, d1, d2, plies, played).also {
             // A stopped search is not kept: asked again, it runs again.
-            if (it.candidates.any { c -> c.plies >= Depth.INCOMPLETE }) { cacheKey = null; cached = null }
-            else { cacheKey = key; cached = it; cachedPlies = plies }
+            if (it.candidates.any { c -> c.plies >= Depth.INCOMPLETE }) { cacheKey = null; cached = null; cachedSettled = false }
+            else if (gatedOut) {
+                // Settled by its plies: kept as the plain search of the roll, which is what it is.
+                val plain = Depth.of(plies).plain.code
+                cacheKey = keyOf(board, ctx, d1, d2, plain); cached = it; cachedPlies = plain; cachedSettled = true
+            } else { cacheKey = key; cached = it; cachedPlies = plies; cachedSettled = false }
         }
     }
 
@@ -164,6 +221,24 @@ abstract class SearchEngine : AnalysisEngine {
 
     private fun plays(n: Int) = if (n == 1) "1 play" else "$n plays"
 
+    /**
+     * [move] alone valued as the last stage of a ranking at [plies] (a [Depth] code) values its plays: the plies (4-ply for
+     * T-Roller), then the games and the blend where the search has them. For a play added to an analysis made already (Deep
+     * dive, a play set later): no new ranking of every play. Null when stopped.
+     */
+    fun valuePlay(board: Board, ctx: CubeContext, move: Move, plies: Int): Candidate? {
+        val code = codeFor(board, plies, ctx, cube = false)
+        val d = Depth.of(code)
+        val s = d.search
+        val post = board.applyMove(ctx.onRoll, move)
+        val n = s?.plies ?: d.plies
+        val e = deeper(board, ctx, listOf(post), n, "$n-ply on 1 play")?.firstOrNull() ?: return null
+        if (s == null || s.games == 0 || post.off(ctx.onRoll) >= 15) return Candidate(move, e.equity, e.probs, code)
+        val g = gameValues(ctx, listOf(post), s) ?: return if (monitor?.stop == true) null else Candidate(move, e.equity, e.probs, code)
+        val eq = if (s.blend > 0f) (1 - s.blend) * e.equity + s.blend * g.first[0] else g.first[0]
+        return Candidate(move, eq, e.probs, if (g.second < s.games) code + Depth.INCOMPLETE else code)
+    }
+
     /** Leaves the ranking cache alone: the bar must not cost the deep ranking done ahead of a move. */
     override fun bestPlayChances(board: Board, ctx: CubeContext, d1: Int, d2: Int): List<Float>? =
         rank(board, ctx, d1, d2, 0, null).candidates.firstOrNull()?.probs
@@ -181,7 +256,13 @@ abstract class SearchEngine : AnalysisEngine {
         val depthOf = Depth.of(plies)
         var stopped = false
         val search = depthOf.search
-        if (depthOf.plies >= 2 && posts.size > 1 && !decided(probs) && !exactAtOnePly(ctx, posts) && search == null) {
+        // Fast depths (codes 24, 34, 44): a funnel without games.
+        val fastStages = if (search == null && depthOf.filter == MoveFilter.FAST && depthOf.plies >= 2) when (depthOf.plies) {
+            2 -> listOf(Triple(2, 0.08f, 8))
+            3 -> listOf(Triple(2, 0.16f, 16), Triple(3, 0.08f, 8))
+            else -> listOf(Triple(2, 0.16f, 16), Triple(3, 0.08f, 8), Triple(4, 0.04f, 3))
+        } else null
+        if (fastStages == null && depthOf.plies >= 2 && posts.size > 1 && !decided(probs, ctx) && !exactAtOnePly(ctx, posts) && search == null) {
             val within = depthOf.filter.within
             val best = eq.max()
             // Every move whose 1-ply equity is within the window of the best is searched deeper, and
@@ -206,11 +287,15 @@ abstract class SearchEngine : AnalysisEngine {
                     depth[i] = code
                 }
             }
-        } else if (search != null && posts.size > 1 && !decided(probs) && !exactAtOnePly(ctx, posts)) {
+        } else if ((search != null || fastStages != null) && posts.size > 1 && !decided(probs, ctx) && !exactAtOnePly(ctx, posts)) {
             // A funnel: fewer and fewer plays at each deeper stage, the last of them by played-out games.
             // The move played goes through every stage. (plies, window, most plays; plies 0 = the games.)
-            val stages = if (search.games == 0) listOf(Triple(2, 0.16f, 16), Triple(3, 0.08f, 8), Triple(search.plies, search.within, search.plays))
+            // T-Roller (blend > 0): 4-ply fast, then games on the plays 4-ply searched, valued half 4-ply, half games.
+            val stages = fastStages ?: if (search!!.games == 0) listOf(Triple(2, 0.16f, 16), Triple(3, 0.08f, 8), Triple(search.plies, search.within, search.plays))
+            else if (search.blend > 0f) listOf(Triple(2, 0.16f, 16), Triple(3, 0.08f, 8), Triple(4, search.within, search.plays), Triple(0, Float.POSITIVE_INFINITY, search.plays))
             else listOf(Triple(search.plies, 0.16f, 16), Triple(0, search.within, search.plays))
+            val blend = search?.blend ?: 0f
+            var ranDeep = true   // T-Roller: games only when the 4-ply stage searched more than one play
             var alive = posts.indices.toList()
             var last = alive
             for ((n, st) in stages.withIndex()) {
@@ -219,21 +304,35 @@ abstract class SearchEngine : AnalysisEngine {
                 // The first stage always takes the best few, as the plain search does: a window alone can drop the right move by a hair.
                 val keep = (byEq.filter { eq[it] >= best - st.second }.take(st.third) + (if (n == 0) byEq.take(MIN_SEARCHED) else emptyList()) +
                     listOfNotNull(playedIdx.takeIf { it >= 0 })).distinct()
+                if (blend > 0f && st.first == 0 && !ranDeep) break
+                // Background, gate only: the plays stay at the plies searched; the games wait for a tap.
+                if (gatesOnly && blend > 0f && st.first == 0) break
                 last = keep
-                if (keep.size <= 1) continue
+                if (keep.size <= 1) { if (st.first > 0) ranDeep = false; continue }
+                if (st.first > 0) ranDeep = true
                 val final = n == stages.lastIndex
                 val code = if (final) plies else Depth(st.first, MoveFilter.WIDE).code
                 if (st.first > 0) {
                     val evals = deeper(board, ctx, keep.map { posts[it] }, st.first, "${st.first}-ply on ${plays(keep.size)}")
                     if (evals == null) { stopped = true; break }
                     keep.forEachIndexed { j, i -> probs[i] = evals[j].probs; eq[i] = evals[j].equity; depth[i] = code }
+                    // A clear decision (the second play is farther than the gap): no games. The plays keep the plies' depth.
+                    val g = gate
+                    if (n == 0 && g != null && !final) {
+                        val top = keep.map { eq[it] }.sortedDescending()
+                        if (top.size >= 2 && top[0] - top[1] > g) { gatedOut = true; alive = keep; last = emptyList(); break }
+                    }
                 } else {
                     // A play that ends the game needs no games: its value is exact, and it is the best there is.
                     val live = keep.filter { posts[it].off(mover) < 15 }
-                    val got = if (live.size == keep.size) gameValues(ctx, live.map { posts[it] }, search) else null
+                    val gs = search!!
+                    val got = if (live.size == keep.size) gameValues(ctx, live.map { posts[it] }, gs) else null
                     if (got == null) { stopped = monitor?.stop == true; if (stopped) break else continue }
-                    val partial = got.second < search.games
-                    keep.forEachIndexed { j, i -> eq[i] = got.first[j]; depth[i] = if (partial) code + Depth.INCOMPLETE else code }
+                    val partial = got.second < gs.games
+                    keep.forEachIndexed { j, i ->
+                        eq[i] = if (blend > 0f) (1 - blend) * eq[i] + blend * got.first[j] else got.first[j]
+                        depth[i] = if (partial) code + Depth.INCOMPLETE else code
+                    }
                     if (partial) { stopped = false; alive = keep; last = emptyList(); break }
                 }
                 alive = keep
@@ -260,11 +359,17 @@ abstract class SearchEngine : AnalysisEngine {
      * gammon and backgammon chances are the same after every play (1-ply chances, for the mover).
      * A deeper search could only find the same value for each play, so it is skipped.
      */
-    private fun decided(probs: List<List<Float>>): Boolean {
+    private fun decided(probs: List<List<Float>>, ctx: CubeContext): Boolean {
         fun same(i: Int) = probs.maxOf { it[i] } - probs.minOf { it[i] } < DECIDED_CHANCE
         val lost = probs.all { it[0] < DECIDED_CHANCE }
         val won = probs.all { it[0] > 1 - DECIDED_CHANCE }
-        return (lost || won) && (1..4).all { same(it) }
+        if (!lost && !won) return false
+        // In a match, a player whose single win at this cube wins the match gains nothing by a gammon (double
+        // match point: neither does), so their gammon and backgammon chances need not be the same.
+        fun gammonsCount(player: Int) = ctx.matchLength == 0 || ctx.matchLength - ctx.score[player] > ctx.cube.value
+        val mine = !gammonsCount(ctx.onRoll) || (same(1) && same(2))
+        val theirs = !gammonsCount(1 - ctx.onRoll) || (same(3) && same(4))
+        return mine && theirs
     }
 
     override fun chooseMove(board: Board, ctx: CubeContext, d1: Int, d2: Int, level: CpuLevel): Move {
@@ -290,30 +395,55 @@ abstract class SearchEngine : AnalysisEngine {
     /** The engine's cube decision for [ctx].onRoll at XG depth [plies] ([cubeDecision] caches it). */
     protected abstract fun computeCube(board: Board, ctx: CubeContext, plies: Int): CubeEval
 
+    /**
+     * Set while [computeCube] runs a 3-ply cube level (plain or fast) of match play: PureTD then decides double / no double with
+     * the 30B leaf cube lives. Not for the 3-ply check of the games searches.
+     */
+    protected var leafLife = false
+
+    /** How close a cube decision is: |min(DT, DP) - ND| when the cube can be turned, and |DT - DP| (the take). */
+    private fun margin(e: CubeEval): Float {
+        val take = abs(e.doubleTake - e.doublePass)
+        return if (e.cubeAvailable) minOf(abs(minOf(e.doubleTake, e.doublePass) - e.noDouble), take) else take
+    }
+
     /** The last cube decision: the computer's own and the analysis of it are often the same evaluation. */
     private var cubeKey: Any? = null
     private var cubeCached: CubeEval? = null
 
     private fun cubeKeyOf(board: Board, ctx: CubeContext, plies: Int) =
-        listOf(board, ctx, Depth.of(codeFor(plies, ctx, cube = true)).let { it.search ?: it.plies }, rankingMode)
+        listOf(board, ctx, Depth.of(codeFor(board, plies, ctx, cube = true)).let { it.search ?: (it.plies to (it.filter == MoveFilter.FAST)) }, rankingMode)
 
     final override fun cubeDecision(board: Board, ctx: CubeContext, plies: Int): CubeEval {
         cachedCube(board, ctx, plies)?.let { return it }
-        val code = codeFor(plies, ctx, cube = true)
+        val code = codeFor(board, plies, ctx, cube = true)
         val mon = monitor
         if (mon?.stop != true) clearStop()
         val d = Depth.of(code)
-        // Watched, 4-ply comes after 3-ply: stopped, it still has the 3-ply decision to show.
-        val steps = if (mon != null && d.plies == 4) listOf(3, 4) else listOf(d.plies)
+        val match = ctx.matchLength > 0
+        // Fast (2-4 ply): the shallow stage first, deeper only while the decision is close. Matches: 2-ply, 3-ply if 2-ply is
+        // within 0.04, 4-ply if 3-ply is within 0.02. Unlimited games at 4-ply: 3-ply, then 4-ply if within 0.04.
+        val fast = d.search == null && d.filter == MoveFilter.FAST && d.plies >= 2
+        val stages: List<Pair<Int, Float>> = when {
+            fast && !match && d.plies == 4 -> listOf(3 to 0.04f, 4 to 0f)
+            fast -> listOf(2 to 0.04f, 3 to 0.02f, 4 to 0f).filter { it.first <= d.plies }
+            // Watched, 4-ply comes after 3-ply: stopped, it still has the 3-ply decision to show.
+            mon != null && d.plies == 4 -> listOf(3 to Float.POSITIVE_INFINITY, 4 to 0f)
+            else -> listOf(d.plies to 0f)
+        }
         var res: CubeEval? = null
         var at = 0
         var stopped = false
-        for (n in steps) {
+        for ((i, st) in stages.withIndex()) {
+            val n = st.first
             mon?.report("Cube decision, $n-ply", 0, 0)
-            val e = computeCube(board, ctx, Depth(n).code)
+            // 30B on the 3-ply levels of match play (plain or fast), not on the games searches' 3-ply check.
+            leafLife = match && n == 3 && d.plies == 3 && d.search == null
+            val e = try { computeCube(board, ctx, Depth(n).code) } finally { leafLife = false }
             if (mon?.stop == true) { stopped = true; break }
             res = e
-            at = if (n == d.plies) code else Depth(n).code
+            at = if (n == d.plies) code else Depth(n, if (fast) MoveFilter.FAST else MoveFilter.ALL).code
+            if (fast && i < stages.lastIndex && margin(e) >= st.second) { at = code; break }
         }
         val search = d.search
         if (!stopped && search != null && search.games > 0) {
@@ -376,7 +506,7 @@ abstract class SearchEngine : AnalysisEngine {
         return (actual - mean).toFloat()
     }
 
-    // GNU Backgammon's position and match IDs come from core/PositionIds, not from the engines.
+    // GNU Backgammon's position and match IDs come from core/PositionIds, not from the engine.
     override fun positionId(board: Board, onRoll: Int): String = ""
     override fun matchId(ctx: CubeContext, d1: Int, d2: Int): String = ""
 
@@ -394,8 +524,8 @@ abstract class SearchEngine : AnalysisEngine {
         /** The depth code of a level's cube decisions. */
         fun levelCubePlies(level: CpuLevel): Int = if (level == CpuLevel.NEW_BEST) GameSearch.C44.code else levelPlies(level)
 
-        /** With [gamesOnErrorsOnly]: a checker play this far behind the best (normalized equity) is played out. */
-        const val ERROR_FLOOR = 0.005f
+        /** The default of [gamesGap] (it was the error floor before build 86). */
+        const val DEFAULT_GAMES_GAP = 0.005f
 
         /** Standard deviation of the noise added to each equity (weaker levels). */
         fun levelNoise(level: CpuLevel): Double = when (level) {

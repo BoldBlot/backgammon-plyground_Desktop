@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Builds the single-file Linux package: build/dist/Backgammon_PlyGround-<version>-x86_64.AppImage
 # Gradle's packageAppImage only makes the app folder, with its own Java; appimagetool turns that into the one file.
-#   APPIMAGETOOL=/path/to/appimagetool scripts/package-appimage.sh
+#   scripts/package-appimage.sh   (appimagetool from tools/, kept out of git; APPIMAGETOOL=/path overrides)
 # appimagetool: https://github.com/AppImage/appimagetool/releases
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-TOOL="${APPIMAGETOOL:?set APPIMAGETOOL to the path of appimagetool}"
+TOOL="${APPIMAGETOOL:-$ROOT/tools/appimagetool-x86_64.AppImage}"
+[ -x "$TOOL" ] || { echo "appimagetool not found at $TOOL: set APPIMAGETOOL" >&2; exit 1; }
 cd "$ROOT"
 VERSION=$(sed -n 's/^desktopVersion=//p' gradle.properties)
 ./gradlew packageAppImage --console=plain > build/package-appimage.log 2>&1 || { tail -30 build/package-appimage.log; exit 1; }

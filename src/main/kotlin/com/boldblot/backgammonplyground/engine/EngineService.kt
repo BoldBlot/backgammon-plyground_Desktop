@@ -14,18 +14,53 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
 import java.io.File
+import com.boldblot.backgammonplyground.BuildConfig
 import java.util.EnumMap
 import com.boldblot.backgammonplyground.AppLog
 import java.util.concurrent.Executors
 
 /** Who waits for a search: the limits differ (Settings → Analysis). */
 enum class Waiting { ANALYSIS, PLAY }
+
+/** What a call into the engine is for, for the analysis indicator (Settings → Data and Help → Debug). */
+enum class ActivityKind { PLAY, ANALYSIS, BACKGROUND }
+
+/** One call into the engine that has not returned: running, or waiting its turn on the engine thread. */
+class EngineActivity(
+    val id: Long, val kind: ActivityKind,
+    /** What it is, for Data and help ("Deep dive: version 5 of 12"); from the caller's [EngineLabel]. */
+    val what: String,
+    /** Shown in Data and help as part of a [WorkItem] (with its own Stop), not on a line of its own. */
+    val owned: Boolean,
+    val label: EngineLabel? = null,
+) {
+    /** The engine searching for it once it runs (null while it waits its turn). */
+    @Volatile var engine: SearchEngine? = null
+}
+
+/** The name of the engine calls made under it ([kotlinx.coroutines.withContext]), and whether a [WorkItem] stands for them. */
+class EngineLabel(
+    val what: String, val owned: Boolean = false,
+    /** Work ahead (the quiz's look-ahead): stopped at once when someone waits for the main slot ([preempted] is then set). */
+    val preemptible: Boolean = false,
+    /** Someone waits for this one (like a watched search): it stops a [preemptible] search running in the main slot. */
+    val preempts: Boolean = false,
+) : kotlin.coroutines.AbstractCoroutineContextElement(EngineLabel) {
+    /** Stopped to let a waiting search go first: its result is incomplete and should be thrown away. */
+    @Volatile var preempted: Boolean = false
+    companion object Key : kotlin.coroutines.CoroutineContext.Key<EngineLabel>
+}
+
+private class ActivityElement(val a: EngineActivity) : kotlin.coroutines.AbstractCoroutineContextElement(ActivityElement) {
+    companion object Key : kotlin.coroutines.CoroutineContext.Key<ActivityElement>
+}
 
 /**
  * A search someone waits for, as the screen shows it: what it is doing, [done] of [total] steps (0 of 0: not
@@ -34,15 +69,14 @@ enum class Waiting { ANALYSIS, PLAY }
 data class SearchProgress(val id: Long, val waiting: Waiting, val what: String, val done: Int, val total: Int, val startedAt: Long, val limitMs: Long)
 
 /**
- * Owns the engines (PureTD, GNU Backgammon, Open Sage). They are not thread-safe, so every call
+ * Owns the engine (PureTD, one copy per network size). It is not thread-safe, so every call
  * goes through [run] (or the [analysis] / [of] views called inside it), which executes on one
  * dedicated thread, the game's slot (the deeper searches spread their own work over
- * [gameThreads] cores). PureTD loads at start; the others the first time they are used.
+ * [gameThreads] cores). PureTD loads at start.
  *
- * The background analysis has a slot of its own when PureTD analyzes ([twoSlots]): a second
- * PureTD on the same networks, on its own thread ([runBackground]) with [backgroundThreads] and
- * [backgroundLow] priority, so the game never waits for it. GNU Backgammon (globals) and Open
- * Sage (one thread pool for all its copies) can't have a second copy.
+ * The background analysis has a slot of its own ([twoSlots]): a second PureTD on the same networks,
+ * on its own thread ([runBackground]) with [backgroundThreads] and [backgroundLow] priority, so the
+ * game never waits for it.
  */
 class EngineService() {
 
@@ -64,13 +98,135 @@ class EngineService() {
     /** The active network's engine. Call after [start], on the engine thread. */
     val engine: PureTdEngine get() = ptd(net).engine
     private val ptdHandle: Long get() = ptd(net).handle
-    private var sageHandle = 0L
 
-    /** Cores the phone has online (Android tells any app, no permission needed). */
+    /** The GPU check's setting the GPU games run with: the shader's multiply-add mode and tile. */
+    data class GpuSetting(val fma: Boolean, val tile: String)
+
+    /**
+     * T-Roller's games on the GPU (experimental, Advanced engine settings): the setting to use, or null (off, or no passing GPU
+     * check for this app version, net and Android version). Applied on the engine thread before each search.
+     */
+    @Volatile var gpuWanted: GpuSetting? = null
+    private var gpuOpen: Triple<PureTdNet, GpuSetting, GpuGames>? = null
+    /** A setting that failed (opening, or a search): not tried again until the settings change. */
+    @Volatile private var gpuFailedFor: GpuSetting? = null
+    /** What the GPU path is doing, for the error report ("off", "on: Adreno 830 ...", "failed: ..."). */
+    @Volatile var gpuState: String = "off"
+        private set
+
+    /**
+     * Advanced engine settings: during a game ([inGame]) the GPU games belong to the background analysis, and the game's own
+     * searches play their games on the CPU. Outside a game the GPU goes back to the main analysis, once the background
+     * position in progress is done: one engine holds the GPU at a time, never both.
+     */
+    @Volatile var gpuToBackground: Boolean = false
+        set(v) { field = v; settleGpu() }
+    /** The game screen is open with a match in play. */
+    @Volatile var inGame: Boolean = false
+        set(v) { if (field != v) { field = v; settleGpu() } }
+
+    private enum class GpuSlot { MAIN, BACKGROUND }
+    private val gpuLock = Any()
+    private var gpuOwner = GpuSlot.MAIN
+    private var mainBusy = false
+    private var backBusy = false
+    /** The main search ran on the CPU because the background analysis held the GPU (logged once per spell). */
+    private var mainWithoutGpu = false
+    @Volatile private var backEngine: PureTdEngine? = null
+
+    /** The slot that holds the GPU now, for the top label ("GPU" while the background analysis has it). */
+    val gpuWithBackground: Boolean get() = synchronized(gpuLock) { gpuOpen != null && gpuOwner == GpuSlot.BACKGROUND }
+
+    /** Moves the GPU games to the slot that should have them, when the slot holding them is not searching. */
+    private fun settleGpu() = synchronized(gpuLock) {
+        val open = gpuOpen
+        val main = open?.let { ptds[it.first]?.engine }
+        val back = backEngine
+        if (open == null || gpuFailedFor == open.second) {
+            main?.gpu = null; back?.gpu = null
+            return@synchronized
+        }
+        val want = if (gpuToBackground && inGame && twoSlots) GpuSlot.BACKGROUND else GpuSlot.MAIN
+        if (gpuOwner != want && !(if (gpuOwner == GpuSlot.MAIN) mainBusy else backBusy) && (want == GpuSlot.MAIN || back != null)) {
+            gpuOwner = want
+            AppLog.i("GPU games moved to the ${if (want == GpuSlot.MAIN) "main analysis" else "background analysis"} (in game: $inGame, setting: $gpuToBackground)")
+        }
+        main?.gpu = if (gpuOwner == GpuSlot.MAIN) open.third else null
+        back?.gpu = if (gpuOwner == GpuSlot.BACKGROUND) open.third else null
+        if (back != null && back.onGpuFailure == null) back.onGpuFailure = main?.onGpuFailure
+    }
+
+    private fun enterSlot(main: Boolean) = synchronized(gpuLock) {
+        if (main) mainBusy = true else backBusy = true
+        settleGpu()
+        if (main && gpuOpen != null && gpuOwner == GpuSlot.BACKGROUND) {
+            if (!mainWithoutGpu) AppLog.i("GPU games held by the background analysis: the main search plays its games on the CPU until it is done")
+            mainWithoutGpu = true
+        } else if (main) mainWithoutGpu = false
+    }
+
+    private fun exitSlot(main: Boolean) = synchronized(gpuLock) {
+        if (main) mainBusy = false else backBusy = false
+        settleGpu()
+    }
+
+    /** Opens, reopens (another net or setting) or closes the GPU games as [gpuWanted] says. On the engine thread. */
+    private fun applyGpu() {
+        val want = gpuWanted?.takeIf { it != gpuFailedFor }
+        val cur = gpuOpen
+        if (cur != null && (want == null || cur.first != net || cur.second != want)) {
+            synchronized(gpuLock) {
+                ptds[cur.first]?.engine?.gpu = null
+                backEngine?.gpu = null
+                gpuOwner = GpuSlot.MAIN
+            }
+            runCatching { cur.third.close() }
+            gpuOpen = null
+            AppLog.i("GPU games closed (${if (want == null) "off" else "net or setting changed"})")
+            gpuState = "off"
+        }
+        if (want == null || gpuOpen != null) return
+        val t0 = (System.nanoTime() / 1_000_000)
+        if (!VkGamesNative.load()) {
+            gpuFailedFor = want; gpuState = "failed: library not loaded (${VkGamesNative.loadError})"; AppLog.error("GPU games: $gpuState"); return
+        }
+        val dir = PureTdNative.files()
+        VkGamesNative.nativeSetTile(want.tile)
+        val vk = VkGamesNative.nativeOpen(File(dir, net.cubeless).path, File(EngineFiles.writableDir(), "puretd-bearoff.bin").path, cores, 16384, -1, want.fma, false)
+        if (vk == 0L) { gpuFailedFor = want; gpuState = "failed: the GPU could not be opened"; AppLog.error("GPU games: $gpuState (fma ${want.fma}, tile ${want.tile}, net ${net.name})"); return }
+        val device = runCatching { VkGamesNative.nativeDevice(vk) }.getOrDefault("?")
+        val g = GpuGames(ptdHandle, vk, cores)
+        val e = engine
+        e.onGpuFailure = { why -> gpuFailedFor = want; gpuState = "failed: $why" }
+        gpuOpen = Triple(net, want, g)
+        settleGpu()
+        gpuState = "on: $device, fma ${want.fma}, tile ${want.tile}, net ${net.name}"
+        AppLog.i("GPU games opened in ${(System.nanoTime() / 1_000_000) - t0} ms: $gpuState")
+    }
+
+    /**
+     * The GPU check (Advanced engine settings): every shader setting against the CPU code, bit for bit, and its speed, with the
+     * selected net. The report's last line is "BEST fma=F tile=T" or "BEST none (...)". Runs on the engine thread (up to about a
+     * minute); the GPU games are closed first.
+     */
+    suspend fun gpuCheck(): String = withContext(dispatcher) {
+        val keep = gpuWanted
+        gpuWanted = null
+        applyGpu()
+        gpuWanted = keep
+        gpuFailedFor = null
+        if (!VkGamesNative.load()) return@withContext "Library not loaded: ${VkGamesNative.loadError}\nBEST none (no library)"
+        val dir = PureTdNative.files()
+        runCatching { VkGamesNative.nativeSelfTest(File(dir, net.cubeless).path, File(EngineFiles.writableDir(), "puretd-bearoff.bin").path, -1) }
+            .getOrElse { "GPU check failed: $it\nBEST none (error)" }
+    }
+
+    /** Cores this computer has online. */
     val cores: Int = Runtime.getRuntime().availableProcessors()
 
     /** Threads for the game's searches and for the background analysis (Advanced engine settings). */
     @Volatile var gameThreads: Int = cores
+    private var lastThreads = 0
     @Volatile var backgroundThreads: Int = defaultBackgroundThreads(cores)
     /** The background analysis runs at low priority: Android gives the game's searches the cores first. */
     @Volatile var backgroundLow: Boolean = true
@@ -81,17 +237,81 @@ class EngineService() {
     /** [SearchEngine.gamesOnErrorsOnly] for everything but the analysis of one position (Settings → Analysis). */
     @Volatile var gamesOnErrorsOnly: Boolean = true
 
-    private val _progress = MutableStateFlow<SearchProgress?>(null)
+    /** [SearchEngine.gatesOnly] for the background analysis (Settings → Advanced engine settings). */
+    @Volatile var backgroundGatesOnly: Boolean = true
+    @Volatile var gamesGap: Float = SearchEngine.DEFAULT_GAMES_GAP
+    /** [SearchEngine.raceDepth] (Settings → Analysis → Races) for a game's own searches ([GameRun]); other searches have no race rule. */
+    @Volatile var raceDepth: Int = com.boldblot.backgammonplyground.core.Depth.RACE_DEFAULT
+
+    private val _activity = MutableStateFlow<List<EngineActivity>>(emptyList())
+
+    /** Every call into the engine now (the computer's decisions, analyses someone waits for, background work). */
+    val activity: StateFlow<List<EngineActivity>> = _activity
+    private var activityId = 0L
+
+    private suspend fun <T> tracked(kind: ActivityKind, block: suspend () -> T): T {
+        val label = kotlinx.coroutines.currentCoroutineContext()[EngineLabel]
+        val what = label?.what ?: when (kind) { ActivityKind.PLAY -> "The computer's move"; ActivityKind.ANALYSIS -> "Analysis"; ActivityKind.BACKGROUND -> "Background search" }
+        val a = synchronized(this) { EngineActivity(++activityId, kind, what, label?.owned == true, label) }
+        _activity.update { it + a }
+        try { return withContext(ActivityElement(a)) { block() } } finally { _activity.update { it - a } }
+    }
+
+    private val watchedProgress = WatchedProgress()
     /** The watched search running now ([run] with a [Waiting]), for the progress bar and the notice. */
-    val progress: StateFlow<SearchProgress?> = _progress
+    val progress: StateFlow<SearchProgress?> = watchedProgress.flow
     @Volatile private var watched: SearchMonitor? = null
     private var searchId = 0L
 
     /** Stops the watched search: it returns what it has ([com.boldblot.backgammonplyground.core.Depth.incomplete]). */
-    fun stopSearch() { watched?.requestStop() }
+    fun stopSearch() {
+        val mon = watched
+        if (mon != null) mon.requestStop() else progress.value?.let {
+            // No search to stop: the bar must go all the same.
+            AppLog.i("Stop: no search running, cleared a leftover progress bar (\"${it.what}\", ${((System.nanoTime() / 1_000_000) - it.startedAt) / 1000} s)")
+            watchedProgress.end(it.id)
+        }
+        stopBackground()
+    }
 
-    /** The background analysis has its own slot (only PureTD can have a second copy). */
-    val twoSlots: Boolean get() = analysisKind == EngineKind.PURETD
+    /** The engines running a search nobody watches (the background analysis of games). */
+    private val unwatched = java.util.Collections.synchronizedList(mutableListOf<SearchEngine>())
+
+    /**
+     * Makes the searches nobody watches return at once with what they have (marked incomplete): the background analysis
+     * of a game that is dropped, or the Stop of the dialog that says a search takes too long.
+     */
+    fun stopBackground() { synchronized(unwatched) { unwatched.toList() }.forEach { it.stopNow() } }
+
+    /**
+     * Runs a search nobody watches. When its caller is cancelled (left the screen, Stop on a job) the search stops at once
+     * instead of running to its end unseen.
+     */
+    private suspend fun <T> unwatchedRun(e: SearchEngine, block: SearchEngine.() -> T): T {
+        val a = kotlinx.coroutines.currentCoroutineContext()[ActivityElement]?.a
+        a?.engine = e
+        unwatched += e
+        try {
+            return coroutineScope {
+                var finished = false
+                val guard = launch(Dispatchers.Default) {
+                    try { kotlinx.coroutines.awaitCancellation() } finally {
+                        if (!finished) { AppLog.i("Search stopped: its caller went away (${a?.what ?: "background search"})"); e.stopNow() }
+                    }
+                }
+                try { e.block() } finally { finished = true; guard.cancel() }
+            }
+        } finally { unwatched -= e; a?.engine = null }
+    }
+
+    /** Stop on a line of Data and help: that search returns at once with what it has (the watched one as [stopSearch]). */
+    fun stopActivity(a: EngineActivity) {
+        AppLog.i("Data and help: Stop on \"${a.what}\" (${a.kind})")
+        if (a.kind == ActivityKind.BACKGROUND) a.engine?.stopNow() else stopSearch()
+    }
+
+    /** The background analysis has its own slot (a second PureTD). */
+    val twoSlots: Boolean get() = analysisKind.current == EngineKind.PURETD
 
     /** The background slot's thread and its PureTD (on the game PureTD's networks). */
     // Linux lets a thread raise its nice value but not lower it again, so low and normal priority are two threads
@@ -110,29 +330,18 @@ class EngineService() {
     private val backgroundDispatcher: CoroutineDispatcher get() = if (backgroundLow) backgroundLowDispatcher else backgroundNormalDispatcher
     private val backgrounds = EnumMap<PureTdNet, Ptd>(PureTdNet::class.java)
 
-    private val engines = EnumMap<EngineKind, SearchEngine>(EngineKind::class.java)
+    /** Retired engines asked for (each logged once). */
+    private val retiredAsked = java.util.Collections.synchronizedSet(mutableSetOf<EngineKind>())
 
     private val ready = CompletableDeferred<Unit>()
 
     /** The engine that analyzes (Settings → Analysis), for [analysis]. */
     @Volatile var analysisKind: EngineKind = EngineKind.PURETD
 
-    /** [kind]'s engine, loaded on first use. Call on the engine thread. */
-    fun get(kind: EngineKind): SearchEngine = if (kind == EngineKind.PURETD) engine.also { it.cubefulCheckers = cubefulCheckers } else engines.getOrPut(kind) {
-        when (kind) {
-            EngineKind.PURETD -> error("PureTD is opened by ptd()")
-            EngineKind.GNUBG -> GnubgEngine.open(GnubgNative.files().path)
-            EngineKind.SAGE -> {
-                val dir = SageNative.files()
-                val handle = SageNative.nativeOpen(
-                    SageNative.NETWORKS.map { File(dir, it).path }.toTypedArray(), SageNative.HIDDEN,
-                    File(dir, SageNative.BEAROFF).path, Runtime.getRuntime().availableProcessors(),
-                )
-                check(handle != 0L) { "Open Sage engine failed to load its networks" }
-                sageHandle = handle
-                SageEngine(handle)
-            }
-        }
+    /** [kind]'s engine: PureTD (a retired engine's choice is played and analyzed by PureTD). Call on the engine thread. */
+    fun get(kind: EngineKind): SearchEngine {
+        if (kind.retired && retiredAsked.add(kind)) AppLog.i("${kind.label} is no longer in the app: PureTD plays and analyzes instead")
+        return engine.also { it.cubefulCheckers = cubefulCheckers }
     }
 
     /**
@@ -141,8 +350,8 @@ class EngineService() {
      */
     fun view(kind: () -> EngineKind): AnalysisEngine = object : AnalysisEngine {
         private val e get() = get(kind())
-        // PureTD's name says which network, as the engine's own does: "PureTD" or "PureTD 4L".
-        override val name: String get() = kind().let { if (it == EngineKind.PURETD) net.engineName else it.label }
+        // PureTD's name says which network, as the engine's own does: "PureTD" or "PureTD 4L". A retired engine's choice is PureTD's.
+        override val name: String get() = kind().current.let { if (it == EngineKind.PURETD) net.engineName else it.label }
         override fun rankMoves(board: Board, ctx: CubeContext, d1: Int, d2: Int, plies: Int, played: Move?) = e.rankMoves(board, ctx, d1, d2, plies, played)
         override fun chooseMove(board: Board, ctx: CubeContext, d1: Int, d2: Int, level: CpuLevel) = e.chooseMove(board, ctx, d1, d2, level)
         override fun bestPlayChances(board: Board, ctx: CubeContext, d1: Int, d2: Int) = e.bestPlayChances(board, ctx, d1, d2)
@@ -165,20 +374,27 @@ class EngineService() {
         if (ready.isCompleted) return
         withContext(dispatcher) {
             if (ready.isCompleted) return@withContext
-            PureTdNative.load()
+            runCatching { PureTdNative.load() }.onFailure { AppLog.error("Engine library failed to load", it); throw it }
+            AppLog.i("Engine library loaded: PureTD ${BuildConfig.PURETD_VERSION}")
             ptd(net)
             ready.complete(Unit)
         }
     }
 
-    /** [n]'s PureTD, opened on first use (the bear-off database is built once, about a second, and cached). */
+    /** [n]'s PureTD, opened on first use (the wide nets' bear-off database is built once, about a second, and cached). */
     @Synchronized private fun ptd(n: PureTdNet): Ptd = ptds.getOrPut(n) {
+        val t0 = System.nanoTime() / 1_000_000
         val dir = PureTdNative.files()
         val handle = PureTdNative.nativeOpen(
             File(dir, n.cubeless).path, File(dir, n.cubeful).path,
             File(EngineFiles.writableDir(), "puretd-bearoff.bin").path, Runtime.getRuntime().availableProcessors(),
         )
-        check(handle != 0L) { "PureTD engine failed to load its networks" }
+        if (handle == 0L) {
+            AppLog.error("PureTD ${BuildConfig.PURETD_VERSION} failed to open networks ${n.label} (${n.cubeless}, ${n.cubeful})")
+            error("PureTD engine failed to load its networks")
+        }
+        AppLog.i("Engine opened: PureTD ${BuildConfig.PURETD_VERSION}, networks ${n.label} (${n.cubeless}, ${n.cubeful}), " +
+            "${System.nanoTime() / 1_000_000 - t0} ms")
         Ptd(handle, PureTdEngine(handle, netName = n.engineName))
     }
 
@@ -188,26 +404,57 @@ class EngineService() {
      * ([stopSearch]) and stops when the caller is cancelled.
      */
     suspend fun <T> run(kind: EngineKind? = null, waiting: Waiting? = null, block: SearchEngine.() -> T): T {
+        // Someone waits: work ahead running in the main slot (the quiz's look-ahead) makes way at once.
+        if (waiting != null || kotlinx.coroutines.currentCoroutineContext()[EngineLabel]?.preempts == true) {
+            mainRunning?.takeIf { it.label?.preemptible == true }?.let { r ->
+                r.label?.preempted = true
+                r.engine?.stopNow()
+                AppLog.i("\"${r.what}\" stopped: a search someone waits for goes first")
+            }
+        }
+        return tracked(when (waiting) { Waiting.PLAY -> ActivityKind.PLAY; Waiting.ANALYSIS -> ActivityKind.ANALYSIS; null -> ActivityKind.BACKGROUND }) {
+            runTracked(kind, waiting, block)
+        }
+    }
+
+    /** The call searching in the main slot now. */
+    @Volatile private var mainRunning: EngineActivity? = null
+
+    private suspend fun <T> runTracked(kind: EngineKind?, waiting: Waiting?, block: SearchEngine.() -> T): T {
         start()
         return withContext(dispatcher) {
-            val threads = gameThreads.coerceIn(1, cores)
+            // The limit applies only while a game is in play; everything else gets every core (0.9.24).
+            val threads = (if (inGame) gameThreads else cores).coerceIn(1, cores)
+            if (threads != lastThreads) { lastThreads = threads; AppLog.i("Main searches: $threads threads (${if (inGame) "in a game" else "outside a game"})") }
             PureTdNative.nativeSetThreads(ptdHandle, threads)
-            if (sageHandle != 0L) SageNative.nativeSetThreads(sageHandle, threads)
+            runCatching { applyGpu() }.onFailure { AppLog.error("GPU games could not be set up", it) }
+            enterSlot(main = true)
+            val act = kotlinx.coroutines.currentCoroutineContext()[ActivityElement]?.a
+            mainRunning = act
+            try { onEngineThread(kind, waiting, threads, block) } finally { mainRunning = null; exitSlot(main = true) }
+        }
+    }
+
+    private suspend fun <T> onEngineThread(kind: EngineKind?, waiting: Waiting?, threads: Int, block: SearchEngine.() -> T): T {
             val e = get(kind ?: analysisKind)
             // The analysis of one position always plays its games out.
             e.gamesOnErrorsOnly = gamesOnErrorsOnly && waiting != Waiting.ANALYSIS
+            e.gamesGap = gamesGap
+            e.raceDepth = if (kotlinx.coroutines.currentCoroutineContext()[GameRun] != null) raceDepth else 0
+            // Nobody waits and it is not the computer's move: the background's T-Roller stops at its gate.
+            e.gatesOnly = false   // T-Roller on a tap was removed in build 110: the background plays its games again
             (e as? PureTdEngine)?.let { it.gameThreads = threads; it.workerInit = null }
-            if (waiting == null) return@withContext e.block()
+            if (waiting == null) return unwatchedRun(e, block)
             val mon = SearchMonitor()
             val id = ++searchId
             val started = System.nanoTime() / 1_000_000
             val limit = if (waiting == Waiting.PLAY) playLimitMs else analysisLimitMs
-            coroutineScope {
+            return coroutineScope {
                 var finished = false
                 val ticker = launch(Dispatchers.Default) {
                     try {
                         while (true) {
-                            _progress.value = SearchProgress(id, waiting, mon.what, mon.done, mon.total, started, limit)
+                            watchedProgress.publish(SearchProgress(id, waiting, mon.what, mon.done, mon.total, started, limit))
                             delay(150)
                         }
                     } finally {
@@ -222,18 +469,24 @@ class EngineService() {
                     e.monitor = null
                     watched = null
                     ticker.cancel()
-                    _progress.value = null
+                    watchedProgress.end(id)
+                    val ms = (System.nanoTime() / 1_000_000) - started
+                    if (ms >= limit) AppLog.i("Watched search ($waiting) ran past its limit: $ms ms, \"${mon.what}\" ${mon.done} of ${mon.total}, stop asked: ${mon.stop}")
                 }
             }
-        }
     }
 
     /**
      * Runs [block] in the background analysis slot ([twoSlots] only): the second PureTD, on its own
      * thread. Its search threads start from that thread, so they share its priority.
      */
-    suspend fun <T> runBackground(block: SearchEngine.() -> T): T {
+    suspend fun <T> runBackground(block: SearchEngine.() -> T): T = tracked(ActivityKind.BACKGROUND) { runBackgroundTracked(block) }
+
+    private suspend fun <T> runBackgroundTracked(block: SearchEngine.() -> T): T {
         start()
+        // Only the match's background analysis stops at the T-Roller gate (not the quiz's look-ahead).
+        val gates = false   // T-Roller on a tap was removed in build 110
+        val race = if (kotlinx.coroutines.currentCoroutineContext()[GameRun] != null) raceDepth else 0
         return withContext(backgroundDispatcher) {
             val threads = backgroundThreads.coerceIn(1, cores)
             val n = net
@@ -241,11 +494,16 @@ class EngineService() {
             PureTdNative.nativeSetThreads(b.handle, threads)
             b.engine.cubefulCheckers = cubefulCheckers
             b.engine.gamesOnErrorsOnly = gamesOnErrorsOnly
+            b.engine.gamesGap = gamesGap
+            b.engine.raceDepth = race
+            b.engine.gatesOnly = gates
             b.engine.gameThreads = threads
             // The games' worker threads are made from this thread and inherit its nice level; Linux can raise it but
             // not lower it, so a low background also nices any worker made earlier. Desktop only (Android: Process).
             b.engine.workerInit = if (backgroundLow) ({ PureTdNative.nativeSetThreadNice(BACKGROUND_NICE); Unit }) else null
-            b.engine.block()
+            if (backEngine !== b.engine) { synchronized(gpuLock) { backEngine?.gpu = null; backEngine = b.engine } }
+            enterSlot(main = false)
+            try { unwatchedRun(b.engine, block) } finally { exitSlot(main = false) }
         }
     }
 
@@ -261,4 +519,15 @@ class EngineService() {
         /** The background analysis' default: a quarter of the cores, at least 1. */
         fun defaultBackgroundThreads(cores: Int) = (cores / 4).coerceAtLeast(1)
     }
+}
+
+/** Marks a coroutine as a game's own engine work (the computer's play, the analysis during the game): [SearchEngine.raceDepth] applies. */
+class GameRun : kotlin.coroutines.AbstractCoroutineContextElement(Key) {
+    companion object Key : kotlin.coroutines.CoroutineContext.Key<GameRun>
+}
+
+/** Marks a coroutine as the match's background analysis in the main slot (one slot): [SearchEngine.gatesOnly] applies. */
+class BackgroundRun : kotlin.coroutines.AbstractCoroutineContextElement(Key) {
+    // The key is the companion: an object that is its own key reads itself as null while it is built (crash in build 108).
+    companion object Key : kotlin.coroutines.CoroutineContext.Key<BackgroundRun>
 }

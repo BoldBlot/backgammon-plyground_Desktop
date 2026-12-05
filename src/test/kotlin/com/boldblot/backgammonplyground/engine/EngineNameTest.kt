@@ -14,6 +14,8 @@ class EngineNameTest {
         service.net = PureTdNet.COMPACT
         assertEquals("PureTD 4L", service.analysis.name)
         assertEquals("PureTD 4L", service.of(EngineKind.PURETD).name)
-        assertEquals("GNU BG", service.of(EngineKind.GNUBG).name)
+        // A retired engine chosen before 0.10.0 is PureTD now, and named as PureTD is.
+        assertEquals("PureTD 4L", service.of(EngineKind.GNUBG).name)
+        assertEquals("PureTD 4L", service.of(EngineKind.SAGE).name)
     }
 }

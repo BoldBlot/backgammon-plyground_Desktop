@@ -214,6 +214,9 @@ fun FrameWindowScope.AppMenuBar(shell: ShellState, gameVm: GameViewModel, onFull
         Menu("Edit", mnemonic = 'E') {
             CmdItem(cmds, Cmd.UNDO, "Undo move", KeyShortcut(Key.Z, ctrl = true))
             Separator()
+            // As in eXtreme Gammon: Ctrl+C the position as text (XGID, board, analysis), Ctrl+Shift+C the XGID alone.
+            // A text box that has the focus takes Ctrl+C itself.
+            CmdItem(cmds, Cmd.COPY_POSITION, "Copy position", KeyShortcut(Key.C, ctrl = true))
             CmdItem(cmds, Cmd.COPY_XGID, "Copy XGID", KeyShortcut(Key.C, ctrl = true, shift = true))
             CmdItem(cmds, Cmd.COPY_GNU_ID, "Copy GNU ID")
             // A text box that has the focus takes Ctrl+V itself; everywhere else it opens the position in Analyze Position.
@@ -272,6 +275,7 @@ fun FrameWindowScope.AppMenuBar(shell: ShellState, gameVm: GameViewModel, onFull
             CmdItem(cmds, Cmd.ANALYZE_AGAIN, "Analyze again…")
             CmdItem(cmds, Cmd.RESTORE_ORIGINAL, "Restore original analysis")
             CmdItem(cmds, Cmd.STOP_ANALYSIS, "Stop analysis")
+            CmdItem(cmds, Cmd.DEEP_DIVE, "Deep dive…")
             Separator()
             CmdItem(cmds, Cmd.REVIEW_MATCH, "Review match")
             CmdItem(cmds, Cmd.REVIEW_MISTAKES, "Review my mistakes")

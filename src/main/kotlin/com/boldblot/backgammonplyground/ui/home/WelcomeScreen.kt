@@ -56,18 +56,12 @@ private val WAIT_CHOICES = listOf(
 @Composable
 fun WelcomeScreen(app: PlyGroundApp, newInstall: Boolean, onSpeedTest: () -> Unit, onDone: () -> Unit) {
     val scope = rememberCoroutineScope()
-    var chosen by remember { mutableStateOf<WaitChoice?>(null) }
-    LaunchedEffect(Unit) {
-        // The current depths (a new install's defaults) are shown as chosen when they match a card.
-        val s = app.settings.settings.first()
-        chosen = WAIT_CHOICES.firstOrNull { it.checkerPlies == s.checkerPlies && it.cubePlies == s.cubePlies }
-    }
+    var chosen by remember { mutableStateOf<AnalysisBudget?>(null) }
+    LaunchedEffect(Unit) { chosen = AnalysisBudget.of(app.settings.settings.first().analysisBudget) }
     fun finish(then: () -> Unit) = scope.launch {
-        app.settings.update {
-            val s = it.copy(welcomeSeen = BuildConfig.VERSION_NAME)
-            val age = chosen
-            if (age != null) s.copy(checkerPlies = age.checkerPlies, cubePlies = age.cubePlies) else s
-        }
+        val b = chosen
+        app.settings.update { it.copy(welcomeSeen = BuildConfig.VERSION_NAME, analysisBudget = b?.ms ?: it.analysisBudget, budgetAsked = true) }
+        com.boldblot.backgammonplyground.AppLog.i("Welcome: analysis budget ${b?.ms} ms")
         then()
     }
     Scaffold { padding ->
@@ -90,9 +84,9 @@ fun WelcomeScreen(app: PlyGroundApp, newInstall: Boolean, onSpeedTest: () -> Uni
                     "best reply; each further ply looks one more roll ahead. Deeper analysis is stronger but much " +
                     "slower.",
             )
-            Text("Do you want to wait for analysis during the game?", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            Text("Longer analysis is more accurate.")
-            for (age in WAIT_CHOICES) {
+            Text("How long may an analysis take?", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text("Longer analysis is more accurate. After this, a speed test (a few minutes) finds the best analysis that fits on this computer.")
+            for (age in AnalysisBudget.entries) {
                 val selected = chosen == age
                 OutlinedCard(
                     onClick = { chosen = age },
@@ -127,8 +121,8 @@ fun WelcomeScreen(app: PlyGroundApp, newInstall: Boolean, onSpeedTest: () -> Uni
             if (done != null) Text(done, style = MaterialTheme.typography.bodySmall)
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { finish(onDone) }) { Text("Continue") }
-                OutlinedButton(onClick = { finish(onSpeedTest) }) { Text(if (done != null) "Run the speed test again" else "Run the speed test") }
+                Button(onClick = { finish(onSpeedTest) }) { Text("Continue to the speed test") }
+                OutlinedButton(onClick = { finish(onDone) }) { Text("Skip") }
             }
         }
     }

@@ -48,6 +48,7 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.LinearProgressIndicator
@@ -106,6 +107,7 @@ import com.boldblot.backgammonplyground.data.MatchEntity
 import com.boldblot.backgammonplyground.data.Settings
 import com.boldblot.backgammonplyground.ui.board.ArrowColors
 import com.boldblot.backgammonplyground.ui.board.BoardView
+import com.boldblot.backgammonplyground.ui.board.roller
 import com.boldblot.backgammonplyground.ui.board.DiceView
 import com.boldblot.backgammonplyground.ui.board.MoveArrow
 import com.boldblot.backgammonplyground.ui.board.arrowsFor
@@ -405,6 +407,7 @@ class ReviewViewModel(
         val re = Reanalysis(app.engine.of(r.engine), r.checker.code, r.cube.code)
         val total = targets.sumOf { i -> s.games[i].second.decisions.count { re.wanted(it, r.cpu) } }
         reanalysis = viewModelScope.launch {
+            kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.invokeOnCompletion { app.work.remove("review") }
             var done = 0
             var games = 0
             _state.update { it.copy(progress = 0 to total, message = null) }
@@ -414,7 +417,8 @@ class ReviewViewModel(
                     val decisions = g.decisions.toMutableList()
                     for ((k, d) in g.decisions.withIndex()) {
                         if (!re.wanted(d, r.cpu)) continue
-                        decisions[k] = app.engine.run(r.engine) { re.decision(d, match.length, match.jacoby) }
+                        app.work.put(com.boldblot.backgammonplyground.engine.WorkItem("review", com.boldblot.backgammonplyground.engine.WorkKind.REANALYSIS, "Review: analyze again", total - done, total, stop = { com.boldblot.backgammonplyground.AppLog.i("Review: analyze again stopped from Data and help"); stopReanalysis() }))
+                        decisions[k] = kotlinx.coroutines.withContext(com.boldblot.backgammonplyground.engine.EngineLabel("Review: game ${i + 1}, decision ${k + 1}", owned = true)) { app.engine.run(r.engine) { re.decision(d, match.length, match.jacoby) } }
                         done++
                         _state.update { it.copy(progress = done to total) }
                     }
@@ -483,6 +487,60 @@ class ReviewViewModel(
 
     fun stopReanalysis() { reanalysis?.cancel() }
 
+    /** "Play out": the decision shown, stopped at the T-Roller gate in the background, analyzed with its games (kept with the game). */
+    fun playOut() {
+        val s = _state.value
+        val match = s.match ?: return
+        val (idx, d) = s.decisions.getOrNull(s.position) ?: return
+        val gi = s.gameIndex
+        if (reanalysis?.isActive == true) return
+        val checker = s.settings.checkerDepth(true)
+        val cube = s.settings.cubeDepth(true)
+        reanalysis = viewModelScope.launch {
+            _state.update { it.copy(message = "Playing out the games…") }
+            val t0 = System.currentTimeMillis()
+            val re = com.boldblot.backgammonplyground.core.Reanalysis(app.engine.of(s.settings.analysisEngine), checker.code, cube.code)
+            val d2 = runCatching {
+                kotlinx.coroutines.withContext(com.boldblot.backgammonplyground.engine.EngineLabel("Review: play out game ${gi + 1}, decision ${idx + 1}", owned = true)) {
+                    app.engine.run(s.settings.analysisEngine, com.boldblot.backgammonplyground.engine.Waiting.ANALYSIS) { re.decision(d, match.length, match.jacoby) }
+                }
+            }.getOrElse { e ->
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                com.boldblot.backgammonplyground.AppLog.error("Review: play out failed", e); _state.update { it.copy(message = "Analysis failed: ${e.message}") }; return@launch
+            }
+            com.boldblot.backgammonplyground.AppLog.i("Review: played out game ${gi + 1} decision ${idx + 1} (${checker.label()} / ${cube.label(cube = true)}) in ${System.currentTimeMillis() - t0} ms")
+            val (e, g) = _state.value.games[gi]
+            val g2 = g.copy(decisions = g.decisions.toMutableList().also { it[idx] = d2 })
+            val e2 = app.repository.saveReanalyzedGame(e, g2, match.length)
+            _state.update { st -> st.copy(games = st.games.toMutableList().also { it[gi] = e2 to g2 }, message = null) }
+        }
+    }
+
+    /** A long press on play [i] of the decision shown: that play searched to the analysis's full depth, kept with the game. */
+    fun deepenCandidate(i: Int) {
+        val s = _state.value
+        val match = s.match ?: return
+        val (idx, d) = s.decisions.getOrNull(s.position) ?: return
+        val gi = s.gameIndex
+        val ch = d.checker ?: return
+        val c = ch.candidates.getOrNull(i) ?: return
+        val dice = d.dice ?: return
+        if (c.plies == ch.candidates.first().plies) { _state.update { it.copy(message = "That play is already searched to full depth.") }; return }
+        viewModelScope.launch {
+            _state.update { it.copy(message = "Searching the play to full depth…") }
+            val ctx = com.boldblot.backgammonplyground.core.CubeContext(match.length, d.score, d.crawford, match.jacoby, d.cube, d.player)
+            val new = runCatching { com.boldblot.backgammonplyground.ui.positions.deepenMove(app, null, d.board, d.player, ctx, dice, ch, c.move, s.settings.cubeDepth(match.length > 0).code) }
+                .getOrElse { e -> com.boldblot.backgammonplyground.AppLog.error("Review: deepening a play failed", e); _state.update { it.copy(message = "Analysis failed: ${e.message}") }; return@launch }
+            // The error of the play made, by the analysis as it is now (the best may have changed).
+            val played = d.move?.let { m -> d.board.applyMove(d.player, m) }?.let { t -> new.candidates.firstOrNull { d.board.applyMove(d.player, it.move) == t } }
+            val d2 = d.copy(checker = new, error = played?.let { (new.candidates.first().equity - it.equity).coerceAtLeast(0f) } ?: d.error)
+            val (e, g) = _state.value.games[gi]
+            val g2 = g.copy(decisions = g.decisions.toMutableList().also { it[idx] = d2 })
+            val e2 = app.repository.saveReanalyzedGame(e, g2, match.length)
+            _state.update { st -> st.copy(games = st.games.toMutableList().also { it[gi] = e2 to g2 }, message = null) }
+        }
+    }
+
     /** Puts back the analysis the match came with from its .xg file, in every game analyzed again since. */
     fun restoreOriginal() {
         val s = _state.value
@@ -512,7 +570,11 @@ class ReviewViewModel(
 }
 
 @Composable
-fun ReviewScreen(vm: ReviewViewModel, onBack: () -> Unit) {
+fun ReviewScreen(
+    vm: ReviewViewModel, onBack: () -> Unit,
+    /** "Quiz this match" in the ⋮ menu: the game quiz's menu for the match. */
+    onQuiz: ((Long) -> Unit)? = null,
+) {
     val st by vm.state.collectAsState()
     // Left and Right step through the decisions (the arrows beside the counter).
     val ready = !st.loading && st.games.isNotEmpty()
@@ -530,19 +592,19 @@ fun ReviewScreen(vm: ReviewViewModel, onBack: () -> Unit) {
                 Text("No finished games in this match yet.")
                 TextButton(onClick = onBack) { Text("Back") }
             }
-            else -> ReviewContent(st, vm, onBack)
+            else -> ReviewContent(st, vm, onBack, onQuiz)
         }
     }
 }
 
 private fun title(m: MatchEntity?): String = when {
     m == null -> "Review"
-    m.length == 0 -> "Money session"
+    m.length == 0 -> "Unlimited session"
     else -> "${m.length}-point match"
 }
 
 @Composable
-private fun ReviewContent(st: ReviewState, vm: ReviewViewModel, onBack: () -> Unit) {
+private fun ReviewContent(st: ReviewState, vm: ReviewViewModel, onBack: () -> Unit, onQuiz: ((Long) -> Unit)? = null) {
     val capture = rememberBoardCapture()
     ReviewCommands(st, vm, capture, onBack)
     BoardAndPanel(
@@ -686,13 +748,14 @@ private fun ReviewBoard(st: ReviewState, modifier: Modifier) {
         colors = boardColorsFor(st.settings),
         mirrored = st.settings.mirrorBoard,
         dice = listOfNotNull(dice),
+        onRoll = d?.roller?.takeIf { !after },
         cube = d?.let { decisionCube(it).first } ?: CubeState(),
         cubeOffered = d?.let { decisionCube(it).second } ?: false,
         crawford = d?.crawford ?: st.game?.crawford ?: false,
         crawfordSign = st.settings.crawfordSign,
         dmp = d != null && com.boldblot.backgammonplyground.core.Scoring.isDmp(st.match?.length ?: 0, d.score, d.crawford),
         pips = listOf(board.pipCount(Player.HUMAN), board.pipCount(Player.CPU)),
-        arrows = if (st.view == ReviewView.ARROWS) arrowsOf(st) else emptyList(),
+        arrows = if (st.view.arrows) arrowsOf(st) else emptyList(), arrowsAfter = after,
     )
 }
 
@@ -792,6 +855,7 @@ private fun DecisionList(st: ReviewState, vm: ReviewViewModel, modifier: Modifie
             }
         }
         itemsIndexed(st.decisions) { pos, (_, d) ->
+            val luck = remember(st.game) { st.game?.luckOf().orEmpty() }
             val sev = st.severityOf(d)
             val selected = pos == st.position
             Column(Modifier.background(if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.10f) else Color.Transparent)) {
@@ -815,6 +879,8 @@ private fun DecisionList(st: ReviewState, vm: ReviewViewModel, modifier: Modifie
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                     )
+                    // The roll's luck: horseshoes for lucky, 💩 for unlucky (either player's roll).
+                    com.boldblot.backgammonplyground.ui.components.LuckMarker(luck.getOrNull(st.decisions[pos].index), Modifier.padding(horizontal = 2.dp))
                     if (st.hasMarks && st.decisions[pos].index in st.game?.marked.orEmpty()) {
                         Icon(com.boldblot.backgammonplyground.ui.components.BlotIcon, "Marked", Modifier.padding(horizontal = 4.dp).size(16.dp))
                     }

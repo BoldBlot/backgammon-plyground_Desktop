@@ -25,6 +25,11 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.input.pointer.PointerButton
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isPrimaryPressed
+import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
@@ -71,6 +76,7 @@ data class BoardColors(
  * Two dice to draw in [owner]'s half of the board.
  * [dim] per die: 0 = available, 0.5 = half used (one move of a double), 1 = used.
  * [greyed] draws the opponent's last roll as a faded reminder; [error] outlines them in red.
+ * A value of 0 is a blank face (BoardView's onRoll: who is on roll before the dice are rolled).
  */
 data class DiceView(
     val owner: Int,
@@ -165,9 +171,9 @@ class BoardGeometry(val width: Float, val height: Float, val mirrored: Boolean =
         return List(2) { i -> Rect(Offset(x0 + i * (dieSize + gap), y), Size(dieSize, dieSize)) }
     }
 
-    /** True if [p] is on (or right around) the human's dice. */
-    fun hitsHumanDice(p: Offset): Boolean {
-        val r = diceRects(Player.HUMAN)
+    /** True if [p] is on (or right around) [owner]'s dice (the human's by default). */
+    fun hitsHumanDice(p: Offset, owner: Int = Player.HUMAN): Boolean {
+        val r = diceRects(owner)
         val pad = dieSize * 0.25f
         return Rect(r[0].left - pad, r[0].top - pad, r[1].right + pad, r[1].bottom + pad).contains(p)
     }
@@ -206,6 +212,7 @@ class BoardGeometry(val width: Float, val height: Float, val mirrored: Boolean =
  * The backgammon board. [board] is drawn with the human at the bottom.
  * Callbacks receive human-orientation targets: 0..23, [BAR] or [OFF].
  */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 fun BoardView(
     board: Board,
@@ -223,6 +230,8 @@ fun BoardView(
     dmp: Boolean = false,
     movable: Set<Int> = emptySet(),
     selected: Int? = null,
+    /** How many checkers of [selected] are picked (Deep dive's multi-tap): that many rings from the top. */
+    selectedCount: Int = 1,
     destinations: Set<Int> = emptySet(),
     lastCpuSteps: List<Step> = emptyList(),
     /** Points (CPU orientation) where [lastCpuSteps] hit, to cut its arrows there. */
@@ -232,16 +241,27 @@ fun BoardView(
     pips: List<Int>? = null,
     /** Arrows illustrating a move on the (pre-move) board. */
     arrows: List<MoveArrow> = emptyList(),
+    /** The [board] is the position after the move the [arrows] show: they start on the slot the checker left and end on the top checker. */
+    arrowsAfter: Boolean = false,
     onTap: ((Int) -> Unit)? = null,
     /** Tap on the human's dice. */
     onDiceTap: (() -> Unit)? = null,
     onDrag: ((from: Int, to: Int) -> Unit)? = null,
+    /**
+     * The player on roll, when the position has no dice for them (a cube decision): two faded blank dice in their dice's
+     * place say whose turn it is, as eXtreme Gammon shows it. Null: nothing drawn.
+     */
+    onRoll: Int? = null,
+    /** A right click anywhere on the board (as in eXtreme Gammon: takes back the last checker moved). The click is not a tap or a drag. */
+    onRightClick: (() -> Unit)? = null,
     /** Whose checkers [onDrag] moves (Analyze Position enters either side's play); targets stay in human orientation. */
     dragPlayer: Int = Player.HUMAN,
     /** Points (human orientation) to mark for checking (framed in orange). */
     flagged: Set<Int> = emptySet(),
     /** Home board on the left (Preferences → Board); see [BoardGeometry]. */
     mirrored: Boolean = false,
+    /** Small labels by the points' tips (human orientation): the deep dive's losses. */
+    pointLabels: Map<Int, PointLabel> = emptyMap(),
     /**
      * Position editing: a tap on point [target] (human orientation) at checker [slot] (0 = base),
      * or on the bar ([target] = [BAR], [slot] counted from the centre) in [barPlayer]'s half.
@@ -305,12 +325,33 @@ fun BoardView(
             )
         }
     }
-    if (onTap != null || onDiceTap != null) {
-        mod = mod.pointerInput(onTap, onDiceTap) {
-            detectTapGestures { pos ->
-                val g = geometry ?: return@detectTapGestures
-                if (onDiceTap != null && g.hitsHumanDice(pos)) onDiceTap() else g.hitTest(pos)?.let { onTap?.invoke(it) }
+    if (onRightClick != null) {
+        val right by rememberUpdatedState(onRightClick)
+        // The initial pass comes before the tap and drag detectors' main pass: everything while the right button is down
+        // is consumed here, so they never see it.
+        mod = mod.pointerInput(Unit) {
+            awaitPointerEventScope {
+                while (true) {
+                    val e = awaitPointerEvent(PointerEventPass.Initial)
+                    val press = e.type == PointerEventType.Press && e.button == PointerButton.Secondary
+                    if (press || e.buttons.isSecondaryPressed || (e.type == PointerEventType.Release && e.button == PointerButton.Secondary)) {
+                        e.changes.forEach { it.consume() }
+                    }
+                    if (press && !e.buttons.isPrimaryPressed) right()
+                }
             }
+        }
+    }
+    if (onTap != null || onDiceTap != null) {
+        mod = mod.pointerInput(onTap, onDiceTap, dragPlayer) {
+            detectTapGestures(
+                onTap = { pos ->
+                    val g = geometry
+                    if (g != null) {
+                        if (onDiceTap != null && g.hitsHumanDice(pos, dragPlayer)) onDiceTap() else g.hitTest(pos)?.let { onTap?.invoke(it) }
+                    }
+                },
+            )
         }
     }
     if (onDrag != null) {
@@ -352,11 +393,13 @@ fun BoardView(
             val cpu = arrowsFor(Player.CPU, com.boldblot.backgammonplyground.core.Move(lastCpuSteps), colors.lastMove)
             drawArrows(g, board, splitAtHits(cpu) { _, p -> p in lastCpuHits }, postMove = true)
         }
-        drawHighlights(g, colors, board, movable, selected, destinations)
+        drawHighlights(g, colors, board, movable, selected, destinations, dragPlayer, selectedCount)
+        if (pointLabels.isNotEmpty()) drawPointLabels(g, colors, pointLabels, measurer)
         if ((!crawford && !dmp) || cubeOffered) drawCube(g, colors, cube, cubeOffered, cubeAside, measurer)
         pips?.let { drawPips(g, colors, it, measurer) }
         dice.forEach { drawDice(g, colors, it) }
-        drawArrows(g, board, splitAtHits(arrows, hitsOn(board)), postMove = false)
+        if (onRoll != null && dice.none { it.owner == onRoll }) drawDice(g, colors, DiceView(onRoll, listOf(0, 0)))
+        drawArrows(g, board, splitAtHits(arrows, if (arrowsAfter) { _, _ -> false } else hitsOn(board)), postMove = arrowsAfter)
         dragFrom?.let {
             if (dragPlayer == Player.HUMAN) checker(dragPos, g.radius * 1.08f, colors.human, colors.humanRim, colors.checkerStyle)
             else checker(dragPos, g.radius * 1.08f, colors.cpu, colors.cpuRim, colors.checkerStyle)
@@ -395,6 +438,25 @@ private fun DrawScope.drawBoard(g: BoardGeometry, c: BoardColors, measurer: Text
     }
 }
 
+/** A label by a point's tip: [text] on [fill] in [ink]; [ring]: framed in the highlight colour (the one shown). */
+data class PointLabel(val text: String, val fill: Color, val ink: Color, val ring: Boolean = false)
+
+private fun DrawScope.drawPointLabels(g: BoardGeometry, c: BoardColors, labels: Map<Int, PointLabel>, measurer: TextMeasurer) {
+    for ((i, l) in labels) {
+        if (i !in 0..23) continue
+        val text = measurer.measure(l.text, TextStyle(color = l.ink, fontSize = 14.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium))
+        val w = maxOf(text.size.width + 8f, g.pointW * 0.92f)
+        val h = text.size.height + 4f
+        val cx = g.columnLeft(g.column(i)) + g.pointW / 2
+        // inside the point's tip, clear of the dice and the cube in the middle
+        val top = if (g.isTop(i)) g.surfaceTop + g.pointH - h else g.surfaceBottom - g.pointH
+        val at = Offset(cx - w / 2, top)
+        drawRoundRect(l.fill, at, Size(w, h), CornerRadius(h / 2))
+        if (l.ring) drawRoundRect(c.highlight, at, Size(w, h), CornerRadius(h / 2), style = Stroke(width = g.radius * 0.14f))
+        drawText(text, topLeft = Offset(cx - text.size.width / 2, top + 2f))
+    }
+}
+
 /** Orange frame around each flagged point. */
 private fun DrawScope.drawFlags(g: BoardGeometry, flagged: Set<Int>) {
     val c = Color(0xFFFF9800)
@@ -415,7 +477,7 @@ object BoardDrawing {
     fun DrawScope.checkerIcon(center: Offset, r: Float, fill: Color, rim: Color, style: CheckerStyle = CheckerStyle.RIMMED) = checker(center, r, fill, rim, style)
 }
 
-internal fun DrawScope.checker(center: Offset, r: Float, fill: Color, rim: Color, style: CheckerStyle, seed: Int = 0) {
+internal fun DrawScope.checker(center: Offset, r: Float, fill: Color, rim: Color, style: CheckerStyle, seed: Int = 0, pattern: Int = CheckerPatterns.patternOf(seed)) {
     when (style) {
         CheckerStyle.RIMMED -> {
             drawCircle(fill, r, center)
@@ -433,7 +495,7 @@ internal fun DrawScope.checker(center: Offset, r: Float, fill: Color, rim: Color
         }
         CheckerStyle.CATALIN, CheckerStyle.SWIRL -> {
             val size = kotlin.math.ceil(2 * r).toInt()
-            drawImage(CheckerPatterns.image(style, fill, rim, size, CheckerPatterns.patternOf(seed)), center - Offset(size / 2f, size / 2f))
+            drawImage(CheckerPatterns.image(style, fill, rim, size, pattern), center - Offset(size / 2f, size / 2f))
         }
     }
 }
@@ -478,12 +540,21 @@ private fun DrawScope.drawCheckers(g: BoardGeometry, c: BoardColors, board: Boar
 
 private fun DrawScope.drawHighlights(
     g: BoardGeometry, c: BoardColors, board: Board, movable: Set<Int>, selected: Int?, destinations: Set<Int>,
+    /** Whose checkers [movable] marks (points in human orientation either way). */
+    player: Int = Player.HUMAN,
+    selectedCount: Int = 1,
 ) {
     for (idx in movable) {
-        val center = if (idx == BAR) g.barCenter(Player.HUMAN, (board.bar(Player.HUMAN) - 1).coerceIn(0, 3))
-        else g.checkerCenter(idx, (board.count(Player.HUMAN, idx) - 1).coerceIn(0, 4)) // top of the five drawn
         val sel = idx == selected
-        drawCircle(c.highlight, g.radius * 1.02f, center, style = Stroke(width = g.radius * if (sel) 0.28f else 0.13f), alpha = if (sel) 1f else 0.75f)
+        // The selected point rings each checker picked, from the top down (of the five drawn).
+        val n = if (sel) selectedCount.coerceAtLeast(1) else 1
+        val top = if (idx == BAR) (board.bar(player) - 1).coerceIn(0, 3) else (board.count(player, if (player == Player.HUMAN) idx else 23 - idx) - 1).coerceIn(0, 4)
+        for (k in 0 until n) {
+            val slot = top - k
+            if (slot < 0) break
+            val center = if (idx == BAR) g.barCenter(player, slot) else g.checkerCenter(idx, slot)
+            drawCircle(c.highlight, g.radius * 1.02f, center, style = Stroke(width = g.radius * if (sel) 0.28f else 0.13f), alpha = if (sel) 1f else 0.75f)
+        }
     }
     for (d in destinations) {
         if (d == OFF) {
@@ -560,13 +631,16 @@ private fun DrawScope.drawDice(g: BoardGeometry, c: BoardColors, d: DiceView) {
         d.owner == Player.HUMAN -> c.humanPip
         else -> c.cpuPip
     }
-    val baseAlpha = if (d.greyed) 0.6f else 1f
+    val blank = d.values.all { it == 0 }
+    val baseAlpha = if (d.greyed) 0.6f else if (blank) 0.5f else 1f
     d.values.take(2).forEachIndexed { i, v ->
         val r = rects[i]
         val dim = d.dim.getOrElse(i) { 0f }
         val alpha = baseAlpha * if (dim >= 1f) 0.35f else 1f
         drawRoundRect(face.copy(alpha = alpha), r.topLeft, r.size, corner)
         drawPips(r, v, pip.copy(alpha = alpha))
+        // A blank die is outlined in its pip colour, so that it shows on a board of its own colour.
+        if (blank) drawRoundRect(pip.copy(alpha = 0.5f), r.topLeft, r.size, corner, style = Stroke(width = g.dieSize * 0.04f))
         if (dim in 0.25f..0.75f) {
             // One of the two moves of this die is used: shade its right half.
             clipRect(r.left + r.width / 2, r.top, r.right, r.bottom) {
@@ -586,6 +660,7 @@ private fun DrawScope.drawPips(r: Rect, v: Int, color: Color) {
     val cx = r.center.x
     val cy = r.center.y
     val spots = when (v) {
+        0 -> emptyList()
         1 -> listOf(0f to 0f)
         2 -> listOf(-1f to -1f, 1f to 1f)
         3 -> listOf(-1f to -1f, 0f to 0f, 1f to 1f)
@@ -779,3 +854,9 @@ private fun DrawScope.drawArrows(g: BoardGeometry, board: Board, arrows: List<Mo
         drawCircle(l.arrow.color, w * 0.9f, start)
     }
 }
+
+/** Who is on roll in saved position [this] (for BoardView's onRoll): X (the bottom player) decides; when O has doubled, O rolled. */
+val com.boldblot.backgammonplyground.core.StudyPosition.roller: Int get() = if (doubled) Player.CPU else Player.HUMAN
+
+/** Who is on roll at decision [this]: the decider, or the doubler at a take, pass or beaver. */
+val com.boldblot.backgammonplyground.core.DecisionRecord.roller: Int get() = if (kind.isResponse) Player.other(player) else player

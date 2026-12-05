@@ -69,31 +69,49 @@ import com.boldblot.backgammonplyground.ui.components.eq
 import com.boldblot.backgammonplyground.ui.theme.Quality
 import kotlinx.coroutines.launch
 
-/** What a review board shows: the decision with arrows, the bare position, or the position after a move. */
-enum class ReviewView(val label: String) { ARROWS("Arrows"), BOARD("Board"), AFTER("After") }
+/**
+ * What a review board shows: the position before or after the move ([after]), with the move's arrows or without
+ * them ([arrows]). Two buttons turn them (see [ReviewViewChips]).
+ */
+enum class ReviewView(val arrows: Boolean, val after: Boolean) {
+    ARROWS(true, false), BOARD(false, false), AFTER_ARROWS(true, true), AFTER(false, true);
+
+    fun withArrows(on: Boolean) = of(on, after)
+    fun withAfter(on: Boolean) = of(arrows, on)
+
+    companion object {
+        fun of(arrows: Boolean, after: Boolean) = entries.first { it.arrows == arrows && it.after == after }
+    }
+}
 
 /**
- * The chips that pick [ReviewView] (After greyed out for a decision without a move), then a Save chip
- * that saves the position to My positions ([onSave]; none when it cannot be saved).
+ * The buttons that turn [ReviewView]: Arrows / Board (it names what a click shows), Before / After (After greyed
+ * out for a decision without a move), then a Save chip that saves the position to My positions ([onSave]; none when
+ * it cannot be saved), and a Deep dive chip ([onDeepDive]).
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ReviewViewChips(view: ReviewView, hasMove: Boolean, onPick: (ReviewView) -> Unit, onSave: (() -> Unit)?, modifier: Modifier = Modifier) {
-    val shown = if (!hasMove && view == ReviewView.AFTER) ReviewView.BOARD else view
+fun ReviewViewChips(view: ReviewView, hasMove: Boolean, onPick: (ReviewView) -> Unit, onSave: (() -> Unit)?, modifier: Modifier = Modifier, onDeepDive: (() -> Unit)? = null) {
+    val after = view.after && hasMove
     FlowRow(
         modifier, horizontalArrangement = Arrangement.spacedBy(ChipGapH, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(ChipGapV),
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
-        ReviewView.entries.forEach { v ->
-            FilterChip(
-                selected = shown == v, onClick = { onPick(v) }, label = { Text(v.label) },
-                enabled = hasMove || v != ReviewView.AFTER,
-            )
-        }
+        AssistChip(onClick = { onPick(view.withArrows(!view.arrows)) }, label = { Text(if (view.arrows) "Board" else "Arrows", maxLines = 1, softWrap = false) })
+        AssistChip(
+            onClick = { onPick(view.withAfter(!after)) }, enabled = hasMove,
+            label = { Text(if (after) "Before" else "After", maxLines = 1, softWrap = false) },
+        )
         if (onSave != null) {
             AssistChip(
                 onClick = onSave, label = { Text("Save") },
                 leadingIcon = { Icon(Icons.Default.BookmarkAdd, null, Modifier.size(AssistChipDefaults.IconSize)) },
+            )
+        }
+        if (onDeepDive != null) {
+            AssistChip(
+                onClick = onDeepDive, label = { Text("Deep dive", maxLines = 1, softWrap = false) },
+                leadingIcon = { com.boldblot.backgammonplyground.ui.components.DeepDiveIcon(null, Modifier.size(AssistChipDefaults.IconSize)) },
             )
         }
     }
@@ -118,7 +136,7 @@ fun EmptyPlayedBestBar() = PlayedBestBar("", null, Severity.NONE, "", null, Modi
  * Returns the board and whether it is the position after a move.
  */
 fun reviewBoard(d: DecisionRecord, view: ReviewView, candidate: Int?): Pair<Board, Boolean> {
-    if (view != ReviewView.AFTER) return d.board to false
+    if (!view.after) return d.board to false
     val move = candidate?.let { d.checker?.candidates?.getOrNull(it)?.move } ?: d.reviewMove ?: return d.board to false
     return d.board.applyMove(d.player, move) to true
 }
@@ -131,6 +149,10 @@ class BoardCapture(val layer: GraphicsLayer) {
             layer.record { this@drawWithContent.drawContent() }
             drawLayer(layer)
         }
+
+    /** Records into [layer] without drawing: for a hidden copy made only for a shared picture. */
+    val recordOnly: Modifier
+        get() = Modifier.drawWithContent { layer.record { this@drawWithContent.drawContent() } }
 
     suspend fun image(): ImageBitmap = layer.toImageBitmap()
 }
@@ -167,7 +189,7 @@ fun ShareCommands(
             playedIndex = answerIndex, playedKind = answerCube, factor = XgRules.errorFactor(p.setup.matchLength),
         )
     }.orEmpty()
-    val label = analysis?.let { a -> a.label.ifBlank { a.checker?.label ?: a.cube?.label ?: "" } }?.ifBlank { null }
+    val label = analysis?.shownLabel?.ifBlank { null }
     ShareCommands(
         PositionIds.toXgid(p.setup.copy(doubled = p.doubled)), PositionShare.title(p, com.boldblot.backgammonplyground.ui.components.LocalScoreAway.current),
         lines, capture, playedTag = "you", analysisLabel = label, noAnalysis = noAnalysis,
@@ -185,19 +207,21 @@ fun ShareCommands(
 ) {
     val scope = rememberCoroutineScope()
     val unit = LocalErrorUnit.current
+    val chances = com.boldblot.backgammonplyground.ui.components.LocalShareChances.current
     // The players' checkers beside their scores in the picture's heading, in the board's colours.
     val app = com.boldblot.backgammonplyground.LocalApp.current
     val settings = app?.settings?.settings?.collectAsState(initial = null)?.value
     val checkers = settings?.let { com.boldblot.backgammonplyground.ui.board.boardColorsFor(it) }?.let {
         PositionShare.ScoreCheckers(it.human.toArgb(), it.humanRim.toArgb(), it.cpu.toArgb(), it.cpuRim.toArgb())
     }
+    RegisterCommand(Cmd.COPY_POSITION, enabled = xgid != null) { xgid?.let { PositionShare.text(PositionText.of(it, lines, analysisLabel, PositionText.PROGRAM)) } }
     RegisterCommand(Cmd.COPY_XGID, enabled = xgid != null) { xgid?.let { PositionShare.text(it) } }
     RegisterCommand(Cmd.SAVE_BOARD) {
         scope.launch { PositionShare.image(PositionShare.withAnalysis(capture.image().asSkiaBitmap(), title, emptyList(), null, unit, checkers = checkers), "board") }
     }
     RegisterCommand(Cmd.SAVE_TOP5, enabled = lines.isNotEmpty() || noAnalysis != null) {
         if (lines.isEmpty()) noAnalysis?.invoke()
-        else scope.launch { PositionShare.analysisImage(capture, title, lines, xgid, unit, playedTag, analysisLabel, checkers) }
+        else scope.launch { PositionShare.analysisImage(capture, title, lines, xgid, unit, playedTag, analysisLabel, checkers, chances) }
     }
 }
 
@@ -207,7 +231,21 @@ object PositionShare {
     data class ScoreCheckers(val human: Int, val humanRim: Int, val cpu: Int, val cpuRim: Int)
 
     /** One row of the analysis under a shared board: a play or cube action, its equity and its error. */
-    data class Line(val text: String, val equity: Float, val diff: Float, val severity: Severity, val played: Boolean, val tag: String? = null)
+    data class Line(val text: String, val equity: Float, val diff: Float, val severity: Severity, val played: Boolean, val tag: String? = null,
+        /** "Win 62.3% (G 18.1% B 1.2%) · Lose 37.7% (G 12.0% B 0.3%)": drawn under the row when the picture asks for chances. */
+        val chances: String? = null,
+        /** A line of text under all the rows (a cube decision's chances), not a row: it has no equity and no highlight. */
+        val note: Boolean = false,
+        /** The depth the play was searched at ("4-ply", "3/36/7"): where the plays shown differ, each depth's plays end with a line under them. */
+        val depth: String? = null,
+        /** The chances behind [chances] (win, gammon, backgammon, lose gammon, lose backgammon; the deciding player's), for the copied text. */
+        val probs: List<Float>? = null)
+
+    /** Shared pictures dark (Settings, Display: "Shared pictures"), set from the settings by the app. */
+    @Volatile var darkPictures = false
+    private val background get() = if (darkPictures) rgb(0x30, 0x30, 0x30) else rgb(0xFF, 0xFF, 0xFF)
+    private val ink get() = if (darkPictures) rgb(0xEE, 0xEE, 0xEE) else rgb(0x22, 0x22, 0x22)
+    private val inkGrey get() = if (darkPictures) rgb(0xAA, 0xAA, 0xAA) else rgb(0x66, 0x66, 0x66)
 
     /** Puts [text] on the clipboard. */
     fun text(text: String) {
@@ -228,8 +266,8 @@ object PositionShare {
     /** Saves the board as [capture] shows it with [lines] (the top 5 or the cube actions) under it. */
     suspend fun analysisImage(
         capture: BoardCapture, title: String, lines: List<Line>, xgid: String?, unit: ErrorUnit,
-        playedTag: String = "played", analysisLabel: String? = null, checkers: ScoreCheckers? = null,
-    ) = image(withAnalysis(capture.image().asSkiaBitmap(), title, lines, xgid, unit, playedTag, analysisLabel, checkers), "analysis")
+        playedTag: String = "played", analysisLabel: String? = null, checkers: ScoreCheckers? = null, chances: Boolean = false,
+    ) = image(withAnalysis(capture.image().asSkiaBitmap(), title, lines, xgid, unit, playedTag, analysisLabel, checkers, chances), "analysis")
 
     /** The analysis of decision [d] for a shared picture (see the other [analysisLines]). */
     fun analysisLines(d: DecisionRecord, factor: Float): List<Line> {
@@ -261,16 +299,21 @@ object PositionShare {
             return shown.map { i ->
                 val c = a.candidates[i]
                 line("${i + 1}. ${MoveNotation.format(board, player, c.move)}", c.equity, a.bestEquity, i == playedIndex)
+                    .copy(chances = chancesText(c.probs), depth = com.boldblot.backgammonplyground.core.Depth.of(c.plies).copy(incomplete = false).label(cube = true),
+                        probs = c.probs.takeIf { it.size >= 5 })
             }
         }
         val e = cube ?: return emptyList()
         if (response) {
             val (take, pass, beaver) = DecisionMath.responseEquities(e, beavers)
             val best = maxOf(take, pass, beaver ?: take)
+            // The cubeless chances are the doubler's; the taker's are their mirror.
+            val ch = chancesText(e.probs, swap = true)
             return listOfNotNull(
                 line("Take", take, best, playedKind == DecisionKind.TAKE),
                 line("Pass", pass, best, playedKind == DecisionKind.PASS),
                 beaver?.let { line("Beaver", it, best, playedKind == DecisionKind.BEAVER) },
+                ch?.let { chancesNote(it, swapped(e.probs)) },
             )
         }
         val best = maxOf(e.noDouble, DecisionMath.afterDouble(e, beavers))
@@ -281,9 +324,24 @@ object PositionShare {
             line("Double, take", e.doubleTake, best, doubled && takeRow),
             line("Double, pass", e.doublePass, best, doubled && !takeRow),
         )
-        if (!doubled || playedAnswer == null) return lines
+        // The chances of the position are one line under all the rows, not under No double.
+        val note = chancesText(e.probs)?.let { chancesNote(it, e.probs) }
+        if (!doubled || playedAnswer == null) return lines + listOfNotNull(note)
         val whole = (DecisionMath.doubleError(e, doubled = true, beavers = beavers) + DecisionMath.takeError(e, playedAnswer, beavers)) * factor
-        return lines.map { if (it.played) it.copy(severity = XgRules.severity(whole)) else it }
+        return lines.map { if (it.played) it.copy(severity = XgRules.severity(whole)) else it } + listOfNotNull(note)
+    }
+
+    private fun chancesNote(text: String, probs: List<Float>) = Line("Chances: $text", 0f, 0f, Severity.NONE, false, note = true, probs = probs)
+
+    /** [probs] seen from the other side. */
+    private fun swapped(probs: List<Float>) = listOf(1f - probs[0], probs[3], probs[4], probs[1], probs[2])
+
+    /** [probs] (win, gammon, backgammon, lose gammon, lose backgammon; the roller's) as text; [swap]: seen from the other side. */
+    fun chancesText(probs: List<Float>, swap: Boolean = false): String? {
+        if (probs.size < 5) return null
+        val q = if (swap) swapped(probs) else probs
+        val (win, lose) = com.boldblot.backgammonplyground.ui.components.odds(q)
+        return "Win $win · Lose $lose"
     }
 
     /**
@@ -326,26 +384,35 @@ object PositionShare {
 
     /** [board] under [title], with the analysis [lines] and the [xgid] below it (if any), on a white card. */
     fun withAnalysis(
-        board: Bitmap, title: String, lines: List<Line>, xgid: String?, unit: ErrorUnit = ErrorUnit.EQ, playedTag: String = "played",
-        analysisLabel: String? = null, checkers: ScoreCheckers? = null,
+        board: Bitmap, title: String, allLines: List<Line>, xgid: String?, unit: ErrorUnit = ErrorUnit.EQ, playedTag: String = "played",
+        analysisLabel: String? = null, checkers: ScoreCheckers? = null, chances: Boolean = false,
     ): Image {
         val w = board.width
         val pad = w / 30f
         val text = w / 30f
         val small = text * 0.7f
-        val row = text * 1.45f
-        val top = pad + row
-        val label = analysisLabel?.takeIf { lines.isNotEmpty() }?.let(::netLabel)
+        val top = pad + text * 1.45f
+        // The chances note of a cube decision is only drawn when the picture asks for chances.
+        val shown = if (chances) allLines else allLines.filterNot { it.note }
+        val label = analysisLabel?.takeIf { shown.isNotEmpty() }?.let(::netLabel)
         // The footer: "Analysis: …" with boldblot.com at its right end (pictures with an analysis).
-        val footer = lines.isNotEmpty()
-        val below = (if (lines.isNotEmpty()) pad + row * lines.size else 0f) + (if (footer) small * 1.6f else 0f) +
+        val footer = shown.isNotEmpty()
+        // A row is a block (its highlight): the play's line, the chances line under it if any, with room above and below.
+        val gap = text * 0.3f
+        fun block(l: Line) = if (l.note) text * 1.2f else if (chances && l.chances != null) text * 2.65f else text * 1.75f
+        // Plays searched at different depths: under each depth's last play, its depth and a line ([Line.depth]).
+        val rows = shown.filterNot { it.note }
+        val split = rows.mapNotNull { it.depth }.distinct().size > 1
+        val groupEnds: Set<Line> = if (!split) emptySet() else rows.filterIndexed { i, l -> l.depth != null && rows.getOrNull(i + 1)?.depth != l.depth }.toSet()
+        val band = small * 1.7f
+        val below = (if (shown.isNotEmpty()) pad + shown.sumOf { (block(it) + gap).toDouble() }.toFloat() + groupEnds.size * band + text * 0.4f else 0f) + (if (footer) small * 1.6f else 0f) +
             (if (xgid != null) small * 2 else 0f) + pad / 2
         val h = (top + board.height + below).toInt()
         val surface = Surface.makeRasterN32Premul(w, h)
         val c = surface.canvas
-        c.clear(rgb(0xFF, 0xFF, 0xFF))
-        val dark = rgb(0x22, 0x22, 0x22)
-        val grey = rgb(0x66, 0x66, 0x66)
+        c.clear(background)
+        val dark = ink
+        val grey = inkGrey
         val sansFace = FontMgr.default.matchFamilyStyle(null, FontStyle.NORMAL) ?: Typeface.makeEmpty()
         val boldFace = FontMgr.default.matchFamilyStyle(null, FontStyle.BOLD) ?: sansFace
         val monoFace = FontMgr.default.matchFamilyStyle("monospace", FontStyle.NORMAL) ?: sansFace
@@ -353,22 +420,41 @@ object PositionShare {
         val bold = Font(boldFace, text)
         val smallSans = Font(sansFace, small)
         val smallMono = Font(monoFace, small)
+        val chancesFont = Font(sansFace, small * 0.9f)
         val mono = Font(monoFace, text)
         drawTitle(c, title, pad, pad + text, bold, paint(dark), checkers)
         c.drawImage(Image.makeFromBitmap(board), 0f, top)
-        var y = top + board.height + pad + text
-        for (l in lines) {
+        var y = top + board.height + pad
+        for (l in shown) {
+            val rowH = block(l)
+            val mid = y + rowH / 2 + text * 0.35f
+            if (l.note) {
+                c.string(l.text, pad, mid, smallSans, paint(grey))
+                y += rowH + gap
+                continue
+            }
             if (l.played) {
-                // The decision made: a tint of its error level's colour, and the level in its tag.
-                c.drawRect(Rect(pad / 2, y - text * 1.05f, w - pad / 2, y + text * 0.4f), paint(tint(Quality.color(l.severity, false).toArgb())))
+                // The decision made: a tint of its error level's colour behind the play and its chances, and the level in its tag.
+                c.drawRect(Rect(pad / 2, y, w - pad / 2, y + rowH), paint(tint(Quality.color(l.severity, false).toArgb())))
             }
-            c.string(l.text + if (l.played) "   (${l.tag ?: playedTag} · ${l.severity.label})" else "", pad, y, if (l.played) bold else sans, paint(dark))
-            c.string(eq(l.equity), w - pad - text * 5.5f, y, mono, paint(dark), alignRight = true)
+            val withChances = chances && l.chances != null
+            // The play's line; with chances under it, the pair is centred in the block, and the equity beside both.
+            val line1 = if (withChances) y + text * 1.15f else mid
+            c.string(l.text + if (l.played) "   (${l.tag ?: playedTag} · ${l.severity.label})" else "", pad, line1, if (l.played) bold else sans, paint(dark))
+            c.string(eq(l.equity), w - pad - text * 5.5f, mid, mono, paint(dark), alignRight = true)
             if (l.diff < -0.0005f) {
-                c.string(err(l.diff, unit), w - pad, y, mono, paint(Quality.color(l.severity, false).toArgb()), alignRight = true)
+                c.string(err(l.diff, unit), w - pad, mid, mono, paint(Quality.color(l.severity, false).toArgb()), alignRight = true)
             }
-            y += row
+            if (withChances) c.string(l.chances!!, pad + text * 1.2f, line1 + small * 1.45f, chancesFont, paint(grey))
+            y += rowH + gap
+            if (l in groupEnds) {
+                c.string(l.depth!!, pad, y + small * 0.9f, smallSans, paint(grey))
+                val ruleY = y + small * 1.2f
+                c.drawLine(pad / 2, ruleY, w - pad / 2, ruleY, paint(grey, PaintMode.STROKE, maxOf(1f, w / 600f)))
+                y += band
+            }
         }
+        y += text * 0.4f
         if (footer) {
             y += small * 0.1f
             if (label != null) c.string("Analysis: $label", pad, y, smallSans, paint(grey))
@@ -379,6 +465,29 @@ object PositionShare {
             y += small * 0.5f
             c.string(xgid, pad, y, smallMono, paint(grey))
         }
+        return surface.makeImageSnapshot()
+    }
+
+    /** [top] (the board card), a legend of the followed plays (colour, text), and [chart] scaled to the same width, on the picture's ground. */
+    fun stack(top: Image, legend: List<Pair<Int, String>>, chart: Bitmap): Image {
+        val w = top.width
+        val text = w / 30f
+        val pad = w / 30f
+        val row = text * 1.5f
+        val legendH = if (legend.isEmpty()) 0f else pad + legend.size * row
+        val scale = w.toFloat() / chart.width
+        val chartH = chart.height * scale
+        val surface = Surface.makeRasterN32Premul(w, (top.height + legendH + chartH + pad).toInt())
+        val c = surface.canvas
+        c.clear(background)
+        c.drawImage(top, 0f, 0f)
+        val font = Font(FontMgr.default.matchFamilyStyle(null, FontStyle.NORMAL) ?: Typeface.makeEmpty(), text)
+        legend.forEachIndexed { i, (colour, label) ->
+            val y = top.height + pad + i * row + text
+            c.drawCircle(pad + text * 0.4f, y - text * 0.35f, text * 0.4f, paint(colour))
+            c.drawString(label, pad + text * 1.3f, y, font, paint(ink))
+        }
+        c.drawImageRect(Image.makeFromBitmap(chart), Rect(0f, top.height + legendH, w.toFloat(), top.height + legendH + chartH))
         return surface.makeImageSnapshot()
     }
 
@@ -395,7 +504,8 @@ object PositionShare {
 
     /** [argb] lightened most of the way to white: the background of the decision made. */
     private fun tint(argb: Int): Int {
-        fun mix(c: Int) = c + ((255 - c) * 0.82f).toInt()
+        // Light: most of the way to white; dark: most of the way to the dark grey background.
+        fun mix(c: Int) = if (darkPictures) c + ((0x30 - c) * 0.72f).toInt() else c + ((255 - c) * 0.82f).toInt()
         return rgb(mix((argb shr 16) and 0xFF), mix((argb shr 8) and 0xFF), mix(argb and 0xFF))
     }
 
@@ -430,7 +540,7 @@ object PositionShare {
 
     /** "5-point match · 2-1", or with [away] "3-away, 4-away" (Preferences → Display). */
     private fun scoreHeading(matchLength: Int, score: List<Int>, away: Boolean): String = when {
-        matchLength == 0 -> "Money game"
+        matchLength == 0 -> "Unlimited game"
         away -> "${matchLength - score[0]}-away, ${matchLength - score[1]}-away"
         else -> "$matchLength-point match · ${score[0]}-${score[1]}"
     }
@@ -448,11 +558,54 @@ object PositionShare {
         if (p.doubled) append(" · Doubled")
     }
 
-    /** "5-point match · 2-1 · Cube 2 · Roll 64" (or "Money game"), the heading of a shared picture. */
+    /** "5-point match · 2-1 · Cube 2 · Roll 64" (or "Unlimited game"), the heading of a shared picture. */
     fun title(d: DecisionRecord, matchLength: Int, away: Boolean = false): String = buildString {
         append(scoreHeading(matchLength, d.score, away))
         if (d.crawford) append(" Crawford")
         if (d.cube.value > 1) append(" · Cube ${d.cube.value}")
         d.dice?.let { append(" · Roll $it") }
     }
+}
+
+/**
+ * The menu items that share one position: its XGID, the board as a picture, and the board with the top plays (or the cube
+ * actions) of [analysis]. For places without the File menu's commands (the Deep dive window).
+ */
+@Composable
+fun SharePositionItems(
+    p: StudyPosition, analysis: PositionAnalysis?, answerIndex: Int?, answerCube: DecisionKind?, capture: BoardCapture,
+    onDone: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val unit = LocalErrorUnit.current
+    val chances = com.boldblot.backgammonplyground.ui.components.LocalShareChances.current
+    val away = com.boldblot.backgammonplyground.ui.components.LocalScoreAway.current
+    val lines = analysis?.let {
+        PositionShare.analysisLines(
+            p.board, Player.HUMAN, it.checker, it.cube, response = p.doubled, beavers = p.beavers,
+            playedIndex = answerIndex, playedKind = answerCube, factor = XgRules.errorFactor(p.setup.matchLength),
+        )
+    }.orEmpty()
+    val label = analysis?.shownLabel?.ifBlank { null }
+    val xgid = PositionIds.toXgid(p.setup.copy(doubled = p.doubled))
+    val title = PositionShare.title(p, away)
+    val settings = com.boldblot.backgammonplyground.LocalApp.current?.settings?.settings?.collectAsState(initial = null)?.value
+    val checkers = settings?.let { com.boldblot.backgammonplyground.ui.board.boardColorsFor(it) }?.let {
+        PositionShare.ScoreCheckers(it.human.toArgb(), it.humanRim.toArgb(), it.cpu.toArgb(), it.cpuRim.toArgb())
+    }
+    androidx.compose.material3.DropdownMenuItem(
+        text = { Text("Copy position") }, onClick = { onDone(); PositionShare.text(PositionText.of(xgid, lines, label, PositionText.PROGRAM)) },
+    )
+    androidx.compose.material3.DropdownMenuItem(text = { Text("Copy XGID") }, onClick = { onDone(); PositionShare.text(xgid) })
+    androidx.compose.material3.DropdownMenuItem(
+        text = { Text("Save the board as a picture…") },
+        onClick = {
+            onDone()
+            scope.launch { PositionShare.image(PositionShare.withAnalysis(capture.image().asSkiaBitmap(), title, emptyList(), null, unit, checkers = checkers), "board") }
+        },
+    )
+    androidx.compose.material3.DropdownMenuItem(
+        text = { Text("Save the board with the top plays…") }, enabled = lines.isNotEmpty(),
+        onClick = { onDone(); scope.launch { PositionShare.analysisImage(capture, title, lines, xgid, unit, "you", label, checkers, chances) } },
+    )
 }

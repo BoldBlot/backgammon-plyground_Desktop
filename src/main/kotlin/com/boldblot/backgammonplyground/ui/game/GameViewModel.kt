@@ -388,7 +388,7 @@ class GameViewModel(val app: PlyGroundApp) : ViewModel() {
     private suspend fun <T> engine(text: String? = null, block: () -> T): T {
         _state.update { it.copy(busy = true, busyText = text) }
         try {
-            return engineService.run(waiting = Waiting.PLAY) { block() }
+            return kotlinx.coroutines.withContext(com.boldblot.backgammonplyground.engine.GameRun()) { engineService.run(waiting = Waiting.PLAY) { block() } }
         } catch (e: Throwable) {
             if (e !is kotlinx.coroutines.CancellationException) AppLog.error("Engine call failed (${text ?: "no text"})", e)
             throw e
@@ -435,7 +435,7 @@ class GameViewModel(val app: PlyGroundApp) : ViewModel() {
         meterJob?.cancel()
         if (m.game.phase == Phase.OVER) return
         meterJob = viewModelScope.launch {
-            val probs = engineService.run { WinningChances.forHuman(this, m) }
+            val probs = kotlinx.coroutines.withContext(com.boldblot.backgammonplyground.engine.GameRun()) { engineService.run { WinningChances.forHuman(this, m) } }
             _state.update { it.copy(meter = probs) }
         }
     }
@@ -499,7 +499,7 @@ class GameViewModel(val app: PlyGroundApp) : ViewModel() {
         if (aheadFor == m) return
         aheadFor = m
         viewModelScope.launch {
-            runCatching { engineService.run { work() } }.onFailure {
+            runCatching { kotlinx.coroutines.withContext(com.boldblot.backgammonplyground.engine.GameRun()) { engineService.run { work() } } }.onFailure {
                 if (it !is kotlinx.coroutines.CancellationException) AppLog.error("Analysis ahead failed", it)
             }
         }
@@ -525,12 +525,12 @@ class GameViewModel(val app: PlyGroundApp) : ViewModel() {
         if (cpuStepsFor == m) return
         cpuStepsFor = m
         val first = viewModelScope.async {
-            engineService.run(waiting = Waiting.PLAY) { controller.cpuStep(m).let { Triple(m, it.first, it.second) } }
+            kotlinx.coroutines.withContext(com.boldblot.backgammonplyground.engine.GameRun()) { engineService.run(waiting = Waiting.PLAY) { controller.cpuStep(m).let { Triple(m, it.first, it.second) } } }
         }
         val second = viewModelScope.async {
             val f = first.await()
             if (f.third != MatchController.CpuAction.Rolled) null
-            else engineService.run(waiting = Waiting.PLAY) { controller.cpuStep(f.second).let { Triple(f.second, it.first, it.second) } }
+            else kotlinx.coroutines.withContext(com.boldblot.backgammonplyground.engine.GameRun()) { engineService.run(waiting = Waiting.PLAY) { controller.cpuStep(f.second).let { Triple(f.second, it.first, it.second) } } }
         }
         cpuSteps = listOf(first, second)
     }
@@ -768,7 +768,11 @@ class GameViewModel(val app: PlyGroundApp) : ViewModel() {
             d.player == Player.HUMAN && !d.auto && XgRules.severity((d.scoredError ?: 0f) * factor).atLeast(Severity.ERROR)
         }
         repo.saveFinishedGame(m, summary)
-        if (m.game.decisions.any { it.pending }) {
+        if (m.id == stoppedLive && m.game.decisions.any { it.pending }) {
+            // Stopped from Data and help: the game's decisions stay unanalyzed (Analyze again in the review finishes them).
+            val dropped = repo.dropPending(m.id)
+            AppLog.i("Background analysis: game ${m.gameNumber} of the stopped match saved with $dropped decisions unanalyzed")
+        } else if (m.game.decisions.any { it.pending }) {
             pendingGames += GameKey(m.id, m.gameNumber)
             startBackgroundAnalysis()
         }
@@ -1390,10 +1394,23 @@ class GameViewModel(val app: PlyGroundApp) : ViewModel() {
             )
         }
         val m = _state.value.match ?: return null
+        if (m.id == stoppedLive) return null
         // A finished game's decisions are taken from its saved record (handleGameOver).
         if (m.game.phase == Phase.OVER) return null
         val i = m.game.decisions.indices.firstOrNull { m.game.decisions[it].pending && (m.gameNumber to it) !in analyzedNow } ?: return null
         return PendingDecision(m.id, m.gameNumber, i, m.game.decisions[i], m.rules.length, m.rules.jacoby, m.opponentKey, saved = false)
+    }
+
+    /** What a background analysis searched, for the log: the engine and depth, and how many plays went to the games. */
+    private fun analysisSummary(d: DecisionRecord): String {
+        val c = d.checker
+        if (c != null) {
+            val top = c.candidates.maxOfOrNull { it.plies } ?: c.plies
+            return "${c.label}, ${c.candidates.count { it.plies == top }} of ${c.legalMoves} plays at the top depth, gap to the second ${
+                c.candidates.sortedByDescending { it.equity }.let { l -> if (l.size > 1) "%.4f".format(java.util.Locale.US, l[0].equity - l[1].equity) else "-" }
+            }, gap setting ${settings.gamesGap}, only close: ${settings.gamesOnErrorsOnly}"
+        }
+        return d.cubeEval?.label ?: "no analysis"
     }
 
     private suspend fun analyze(p: PendingDecision) {
@@ -1403,10 +1420,13 @@ class GameViewModel(val app: PlyGroundApp) : ViewModel() {
             val work: com.boldblot.backgammonplyground.engine.SearchEngine.() -> DecisionRecord = {
                 Reanalysis(this, s.checkerCode, s.cubeCode, shortcut = true).decision(p.decision, p.matchLength, p.jacoby)
             }
-            (if (engineService.twoSlots) engineService.runBackground(work) else engineService.run(block = work)).also {
+            kotlinx.coroutines.withContext(com.boldblot.backgammonplyground.engine.EngineLabel("Match analysis: game ${p.gameNumber}, decision ${p.index}", owned = true)) {
+                kotlinx.coroutines.withContext(com.boldblot.backgammonplyground.engine.BackgroundRun() + com.boldblot.backgammonplyground.engine.GameRun()) { if (engineService.twoSlots) engineService.runBackground(work) else engineService.run(block = work) }
+            }.also {
                 val ms = ((System.nanoTime() / 1_000_000) - started).toDouble()
                 analysisMillis = if (analysisMillis == 0.0) ms else analysisMillis * 0.8 + ms * 0.2
-                AppLog.i("Analyzed ${p.decision.kind} in ${ms.toLong()} ms (game ${p.gameNumber}, decision ${p.index})")
+                analysisTimed++
+                AppLog.i("Analyzed ${p.decision.kind} in ${ms.toLong()} ms (game ${p.gameNumber}, decision ${p.index}): ${analysisSummary(it)}")
             }
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
@@ -1466,11 +1486,51 @@ class GameViewModel(val app: PlyGroundApp) : ViewModel() {
             for (key in pendingGames.filter { it.matchId == id }) {
                 n += repo.savedGame(key.matchId, key.number)?.second?.decisions?.count { it.pending } ?: 0
             }
-            st.match?.takeIf { it.id == id && it.game.phase != Phase.OVER }?.let { m ->
+            st.match?.takeIf { it.id == id && it.id != stoppedLive && it.game.phase != Phase.OVER }?.let { m ->
                 n += m.game.decisions.indices.count { m.game.decisions[it].pending && (m.gameNumber to it) !in analyzedNow }
             }
         }
         _state.update { it.copy(analysisLeft = n, analysisEta = if (n > 0 && analysisMillis > 0) (analysisMillis * n).toLong() else null) }
+        publishWork()
+    }
+
+    /** The match whose analysis during play was stopped from Data and help: its games' decisions are left unanalyzed. */
+    private var stoppedLive: Long? = null
+    /** Decisions timed by the background analysis (the time left is shown from the third on). */
+    private var analysisTimed = 0
+    /** The most decisions each match had waiting while it was in [PlyGroundApp.work] (its "of N"). */
+    private val workTotals = HashMap<Long, Int>()
+
+    /** Each match in the background analysis as a line of [PlyGroundApp.work] (Data and help, the top label). */
+    private fun publishWork() {
+        val st = _state.value
+        val cur = st.gameOver?.matchId ?: st.match?.id
+        val left = HashMap<Long, Int>()
+        _analysisProgress.value.forEach { (id, p) -> left[id] = p.left }
+        if (cur != null && st.analysisLeft > 0) left[cur] = st.analysisLeft
+        left.values.removeAll { it <= 0 }
+        app.work.items.value.keys.filter { it.startsWith("match-") && it.removePrefix("match-").toLongOrNull() !in left.keys }.forEach {
+            app.work.remove(it)
+            it.removePrefix("match-").toLongOrNull()?.let { id -> workTotals.remove(id) }
+        }
+        for ((id, n) in left) {
+            val total = maxOf(workTotals[id] ?: 0, n, _analysisProgress.value[id]?.total ?: 0).also { workTotals[id] = it }
+            app.work.put(
+                com.boldblot.backgammonplyground.engine.WorkItem(
+                    "match-$id", com.boldblot.backgammonplyground.engine.WorkKind.MATCH,
+                    if (id == cur) "Your match" else "A match from the library", n, total,
+                    etaMs = if (analysisTimed >= 3 && analysisMillis > 0) (analysisMillis * n).toLong() else null,
+                    stop = { stopFromDataAndHelp(id) },
+                ),
+            )
+        }
+    }
+
+    /** Stop in Data and help: match [matchId]'s analysis ends, including the decisions of the game being played. */
+    private fun stopFromDataAndHelp(matchId: Long) {
+        AppLog.i("Background analysis of match $matchId stopped from Data and help")
+        if (_state.value.match?.id == matchId) stoppedLive = matchId
+        stopAnalysis(matchId)
     }
 
     /**
@@ -1478,6 +1538,8 @@ class GameViewModel(val app: PlyGroundApp) : ViewModel() {
      * in PR or statistics; Analyze again in the review finishes them).
      */
     fun stopAnalysis(matchId: Long) {
+        // The search running now returns at once; what it finds is not kept (the decision is no longer waiting).
+        engineService.stopBackground()
         viewModelScope.launch {
             pendingGames.removeAll { it.matchId == matchId }
             analysisDropped(matchId)
@@ -1507,6 +1569,7 @@ class GameViewModel(val app: PlyGroundApp) : ViewModel() {
     /** Games of an imported match: their decisions go to the background analysis. */
     fun queueAnalysis(games: List<GameKey>) {
         viewModelScope.launch {
+            if (games.any { it.matchId == stoppedLive }) stoppedLive = null
             enqueue(games)
             startBackgroundAnalysis()
         }
@@ -1515,6 +1578,7 @@ class GameViewModel(val app: PlyGroundApp) : ViewModel() {
     /** "Analyze now" after a match played without analysis: its decisions go to the background analysis. */
     fun analyzeMatchNow(matchId: Long) {
         viewModelScope.launch {
+            if (matchId == stoppedLive) stoppedLive = null
             enqueue(repo.markForAnalysis(matchId, cpu = settings.cpuAnalysis))
             _state.update { st -> st.copy(gameOver = st.gameOver?.copy(offerAnalysis = false)) }
             startBackgroundAnalysis()
@@ -1628,6 +1692,9 @@ class GameViewModel(val app: PlyGroundApp) : ViewModel() {
         if (_state.value.steps.isNotEmpty()) applySteps(emptyList())
         _state.update { it.copy(preview = null, previewArrows = arrows, previewCandidate = candidate) }
     }
+
+    /** A second tap on the play shown: its details close and the board shows the position again. */
+    fun clearHintPlay() = _state.update { it.copy(preview = null, previewArrows = emptyList(), previewCandidate = null) }
 
     fun closeHint() = _state.update { it.copy(hint = null, cubeHint = null, preview = null, previewArrows = emptyList(), previewCandidate = null) }
 

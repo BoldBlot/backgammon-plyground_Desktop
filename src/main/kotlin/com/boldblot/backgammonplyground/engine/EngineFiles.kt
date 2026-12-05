@@ -35,7 +35,7 @@ object EngineFiles {
         }
     }.getOrDefault(emptySet())
 
-    /** The one native library with all three engines. */
+    /** The native library with the engine (PureTD). */
     private var loaded = false
 
     /** The level of the loaded library, for the speed test and the log. */
@@ -62,5 +62,18 @@ object EngineFiles {
         }
         loaded = true
         com.boldblot.backgammonplyground.AppLog.i("Engine library: $loadedLevel")
+    }
+
+    /**
+     * The GPU games' library (`libvkgames-<level>.so`, same level as the engine library), or `-Dvkgames.library=...`.
+     * Throws when it is missing or Vulkan is not installed; the caller turns the GPU off and logs why.
+     */
+    fun loadVkGames() {
+        val explicit = System.getProperty("vkgames.library")
+        if (explicit != null) { System.load(explicit); return }
+        load()
+        val lib = File(libDir, "libvkgames-$loadedLevel.so")
+        check(lib.isFile) { "The GPU games library is missing: $lib" }
+        System.load(lib.absolutePath)
     }
 }

@@ -35,7 +35,7 @@ enum class FeedbackLevel(val label: String, val minSeverity: Severity?) {
 enum class TrainingMode(val label: String, val description: String) {
     IMMEDIATE("Show mistakes immediately", "Intuition training: the right play and how much yours cost, straight after each mistake."),
     /** Mistakes are held back until the match ends (a money session: when it is ended). */
-    AFTER_GAME("Show mistakes after the match", "Play the whole match undisturbed, then review your mistakes. In a money session: when you end it."),
+    AFTER_GAME("Show mistakes after the match", "Play the whole match undisturbed, then review your mistakes. In an unlimited session: when you end it."),
     TRY_AGAIN("Try again", "You are told only that it was an error or a blunder. Try the decision again, or show the answer. Your first try counts in PR."),
 }
 
@@ -127,6 +127,22 @@ enum class ErrorsSort(val label: String) { NO_FOLDER("No folder"), SPLIT("Checke
 /** Order of the blunder list. */
 enum class BlunderSort(val label: String) { BIGGEST("Biggest first"), NEWEST("Newest first") }
 
+/**
+ * The order of a My positions folder. BIGGEST and NEWEST keep [BlunderSort]'s names (the stored value, shared up to 0.9.0);
+ * the balance orders go by quiz answers right minus missed, positions never answered last.
+ */
+enum class PositionsSort(val label: String) {
+    BIGGEST("Biggest first"), NEWEST("Newest first"), BALANCE_LOW("Quiz balance: lowest first"), BALANCE_HIGH("Quiz balance: highest first");
+
+    /** [all] (newest first, as stored) in this order; [error]: what was played in the game cost, null when not known. */
+    fun <T> sort(all: List<T>, error: (T) -> Float?, balance: (T) -> Int, answered: (T) -> Boolean): List<T> = when (this) {
+        NEWEST -> all
+        BIGGEST -> all.sortedByDescending { error(it) ?: -1f }
+        BALANCE_LOW -> all.filter(answered).sortedBy(balance) + all.filterNot(answered)
+        BALANCE_HIGH -> all.filter(answered).sortedByDescending(balance) + all.filterNot(answered)
+    }
+}
+
 /** The analysis depth while mistakes are shown immediately (Intuition training); [plies] 0 = as in Settings → Analysis. */
 enum class IntuitionDepth(val label: String, val plies: Int) {
     SAME("Same as Analysis", 0), ONE("1-ply", 1), TWO("2-ply", 2), THREE("3-ply", 3),
@@ -210,26 +226,89 @@ data class Settings(
     val moveFilter: MoveFilter = MoveFilter.WIDE,
     /** Cube analysis depth (XG plies 1-4); 4-ply halves the cube error of 3-ply against XG. */
     val cubePlies: Int = 4,
+    /** Unlimited games' cube decisions: the fast version of [cubePlies] (3-ply first, deeper only when close). */
+    val cubeFast: Boolean = false,
+    /** T-Roller's games on the GPU (experimental, Advanced engine settings); used only with a passing [gpuCheck]. */
+    val gpuGames: Boolean = false,
+    /** During a game the GPU games belong to the background analysis (Advanced engine settings, 0.9.22). */
+    val gpuBackground: Boolean = false,
+    /** The GPU load limit for T-Roller games, per cent of the time the GPU may be busy (100: no limit). */
+    val gpuLoad: Int = 100,
+    /** How long an analysis may take (ms, the welcome screen's budget): the speed test recommends the best search within it. */
+    val analysisBudget: Int = 1000,
+    /** The analysis budget was asked (welcome screen, 0.9.21): an update from an older version shows it once. */
+    val budgetAsked: Boolean = false,
+    /** Settings → Deep dive: after a run, the best plays no slot follows go into the free slots. */
+    val deepDiveAutoBest: Boolean = false,
+    /** Deep dive: every version at 1-ply first, then 2-, 3-, 4-ply up to the analysis level (the chart fills early). */
+    val deepDiveStaggered: Boolean = false,
+    /** Deep dive: an initial pass over every version before the analysis level: 0 off, 1 1-ply, 2 2-ply, 3 3-ply fast. */
+    val deepDiveInitial: Int = 1,
+    /** Deep dive, the 2D board's "within" count: plays within this equity of the best. */
+    val deepDiveClose: Float = 0.02f,
+    /** Deep dive comparison: only the followed plays, ply by ply up to [deepDiveCompareMax], a play left once it loses [deepDiveCompareCut]. */
+    val deepDiveCompare: Boolean = false,
+    val deepDiveCompareMax: Int = 3,
+    val deepDiveCompareCut: Float = 0.1f,
+    /**
+     * The last GPU check: "fma tile|key" when a setting passed ("0 48|..."), "none|key" when none did, "" never run. The key
+     * ([gpuCheckKey]) is the GPU code, net, Android build and phone: the check must be run again when any of them changes.
+     */
+    val gpuCheck: String = "",
     /**
      * Match play's own depths, as [Depth] codes (plies, or a [GameSearch]); -1 = as money games above, which is
      * where they start. Money games keep [checkerPlies], [moveFilter] and [cubePlies].
      */
     val matchChecker: Int = -1,
     val matchCube: Int = -1,
+    /**
+     * The quiz's own standard (Settings → Quiz → Analysis in the quiz): off = the depths above. On: [Depth] codes for
+     * money and match play, -1 = as above. The quiz analyzes at them, and judges what is below the standard by them.
+     */
+    val quizOwnDepths: Boolean = false,
+    val quizChecker: Int = -1,
+    val quizCube: Int = -1,
+    /** The [com.boldblot.backgammonplyground.core.SEARCH_VERSION] the saved analyses were last checked against; -1 = a new install. */
+    val searchVersion: Int = -1,
+    val quizMatchChecker: Int = -1,
+    val quizMatchCube: Int = -1,
     /** Seconds after which a one-position analysis offers to stop (the search goes on until told). */
     val analysisLimit: Int = 15,
     /** The same for the searches of play: the computer's decisions, Intuition training, autofinish. */
     val playLimit: Int = 5,
     /**
      * Analyses of whole games (during play, in the background, Analyze again): played-out games only for the
-     * checker plays the search before them calls an error (true), or for every decision.
+     * checker plays the search before them leaves with a close second play (true; from build 86 the toggle's
+     * meaning, its key is the old one), or for every decision.
      */
     val gamesOnErrorsOnly: Boolean = true,
+    /** Background analysis with T-Roller stops at the gate (before the games); the games are played on a tap in the review. */
+    val backgroundGatesOnly: Boolean = true,
+    /** The largest equity gap between the best and the second play that [gamesOnErrorsOnly] still plays out. */
+    val gamesGap: Float = 0.005f,
+    /** The deepest search in a pure race, XG plies, in games only: the computer's play and the analysis during the game (0.10.1; [Depth.inRace]). */
+    val raceDepth: Int = Depth.RACE_DEFAULT,
+    /** The quiz analyzes a position again, when it comes up, if its analysis is below the standard of Settings → Analysis (build 86). */
+    val quizReanalyze: Boolean = false,
+    /** Quiz: how many cards after the one shown are analyzed ahead (0 = none; 0.9.25). */
+    val quizLookAhead: Int = 2,
+    /** Quiz: an answer that needs a search stops the look-ahead's card in progress (analyzed again afterwards; 0.9.25). */
+    val quizAnswerFirst: Boolean = true,
+    /** Analyze Position: a swipe on the board changes the checkers on the opposite point of the board (build 86). */
+    val oppositeSwipe: Boolean = false,
+    /** Debug: a spinner in the top left corner for each call into the engine, with the analysis queue (build 86). */
+    val analysisIndicator: Boolean = false,
+    /** With [quizReanalyze]: analyses read from other programs' files (XG, GNU) stay as they are. */
+    val quizKeepForeign: Boolean = true,
+    /** What My positions' average error counts per position (build 86); it feeds the Adaptive levels. */
+    val averageBasis: com.boldblot.backgammonplyground.core.AverageBasis = com.boldblot.backgammonplyground.core.AverageBasis.ORIGINAL_AND_LAST,
     /** A small ± beside cube decisions that came from played-out games: tap for their standard error. */
     val showCubeSpread: Boolean = false,
+    /** Shared pictures with an analysis print win / gammon / backgammon chances under each play (build 84). */
+    val shareChances: Boolean = true,
     val blunderSort: BlunderSort = BlunderSort.BIGGEST,
     /** The order of a My positions folder: newest saved, or the biggest error made in the game (positions without one last). */
-    val positionsSort: BlunderSort = BlunderSort.NEWEST,
+    val positionsSort: PositionsSort = PositionsSort.NEWEST,
     val autoFinishSpeed: AutoFinishSpeed = AutoFinishSpeed.S03,
     val autoFinishDepth: AutoFinishDepth = AutoFinishDepth.ONE,
     /** Every roll (both sides' and the opening roll) is entered by the player instead of rolled. */
@@ -253,6 +332,8 @@ data class Settings(
     val autoForced: Boolean = true,
     val animation: AnimationSpeed = AnimationSpeed.NORMAL,
     val showPips: Boolean = true,
+    /** Shared pictures on a dark grey background with light text (key share_dark). */
+    val shareDark: Boolean = false,
     /** Win/gammon chances meter during play (off by default: it is a hint). */
     val meter: MeterMode = MeterMode.OFF,
     /** Analysis while nothing is shown during play ([analyzesInBackground]). */
@@ -279,6 +360,10 @@ data class Settings(
     /** Top X per match: errors filed so far, per match ("id:count"; the newest matches only). */
     val topXFiled: Set<String> = emptySet(),
     val errorsSort: ErrorsSort = ErrorsSort.SPLIT,
+    /** Marked decisions, once analyzed, go through the automatic filing too (autofilters, the methods); off: they wait in New Marked. */
+    val fileMarked: Boolean = true,
+    /** Per set ("setId:index"): where a quiz in the set's order with a number of positions carries on. */
+    val setQuizNext: Set<String> = emptySet(),
     val quizCorrect: QuizCorrect = QuizCorrect.NOT_ERROR,
     /** [QuizCorrect.FIXED]: an answer costing up to this is right. */
     val quizFixedError: Float = 0.04f,
@@ -328,6 +413,8 @@ data class Settings(
     /** PureTD's network size, and money checker plays scored with its cubeful network (Advanced engine settings). */
     val puretdNet: PureTdNet = PureTdNet.WIDE,
     val cubefulCheckers: Boolean = true,
+    /** The Standard and Pruned searches are offered (Advanced engine settings); off, saved ones run as Fast ([Depth.offered]). */
+    val slowModes: Boolean = false,
     /** In the Crawford game a "CRAWFORD" sign stands on the bar instead of the cube (off: the bar is empty). */
     val crawfordSign: Boolean = true,
     /** Errors in equity or in thousandths of it (mEq), everywhere. */
@@ -340,12 +427,19 @@ data class Settings(
     /** The last finished speed test: when (0 = never) and what it recommended ("checker play 3-ply, pruned, cube decisions 3-ply"). */
     val speedTestAt: Long = 0L,
     val speedTestResult: String = "",
+    /** The speed test's timings: "c,m,code=easy/average/hard" (ms) per level measured, ";" between (c, m: 1 or 0). */
+    val speedTestTimes: String = "",
     /** The side panel right of the board instead of left. */
     val railRight: Boolean = true,
     /** Undo on the board and Done by the dice, instead of as chips in the side panel. */
     val onBoardMoveButtons: Boolean = false,
     /** The most games kept in the Match Library; the oldest go first. 0 = no limit. */
     val libraryMax: Int = 100,
+    /** The Match Library's filter ([LibraryFilter.encode]; blank = everything) and order; the game quiz's match list uses them too. */
+    val libraryFilter: String = "",
+    val librarySort: LibrarySort = LibrarySort.NEWEST,
+    /** The game quiz's choices as last started ([com.boldblot.backgammonplyground.ui.positions.GameQuizSpec.encode], without the match). */
+    val gameQuiz: String = "",
     /** Match scores in My positions, the quiz and exports as "2-away, 3-away" instead of the score and the match length. */
     val scoreAway: Boolean = false,
     /** The game screen has arrows to look at (and mark) the positions of earlier turns. */
@@ -356,6 +450,11 @@ data class Settings(
     val myLabels: List<String> = emptyList(),
     /** The blunder list's filter (label keys). */
     val blunderFilter: Set<String> = emptySet(),
+    /** The filter of the folders of My positions (one for all of them) and of Learned, kept between visits. */
+    val positionsFilter: Set<String> = emptySet(),
+    val learnedFilter: Set<String> = emptySet(),
+    /** Learned's order. */
+    val learnedSort: PositionsSort = PositionsSort.NEWEST,
     /** Checker blunders and Cube blunders were made in My positions (once; no longer made). */
     val builtInFolders: Boolean = false,
     /** The 0.7.4 folder changes were made ([com.boldblot.backgammonplyground.data.Positions.migrateFolders074]). */
@@ -415,18 +514,33 @@ data class Settings(
     val newErrorsMin: Float get() = if (errorsMode == ErrorsMode.MANUAL) errorMin else XgRulesDefaults.ERROR
 
     /** Top X per match: errors of match [id] filed so far. */
+    /** Where set [id]'s next quiz in order carries on (0: the start), and how many its last quiz had (0: all). */
+    fun setQuizNextOf(id: Long): Pair<Int, Int> = setQuizNext.firstNotNullOfOrNull { e ->
+        e.split(':').takeIf { it.size >= 2 && it[0] == id.toString() }?.let { (it[1].toIntOrNull() ?: 0) to (it.getOrNull(2)?.toIntOrNull() ?: 0) }
+    } ?: (0 to 0)
+
+    /** [setQuizNext] with set [id] at [index] after a quiz of [count], keeping the 50 newest sets. */
+    fun withSetQuizNext(id: Long, index: Int, count: Int): Set<String> =
+        (setQuizNext.filterNot { it.startsWith("$id:") } + "$id:$index:$count").sortedByDescending { it.substringBefore(':').toLongOrNull() ?: 0L }.take(50).toSet()
+
     fun topXFiledOf(id: Long): Int = topXFiled.firstNotNullOfOrNull { e -> e.split(':').takeIf { it.size == 2 && it[0] == id.toString() }?.get(1)?.toIntOrNull() } ?: 0
 
     /** [topXFiled] with match [id] at [count], keeping the 30 newest matches. */
     fun withTopXFiled(id: Long, count: Int): Set<String> =
         (topXFiled.filterNot { it.startsWith("$id:") } + "$id:$count").sortedByDescending { it.substringBefore(':').toLongOrNull() ?: 0L }.take(30).toSet()
 
-    val checkerDepth: Depth get() = Depth(checkerPlies, moveFilter)
-    val cubeDepth: Depth get() = Depth(cubePlies)
+    val checkerDepth: Depth get() = Depth(checkerPlies, moveFilter).offered(slowModes)
+    val cubeDepth: Depth get() = Depth(cubePlies, if (cubeFast && cubePlies > 1) MoveFilter.FAST else MoveFilter.ALL).offered(slowModes)
 
     /** The analysis depths for a match ([match]) or a money game. */
-    fun checkerDepth(match: Boolean): Depth = if (match && matchChecker >= 0) Depth.of(matchChecker) else checkerDepth
-    fun cubeDepth(match: Boolean): Depth = if (match && matchCube >= 0) Depth.of(matchCube) else cubeDepth
+    fun checkerDepth(match: Boolean): Depth = if (match && matchChecker >= 0) Depth.of(matchChecker).offered(slowModes) else checkerDepth
+    fun cubeDepth(match: Boolean): Depth = if (match && matchCube >= 0) Depth.of(matchCube).offered(slowModes) else cubeDepth
+
+    /** The quiz's depths ([quizOwnDepths]), for a match ([match]) or a money game. */
+    fun quizCheckerDepth(match: Boolean): Depth =
+        (if (match) quizMatchChecker else quizChecker).takeIf { quizOwnDepths && it >= 0 }?.let { Depth.of(it).offered(slowModes) } ?: checkerDepth(match)
+    fun quizCubeDepth(match: Boolean): Depth =
+        (if (match) quizMatchCube else quizCube).takeIf { quizOwnDepths && it >= 0 }?.let { Depth.of(it).offered(slowModes) } ?: cubeDepth(match)
 
     /** Both kinds of game in one number ([Depth.dual]): the engine takes the half that fits the position. */
     val checkerCode: Int get() = Depth.dual(checkerDepth.code, checkerDepth(true).code)
@@ -436,14 +550,14 @@ data class Settings(
     val playCheckerCode: Int
         get() = when (val p = intuitionPlies) {
             null -> checkerCode
-            in 1..Depth.MAX_SEARCH_PLIES -> Depth(p, moveFilter).code
-            else -> Depth.dual(Depth(3, moveFilter).code, p)
+            in 1..Depth.MAX_SEARCH_PLIES -> Depth(p, moveFilter).offered(slowModes).code
+            else -> Depth.dual(Depth(3, moveFilter).offered(slowModes).code, p)
         }
     val playCubeCode: Int
         get() = when (val p = intuitionPlies) {
             null -> cubeCode
-            in 1..Depth.MAX_SEARCH_PLIES -> Depth(p).code
-            else -> Depth.dual(Depth(3).code, GameSearch.C44.code)
+            in 1..Depth.MAX_SEARCH_PLIES -> Depth(p).offered(slowModes).code
+            else -> Depth.dual(Depth(3).offered(slowModes).code, GameSearch.C44.code)
         }
     /** What autofinish plays the human's side with (see [AutoFinishDepth]). */
     val autoCheckerCode: Int
@@ -464,7 +578,70 @@ data class Settings(
  * The defaults of a new installation (from 0.8.15): PureTD's compact 4L network, and match play analyzed by short
  * played-out games (checker 3/36/7, cube 3/44/7). Installations from before keep [Settings]'s defaults.
  */
-val NEW_INSTALL = Settings(puretdNet = PureTdNet.COMPACT, matchChecker = GameSearch.G36.code, matchCube = GameSearch.C44.code)
+val NEW_INSTALL = Settings(
+    puretdNet = PureTdNet.COMPACT, moveFilter = MoveFilter.FAST, cubeFast = true,
+    matchChecker = Depth(3, MoveFilter.FAST).code, matchCube = Depth(3, MoveFilter.FAST).code,
+)
+
+/**
+ * What a GPU check is valid for: the GPU code (BuildConfig.GPU_CODE, a fingerprint of the shaders, PureTD's C engine and the
+ * games search, so an app update that leaves them alone keeps the check; 0.9.24), PureTD net and this computer.
+ */
+fun gpuCheckKey(net: PureTdNet): String =
+    "g${com.boldblot.backgammonplyground.BuildConfig.GPU_CODE}/${net.name}/${System.getProperty("os.arch")}/${com.boldblot.backgammonplyground.cpuName()}"
+
+/**
+ * The GPU code of builds 102 to 107 (the fingerprint without the JNI bridge, 0.9.26). Their checks were keyed by the build
+ * number (102-104), by the older fingerprint that included the bridge (g699d23e2258d, 105-106) or by this one (107).
+ */
+private const val GPU_CODE_102_107 = "17056f7bc687"
+
+/**
+ * GPU code that plays the games exactly as [GPU_CODE_102_107] does, so its checks stay valid: 0.9.27 (3f23f7f327da) only
+ * added the GPU load limit's pauses between steps (same values, same timings per step); 0.10.0 (7da79f923330) only took
+ * an unused function out of PureTD's bg_engine.c and updated its licence and version files.
+ */
+private val GPU_CODE_SAME_GAMES = setOf(GPU_CODE_102_107, "3f23f7f327da", "7da79f923330")
+
+/** Whether a stored check [key] is valid now ([gpuCheckKey], or a key of builds 102 on while the games are unchanged). */
+fun gpuCheckValid(key: String, net: PureTdNet): Boolean {
+    if (key == gpuCheckKey(net)) return true
+    if (com.boldblot.backgammonplyground.BuildConfig.GPU_CODE !in GPU_CODE_SAME_GAMES) return false
+    if (key.substringAfter('/') != gpuCheckKey(net).substringAfter('/')) return false
+    val first = key.substringBefore('/')
+    return first == "g699d23e2258d" || (first.startsWith("g") && first.drop(1) in GPU_CODE_SAME_GAMES) ||
+        first.toIntOrNull() in 102..104
+}
+
+/** Why the GPU games are off although they are switched on: null when they can run ([gpuSetting] not null) or are off. */
+fun Settings.gpuOffReason(net: PureTdNet = puretdNet): String? {
+    if (!gpuGames || gpuSetting(net) != null) return null
+    val key = gpuCheck.substringAfter('|', "")
+    return when {
+        gpuCheck.isEmpty() -> "never checked"
+        !gpuCheckValid(key, net) -> "the last check was for other GPU code, network or computer ($key)"
+        else -> "the last check found no exact setting faster than the processor"
+    }
+}
+
+/** The setting the last GPU check chose for [net] here, or null (none passed, never run, or run for another version, net or phone). */
+fun Settings.gpuSetting(net: PureTdNet = puretdNet): com.boldblot.backgammonplyground.engine.EngineService.GpuSetting? {
+    val (r, key) = gpuCheck.split('|', limit = 2).takeIf { it.size == 2 } ?: return null
+    if (!gpuCheckValid(key, net)) return null
+    val p = r.split(' ').takeIf { it.size == 2 } ?: return null
+    return com.boldblot.backgammonplyground.engine.EngineService.GpuSetting(p[0] == "1", p[1])
+}
+
+/**
+ * A depth setting of 0.9.20 or earlier with a games search that T-Roller replaced (3/36/7 ... 3/288/11): 3-ply fast, quick on
+ * any phone (those searches took 5 to 15 s a move on phones); the budget screen shown once after the update lets the speed test
+ * choose. Other codes (plies, fast, T-Roller, -1 = as for unlimited games) stay as they are.
+ */
+fun successorCode(code: Int): Int {
+    if (code < 0) return code
+    val s = Depth.of(code).search ?: return code
+    return if (GameSearch.isTRoller(s) || s.games == 0) code else Depth(3, MoveFilter.FAST).code
+}
 
 class SettingsStore(file: File) {
 
@@ -487,12 +664,45 @@ class SettingsStore(file: File) {
         val moveFilter = stringPreferencesKey("move_filter")
         val welcomeSeen = stringPreferencesKey("welcome_shown_version")
         val cubePlies = intPreferencesKey("cube_plies")
+        val cubeFast = booleanPreferencesKey("cube_fast")
+        val gpuGames = booleanPreferencesKey("gpu_games")
+        val gpuBackground = booleanPreferencesKey("gpu_background")
+        val gpuLoad = intPreferencesKey("gpu_load")
+        val analysisBudget = intPreferencesKey("analysis_budget")
+        val deepDiveAutoBest = booleanPreferencesKey("deep_dive_auto_best")
+        val deepDiveStaggered = booleanPreferencesKey("deep_dive_staggered")
+        val deepDiveClose = floatPreferencesKey("deep_dive_close")
+        val deepDiveInitial = intPreferencesKey("deep_dive_initial")
+        /** [deepDiveInitial] was saved since 1-ply became its default: what an older version saved is not a choice. */
+        val deepDiveInitialChosen = booleanPreferencesKey("deep_dive_initial_chosen")
+        val deepDiveCompare = booleanPreferencesKey("deep_dive_compare")
+        val deepDiveCompareMax = intPreferencesKey("deep_dive_compare_max")
+        val deepDiveCompareCut = floatPreferencesKey("deep_dive_compare_cut")
+        val budgetAsked = booleanPreferencesKey("budget_asked")
+        val gpuCheck = stringPreferencesKey("gpu_check")
         val matchChecker = intPreferencesKey("match_checker_depth")
         val matchCube = intPreferencesKey("match_cube_depth")
+        val quizOwnDepths = booleanPreferencesKey("quiz_own_depths")
+        val quizChecker = intPreferencesKey("quiz_checker_depth")
+        val quizCube = intPreferencesKey("quiz_cube_depth")
+        val searchVersion = intPreferencesKey("search_version")
+        val quizMatchChecker = intPreferencesKey("quiz_match_checker_depth")
+        val quizMatchCube = intPreferencesKey("quiz_match_cube_depth")
         val analysisLimit = intPreferencesKey("analysis_limit_seconds")
         val playLimit = intPreferencesKey("play_limit_seconds")
         val gamesOnErrorsOnly = booleanPreferencesKey("games_on_errors_only")
+        val backgroundGatesOnly = booleanPreferencesKey("background_gates_only")
+        val gamesGap = floatPreferencesKey("games_gap")
+        val raceDepth = intPreferencesKey("race_depth")
+        val quizReanalyze = booleanPreferencesKey("quiz_reanalyze")
+        val quizLookAhead = intPreferencesKey("quiz_look_ahead")
+        val quizAnswerFirst = booleanPreferencesKey("quiz_answer_first")
+        val oppositeSwipe = booleanPreferencesKey("opposite_swipe")
+        val analysisIndicator = booleanPreferencesKey("analysis_indicator")
+        val quizKeepForeign = booleanPreferencesKey("quiz_keep_foreign")
+        val averageBasis = stringPreferencesKey("average_basis")
         val showCubeSpread = booleanPreferencesKey("show_cube_spread")
+        val shareChances = booleanPreferencesKey("share_chances")
         val errorRate = floatPreferencesKey("mistake_errors")
         val blunderRate = floatPreferencesKey("mistake_blunders")
         val mistakeCheckerPlies = intPreferencesKey("mistake_checker_plies")
@@ -515,6 +725,7 @@ class SettingsStore(file: File) {
         val autoForced = booleanPreferencesKey("auto_forced")
         val animation = stringPreferencesKey("animation")
         val pips = booleanPreferencesKey("show_pips")
+        val shareDark = booleanPreferencesKey("share_dark")
         /** Build 37 and earlier: the meter on or off (on showed the numbers). */
         val oldMeter = booleanPreferencesKey("show_meter")
         val meter = stringPreferencesKey("meter_mode")
@@ -531,6 +742,8 @@ class SettingsStore(file: File) {
         val excludedKeep = intPreferencesKey("excluded_keep")
         val topXFiled = androidx.datastore.preferences.core.stringSetPreferencesKey("top_x_filed")
         val errorsSort = stringPreferencesKey("errors_sort")
+        val fileMarked = booleanPreferencesKey("file_marked")
+        val setQuizNext = androidx.datastore.preferences.core.stringSetPreferencesKey("set_quiz_next")
         val quizCorrect = stringPreferencesKey("quiz_correct")
         val quizFixedError = floatPreferencesKey("quiz_fixed_error")
         val quizAdaptiveRatio = floatPreferencesKey("quiz_adaptive_ratio")
@@ -559,6 +772,7 @@ class SettingsStore(file: File) {
         val backgroundPriority = stringPreferencesKey("background_priority")
         val puretdNet = stringPreferencesKey("puretd_net")
         val cubefulCheckers = booleanPreferencesKey("cubeful_checkers")
+        val slowModes = booleanPreferencesKey("slow_analysis_modes")
         val crawfordSign = booleanPreferencesKey("crawford_sign")
         val errorUnit = stringPreferencesKey("error_unit")
         val appTheme = stringPreferencesKey("app_theme")
@@ -566,15 +780,22 @@ class SettingsStore(file: File) {
         val quizLabels = booleanPreferencesKey("quiz_labels")
         val speedTestAt = longPreferencesKey("speed_test_at")
         val speedTestResult = stringPreferencesKey("speed_test_result")
+        val speedTestTimes = stringPreferencesKey("speed_test_times")
         val railRight = booleanPreferencesKey("panel_right")
         // "side_move_buttons" (0.7.11–0.7.12, side column instead of on the board) is retired: don't reuse it.
         val onBoardMoveButtons = booleanPreferencesKey("board_move_buttons")
         val libraryMax = intPreferencesKey("library_max")
+        val libraryFilter = stringPreferencesKey("library_filter")
+        val librarySort = stringPreferencesKey("library_sort")
+        val gameQuiz = stringPreferencesKey("game_quiz")
         val scoreAway = booleanPreferencesKey("score_away")
         val pastPositions = booleanPreferencesKey("past_positions")
         val labelsOff = stringPreferencesKey("labels_off")
         val myLabels = stringPreferencesKey("my_labels")
         val blunderFilter = stringPreferencesKey("blunder_filter")
+        val positionsFilter = stringPreferencesKey("positions_filter")
+        val learnedFilter = stringPreferencesKey("learned_filter")
+        val learnedSort = stringPreferencesKey("learned_sort")
         val builtInFolders = booleanPreferencesKey("built_in_folders")
         val folders074 = booleanPreferencesKey("folders_074")
     }
@@ -603,20 +824,54 @@ class SettingsStore(file: File) {
                 p[Keys.maxMistake] ?: d.mistakes.maxMistake,
             ),
             cpuAnalysis = p[Keys.cpuAnalysis] ?: d.cpuAnalysis,
-            opponentEngine = p.enum(Keys.opponentEngine, d.opponentEngine),
-            analysisEngine = p.enum(Keys.analysisEngine, d.analysisEngine),
+            // GNU BG or Open Sage chosen before 0.10.0: PureTD.
+            opponentEngine = p.enum(Keys.opponentEngine, d.opponentEngine).current,
+            analysisEngine = p.enum(Keys.analysisEngine, d.analysisEngine).current,
             playerName = p[Keys.playerName] ?: d.playerName,
             meFirstInFiles = p[Keys.meFirstInFiles] ?: d.meFirstInFiles,
             checkerPlies = (p[Keys.checkerPlies] ?: d.checkerPlies).coerceIn(1, Depth.MAX_SEARCH_PLIES),
             // Pruning is on or off now; the older ±0.04 and ±0.08 settings become on.
-            moveFilter = p.enum(Keys.moveFilter, d.moveFilter).let { if (it == MoveFilter.ALL) it else MoveFilter.WIDE },
+            moveFilter = p.enum(Keys.moveFilter, d.moveFilter).let { if (it == MoveFilter.ALL || it == MoveFilter.FAST) it else MoveFilter.WIDE },
             cubePlies = (p[Keys.cubePlies] ?: d.cubePlies).coerceIn(1, Depth.MAX_SEARCH_PLIES),
-            matchChecker = p[Keys.matchChecker] ?: d.matchChecker,
-            matchCube = p[Keys.matchCube] ?: d.matchCube,
+            cubeFast = p[Keys.cubeFast] ?: d.cubeFast,
+            gpuGames = p[Keys.gpuGames] ?: d.gpuGames,
+            gpuBackground = p[Keys.gpuBackground] ?: d.gpuBackground,
+            gpuLoad = (p[Keys.gpuLoad] ?: d.gpuLoad).coerceIn(30, 100),
+            analysisBudget = p[Keys.analysisBudget] ?: d.analysisBudget,
+            deepDiveAutoBest = p[Keys.deepDiveAutoBest] ?: d.deepDiveAutoBest,
+            deepDiveStaggered = p[Keys.deepDiveStaggered] ?: d.deepDiveStaggered,
+            deepDiveClose = p[Keys.deepDiveClose] ?: d.deepDiveClose,
+            // Step up (build 108) on: the initial pass at 1-ply.
+            // From 0.9.39 everyone starts at 1-ply once (older versions saved Off with any setting); then the choice stays.
+            deepDiveInitial = p[Keys.deepDiveInitial].takeIf { p[Keys.deepDiveInitialChosen] == true } ?: d.deepDiveInitial,
+            deepDiveCompare = p[Keys.deepDiveCompare] ?: d.deepDiveCompare,
+            deepDiveCompareMax = (p[Keys.deepDiveCompareMax] ?: d.deepDiveCompareMax).coerceIn(1, 4),
+            deepDiveCompareCut = p[Keys.deepDiveCompareCut] ?: d.deepDiveCompareCut,
+            budgetAsked = p[Keys.budgetAsked] ?: d.budgetAsked,
+            gpuCheck = p[Keys.gpuCheck] ?: d.gpuCheck,
+            matchChecker = successorCode(p[Keys.matchChecker] ?: d.matchChecker),
+            matchCube = successorCode(p[Keys.matchCube] ?: d.matchCube),
+            quizOwnDepths = p[Keys.quizOwnDepths] ?: d.quizOwnDepths,
+            quizChecker = p[Keys.quizChecker] ?: d.quizChecker,
+            quizCube = p[Keys.quizCube] ?: d.quizCube,
+            searchVersion = p[Keys.searchVersion] ?: d.searchVersion,
+            quizMatchChecker = successorCode(p[Keys.quizMatchChecker] ?: d.quizMatchChecker),
+            quizMatchCube = successorCode(p[Keys.quizMatchCube] ?: d.quizMatchCube),
             analysisLimit = (p[Keys.analysisLimit] ?: d.analysisLimit).coerceIn(1, 3600),
             playLimit = (p[Keys.playLimit] ?: d.playLimit).coerceIn(1, 3600),
             gamesOnErrorsOnly = p[Keys.gamesOnErrorsOnly] ?: d.gamesOnErrorsOnly,
+            backgroundGatesOnly = p[Keys.backgroundGatesOnly] ?: d.backgroundGatesOnly,
+            gamesGap = p[Keys.gamesGap] ?: d.gamesGap,
+            raceDepth = (p[Keys.raceDepth] ?: d.raceDepth).takeIf { it in Depth.RACE_DEPTHS } ?: d.raceDepth,
+            quizReanalyze = p[Keys.quizReanalyze] ?: d.quizReanalyze,
+            quizLookAhead = p[Keys.quizLookAhead] ?: d.quizLookAhead,
+            quizAnswerFirst = p[Keys.quizAnswerFirst] ?: d.quizAnswerFirst,
+            oppositeSwipe = p[Keys.oppositeSwipe] ?: d.oppositeSwipe,
+            analysisIndicator = p[Keys.analysisIndicator] ?: d.analysisIndicator,
+            quizKeepForeign = p[Keys.quizKeepForeign] ?: d.quizKeepForeign,
+            averageBasis = p.enum(Keys.averageBasis, d.averageBasis),
             showCubeSpread = p[Keys.showCubeSpread] ?: d.showCubeSpread,
+            shareChances = p[Keys.shareChances] ?: d.shareChances,
             welcomeSeen = p[Keys.welcomeSeen] ?: d.welcomeSeen,
             blunderSort = p.enum(Keys.blunderSort, d.blunderSort),
             positionsSort = p.enum(Keys.positionsSort, d.positionsSort),
@@ -635,6 +890,7 @@ class SettingsStore(file: File) {
             autoForced = p[Keys.autoForced] ?: d.autoForced,
             animation = p.enum(Keys.animation, d.animation),
             showPips = p[Keys.pips] ?: d.showPips,
+            shareDark = p[Keys.shareDark] ?: d.shareDark,
             meter = p[Keys.meter]?.let { v -> MeterMode.entries.firstOrNull { it.name == v } }
                 ?: if (p[Keys.oldMeter] == true) MeterMode.BAR_AND_NUMBERS else d.meter,
             analysisTiming = p.enum(Keys.analysisTiming, d.analysisTiming),
@@ -651,6 +907,8 @@ class SettingsStore(file: File) {
             excludedKeep = p[Keys.excludedKeep] ?: d.excludedKeep,
             topXFiled = p[Keys.topXFiled] ?: d.topXFiled,
             errorsSort = p.enum(Keys.errorsSort, d.errorsSort),
+            fileMarked = p[Keys.fileMarked] ?: d.fileMarked,
+            setQuizNext = p[Keys.setQuizNext] ?: d.setQuizNext,
             quizCorrect = p.enum(Keys.quizCorrect, d.quizCorrect),
             quizFixedError = p[Keys.quizFixedError] ?: d.quizFixedError,
             quizAdaptiveRatio = p[Keys.quizAdaptiveRatio] ?: d.quizAdaptiveRatio,
@@ -682,6 +940,7 @@ class SettingsStore(file: File) {
             backgroundPriority = p.enum(Keys.backgroundPriority, d.backgroundPriority),
             puretdNet = p.enum(Keys.puretdNet, d.puretdNet),
             cubefulCheckers = p[Keys.cubefulCheckers] ?: d.cubefulCheckers,
+            slowModes = p[Keys.slowModes] ?: d.slowModes,
             crawfordSign = p[Keys.crawfordSign] ?: d.crawfordSign,
             errorUnit = p.enum(Keys.errorUnit, d.errorUnit),
             appTheme = p.enum(Keys.appTheme, d.appTheme),
@@ -689,14 +948,21 @@ class SettingsStore(file: File) {
             quizLabels = p[Keys.quizLabels] ?: d.quizLabels,
             speedTestAt = p[Keys.speedTestAt] ?: d.speedTestAt,
             speedTestResult = p[Keys.speedTestResult] ?: d.speedTestResult,
+            speedTestTimes = p[Keys.speedTestTimes] ?: d.speedTestTimes,
             railRight = p[Keys.railRight] ?: d.railRight,
             onBoardMoveButtons = p[Keys.onBoardMoveButtons] ?: d.onBoardMoveButtons,
             libraryMax = p[Keys.libraryMax] ?: d.libraryMax,
+            libraryFilter = p[Keys.libraryFilter] ?: d.libraryFilter,
+            librarySort = p.enum(Keys.librarySort, d.librarySort),
+            gameQuiz = p[Keys.gameQuiz] ?: d.gameQuiz,
             scoreAway = p[Keys.scoreAway] ?: d.scoreAway,
             pastPositions = p[Keys.pastPositions] ?: d.pastPositions,
             labelsOff = lines(p[Keys.labelsOff]).toSet(),
             myLabels = lines(p[Keys.myLabels]),
             blunderFilter = lines(p[Keys.blunderFilter]).toSet(),
+            positionsFilter = lines(p[Keys.positionsFilter]).toSet(),
+            learnedFilter = lines(p[Keys.learnedFilter]).toSet(),
+            learnedSort = p.enum(Keys.learnedSort, d.learnedSort),
             builtInFolders = p[Keys.builtInFolders] ?: d.builtInFolders,
             folders074 = p[Keys.folders074] ?: d.folders074,
         )
@@ -731,12 +997,44 @@ class SettingsStore(file: File) {
             p[Keys.moveFilter] = s.moveFilter.name
             p[Keys.welcomeSeen] = s.welcomeSeen
             p[Keys.cubePlies] = s.cubePlies
+            p[Keys.cubeFast] = s.cubeFast
+            p[Keys.gpuGames] = s.gpuGames
+            p[Keys.gpuBackground] = s.gpuBackground
+            p[Keys.gpuLoad] = s.gpuLoad
+            p[Keys.analysisBudget] = s.analysisBudget
+            p[Keys.deepDiveAutoBest] = s.deepDiveAutoBest
+            p[Keys.deepDiveStaggered] = s.deepDiveStaggered
+            p[Keys.deepDiveClose] = s.deepDiveClose
+            p[Keys.deepDiveInitial] = s.deepDiveInitial
+            p[Keys.deepDiveInitialChosen] = true
+            p[Keys.deepDiveCompare] = s.deepDiveCompare
+            p[Keys.deepDiveCompareMax] = s.deepDiveCompareMax
+            p[Keys.deepDiveCompareCut] = s.deepDiveCompareCut
+            p[Keys.budgetAsked] = s.budgetAsked
+            p[Keys.gpuCheck] = s.gpuCheck
             p[Keys.matchChecker] = s.matchChecker
             p[Keys.matchCube] = s.matchCube
+            p[Keys.quizOwnDepths] = s.quizOwnDepths
+            p[Keys.quizChecker] = s.quizChecker
+            p[Keys.quizCube] = s.quizCube
+            p[Keys.searchVersion] = s.searchVersion
+            p[Keys.quizMatchChecker] = s.quizMatchChecker
+            p[Keys.quizMatchCube] = s.quizMatchCube
             p[Keys.analysisLimit] = s.analysisLimit
             p[Keys.playLimit] = s.playLimit
             p[Keys.gamesOnErrorsOnly] = s.gamesOnErrorsOnly
+            p[Keys.backgroundGatesOnly] = s.backgroundGatesOnly
+            p[Keys.gamesGap] = s.gamesGap
+            p[Keys.raceDepth] = s.raceDepth
+            p[Keys.quizReanalyze] = s.quizReanalyze
+            p[Keys.quizLookAhead] = s.quizLookAhead
+            p[Keys.quizAnswerFirst] = s.quizAnswerFirst
+            p[Keys.oppositeSwipe] = s.oppositeSwipe
+            p[Keys.analysisIndicator] = s.analysisIndicator
+            p[Keys.quizKeepForeign] = s.quizKeepForeign
+            p[Keys.averageBasis] = s.averageBasis.name
             p[Keys.showCubeSpread] = s.showCubeSpread
+            p[Keys.shareChances] = s.shareChances
             p[Keys.blunderSort] = s.blunderSort.name
             p[Keys.positionsSort] = s.positionsSort.name
             p[Keys.autoFinish] = s.autoFinishSpeed.name
@@ -754,6 +1052,7 @@ class SettingsStore(file: File) {
             p[Keys.autoForced] = s.autoForced
             p[Keys.animation] = s.animation.name
             p[Keys.pips] = s.showPips
+            p[Keys.shareDark] = s.shareDark
             p[Keys.meter] = s.meter.name
             p[Keys.analysisTiming] = s.analysisTiming.name
             p[Keys.autoBearOff] = s.autoBearOff
@@ -768,6 +1067,8 @@ class SettingsStore(file: File) {
             p[Keys.excludedKeep] = s.excludedKeep
             p[Keys.topXFiled] = s.topXFiled
             p[Keys.errorsSort] = s.errorsSort.name
+            p[Keys.fileMarked] = s.fileMarked
+            p[Keys.setQuizNext] = s.setQuizNext
             p[Keys.quizCorrect] = s.quizCorrect.name
             p[Keys.quizFixedError] = s.quizFixedError
             p[Keys.quizAdaptiveRatio] = s.quizAdaptiveRatio
@@ -796,6 +1097,7 @@ class SettingsStore(file: File) {
             p[Keys.backgroundPriority] = s.backgroundPriority.name
             p[Keys.puretdNet] = s.puretdNet.name
             p[Keys.cubefulCheckers] = s.cubefulCheckers
+            p[Keys.slowModes] = s.slowModes
             p[Keys.crawfordSign] = s.crawfordSign
             p[Keys.errorUnit] = s.errorUnit.name
             p[Keys.appTheme] = s.appTheme.name
@@ -803,14 +1105,21 @@ class SettingsStore(file: File) {
             p[Keys.quizLabels] = s.quizLabels
             p[Keys.speedTestAt] = s.speedTestAt
             p[Keys.speedTestResult] = s.speedTestResult
+            p[Keys.speedTestTimes] = s.speedTestTimes
             p[Keys.railRight] = s.railRight
             p[Keys.onBoardMoveButtons] = s.onBoardMoveButtons
             p[Keys.libraryMax] = s.libraryMax
+            p[Keys.libraryFilter] = s.libraryFilter
+            p[Keys.librarySort] = s.librarySort.name
+            p[Keys.gameQuiz] = s.gameQuiz
             p[Keys.scoreAway] = s.scoreAway
             p[Keys.pastPositions] = s.pastPositions
             p[Keys.labelsOff] = s.labelsOff.joinToString("\n")
             p[Keys.myLabels] = s.myLabels.joinToString("\n")
             p[Keys.blunderFilter] = s.blunderFilter.joinToString("\n")
+            p[Keys.positionsFilter] = s.positionsFilter.joinToString("\n")
+            p[Keys.learnedFilter] = s.learnedFilter.joinToString("\n")
+            p[Keys.learnedSort] = s.learnedSort.name
             p[Keys.builtInFolders] = s.builtInFolders
             p[Keys.folders074] = s.folders074
         }

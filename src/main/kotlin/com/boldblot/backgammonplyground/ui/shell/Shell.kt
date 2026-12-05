@@ -36,9 +36,14 @@ class ShellState(val app: PlyGroundApp) {
         mainWindow?.let { it.toFront(); it.requestFocus() }
     }
 
+    /** Brings the main window forward (a view was opened from another window). */
+    fun bringMainForward() = raiseMain()
+
     var libraryOpen by mutableStateOf(false)
     var positionsOpen by mutableStateOf(false)
     var statisticsOpen by mutableStateOf(false)
+    /** The Statistics window opens on the quiz statistics (the quiz menu's chart icon). */
+    var statisticsQuiz by mutableStateOf(false)
     var aboutOpen by mutableStateOf(false)
     /** Help → Check for updates: its answer, shown in a dialog (null: none, or still checking). */
     var updateResult by mutableStateOf<com.boldblot.backgammonplyground.UpdateCheck.Result?>(null)
@@ -55,6 +60,8 @@ class ShellState(val app: PlyGroundApp) {
         }
     }
     var speedTestOpen by mutableStateOf(false)
+    /** The speed test starts at once (from the Welcome's "Continue to the speed test"). */
+    var speedTestAuto by mutableStateOf(false)
     /** The Welcome dialog: null is closed; true when it comes up on a new install. */
     var welcome by mutableStateOf<Boolean?>(null)
     var preferencesOpen by mutableStateOf(false)

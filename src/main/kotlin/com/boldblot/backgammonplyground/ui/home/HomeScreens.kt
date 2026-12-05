@@ -38,6 +38,16 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.School
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material3.AssistChip
+import com.boldblot.backgammonplyground.data.LibraryFilter
+import com.boldblot.backgammonplyground.data.LibrarySort
+import com.boldblot.backgammonplyground.data.LibraryView
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -58,6 +68,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.LibraryBooks
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Bolt
@@ -87,6 +101,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -144,9 +159,11 @@ import com.boldblot.backgammonplyground.data.QuizCorrect
 import com.boldblot.backgammonplyground.data.QuizNeutral
 import com.boldblot.backgammonplyground.data.SavedBlunder
 import com.boldblot.backgammonplyground.data.Settings
+import com.boldblot.backgammonplyground.data.gpuSetting
 import com.boldblot.backgammonplyground.data.TrainingMode
 import com.boldblot.backgammonplyground.engine.EngineService
 import com.boldblot.backgammonplyground.ui.components.EngineChips
+import com.boldblot.backgammonplyground.ui.components.engineChoice
 import com.boldblot.backgammonplyground.ui.components.FOUR_PLY_CHECKER_NOTE
 import com.boldblot.backgammonplyground.ui.components.PRUNING
 import com.boldblot.backgammonplyground.ui.components.PRUNING_NOTE
@@ -157,6 +174,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import com.boldblot.backgammonplyground.ui.review.BlunderList
+import com.boldblot.backgammonplyground.ui.review.keepBlunder
 import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
@@ -241,8 +259,8 @@ fun androidx.compose.foundation.layout.ColumnScope.NewGamePanel(
             Toggle("Raccoons (redouble a beaver once more)", raccoons, enabled = cube && beavers) { raccoons = it }
         } else Toggle("Crawford rule", crawford, enabled = cube) { crawford = it }
         Text("Opponent", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 6.dp, bottom = 2.dp))
-        EngineChips(engine, { engine = it }, Modifier.padding(bottom = 4.dp))
-            LevelRow(CpuLevel.NEW_BEST.label, "Matches with PureTD: checker 3/36/7, cube 3/44/7 (short played-out games) · otherwise as PR <1", level == CpuLevel.NEW_BEST) { level = CpuLevel.NEW_BEST }
+        if (engineChoice) EngineChips(engine, { engine = it }, Modifier.padding(bottom = 4.dp))
+            LevelRow(CpuLevel.NEW_BEST.label, "Matches with PureTD: 3-ply, then short played-out games · otherwise as PR <1", level == CpuLevel.NEW_BEST) { level = CpuLevel.NEW_BEST }
         LevelRow("PR <1 · World champion", "Checker 3-ply, all moves, cube 3-ply · no mistakes", level == CpuLevel.MAXIMUM) { level = CpuLevel.MAXIMUM }
         LevelRow("PR <2 · World class", "Checker 2-ply, all moves, cube 2-ply · no mistakes · faster", level == CpuLevel.STRONG) { level = CpuLevel.STRONG }
         val preset = MistakeRate.presets.firstOrNull { it.rate == mistakes }
@@ -378,7 +396,13 @@ fun HistoryScreen(
     /** Per match: decisions of its games still in the background analysis (a bar under its row). */
     analysisProgress: Map<Long, com.boldblot.backgammonplyground.ui.game.AnalysisProgress> = emptyMap(),
 ) {
+    // Matches or Sets (series of positions imported together); a set sent by another app opens Sets.
+    var setsShown by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var importingSet by remember { mutableStateOf(false) }
+    val pendingSet by app.pendingSet.collectAsState()
+    LaunchedEffect(pendingSet != null) { if (pendingSet != null) setsShown = true }
     var matches by remember { mutableStateOf<List<MatchEntity>?>(null) }
+    var filtering by remember { mutableStateOf(false) }
     var toDelete by remember { mutableStateOf<MatchEntity?>(null) }
     var summaryOf by remember { mutableStateOf<MatchEntity?>(null) }
     var clear by remember { mutableStateOf<ClearKind?>(null) }
@@ -460,7 +484,8 @@ fun HistoryScreen(
             }
         }
     }
-    val list = matches?.let { librarySorted(it, sortBy, ascending) }
+    val libFilter = LibraryFilter.decode(settings?.libraryFilter ?: "")
+    val list = matches?.filter { libFilter.passes(it) }?.let { librarySorted(it, sortBy, ascending) }
     val order = list.orEmpty().map { it.id }
     com.boldblot.backgammonplyground.BackHandler(enabled = selection.selected.isNotEmpty()) {
         selection = com.boldblot.backgammonplyground.ui.components.RowSelection()
@@ -468,6 +493,14 @@ fun HistoryScreen(
     Column(Modifier.fillMaxSize()) {
         Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
             Row(Modifier.fillMaxWidth().height(40.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                // Matches, or Sets (series of positions imported together).
+                com.boldblot.backgammonplyground.ui.components.ToolButton(Icons.AutoMirrored.Filled.LibraryBooks, "Matches", selected = !setsShown) { setsShown = false }
+                com.boldblot.backgammonplyground.ui.components.ToolButton(Icons.Default.Folder, "Sets", selected = setsShown) { setsShown = true }
+                androidx.compose.material3.VerticalDivider(Modifier.padding(horizontal = 4.dp).height(24.dp))
+                if (setsShown) {
+                    com.boldblot.backgammonplyground.ui.components.ToolButton(Icons.Default.FileOpen, "Import a set…") { importingSet = true }
+                    Spacer(Modifier.weight(1f))
+                } else {
                 com.boldblot.backgammonplyground.ui.components.ToolButton(Icons.Default.FileOpen, "Import…") { matchPicker.launch(Unit) }
                 val n = selection.selected.size
                 com.boldblot.backgammonplyground.ui.components.ToolButton(Icons.Default.Folder, if (n > 0) "Export $n…" else "Export…", enabled = n > 0 && !exporting) { folderPicker.launch(Unit) }
@@ -483,11 +516,16 @@ fun HistoryScreen(
                         }
                     }
                 }
+                // A filter on the matches (kept in the settings; the game quiz's match list uses it too).
+                com.boldblot.backgammonplyground.ui.components.ToolButton(Icons.Default.FilterList, if (libFilter.active) "Filter (on)…" else "Filter…", selected = libFilter.active) { filtering = true }
+                if (libFilter.active) com.boldblot.backgammonplyground.ui.components.ToolButton(Icons.Default.Close, "Clear filter") {
+                    scope.launch { app.settings.update { it.copy(libraryFilter = "") } }
+                }
                 Spacer(Modifier.weight(1f))
                 if (list != null) {
                     val max = settings?.libraryMax ?: 100
                     Text(
-                        "${list.size}" + if (max > 0) " of $max" else " (no limit)",
+                        "${list.size}" + (if (libFilter.active) " of ${matches?.size ?: 0} shown" else if (max > 0) " of $max" else " (no limit)"),
                         style = MaterialTheme.typography.labelMedium,
                         color = if (max in 1 until list.size) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -495,9 +533,15 @@ fun HistoryScreen(
                 com.boldblot.backgammonplyground.ui.components.ToolButton(Icons.Default.Settings, "Library limit…") {
                     shell.openPreferences(SettingsGroup.DATA)
                 }
+                }
             }
         }
         HorizontalDivider()
+        if (setsShown) {
+            // A set opens on the main board, like a folder's list.
+            com.boldblot.backgammonplyground.ui.sets.SetsPane(app, importingSet, { importingSet = false }, { id -> shell.open("sets/$id") }, Modifier.weight(1f).fillMaxWidth())
+            return@Column
+        }
         // The headings: a click sorts by that column, another reverses it.
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             LibraryColumn.entries.forEach { c ->
@@ -523,6 +567,8 @@ fun HistoryScreen(
                         onOpen = { shell.open("review/${m.id}") },
                         onDelete = { toDelete = m },
                         onSummary = { summaryOf = m },
+                        onQuiz = { shell.open("gamequizmenu?match=${m.id}") },
+                        onFavourite = { scope.launch { app.repository.setFavourite(m.id, !m.favourite); reload() } },
                         onToggleStats = {
                             scope.launch {
                                 app.repository.setInStats(m.id, !m.inStats)
@@ -615,10 +661,16 @@ fun HistoryScreen(
             }
         }
     }
+    if (filtering) LibraryFilterDialog(
+        matches.orEmpty(), LibraryFilter.decode(settings?.libraryFilter ?: ""),
+        onChange = { f -> scope.launch { app.settings.update { it.copy(libraryFilter = if (f.active) f.encode() else "") } } },
+        onDismiss = { filtering = false },
+    )
     summaryOf?.let { m ->
         com.boldblot.backgammonplyground.ui.review.SavedSummaryDialog(
             app, m.id, gameNumber = null, startWithMatch = true, onDismiss = { summaryOf = null },
             onDeleted = { summaryOf = null; scope.launch { matches = app.repository.history() } },
+            onQuiz = { summaryOf = null; shell.open("gamequizmenu?match=${m.id}") },
         )
     }
     toDelete?.let { m ->
@@ -641,86 +693,78 @@ fun NewErrorsScreen(
     /** New Marked: the positions marked while playing. */ marked: Boolean = false,
 ) {
     var errors by remember { mutableStateOf<List<SavedBlunder>?>(null) }
-    // Selected errors: a click selects, Ctrl and Shift select several, a double click opens.
-    var selection by remember { mutableStateOf(com.boldblot.backgammonplyground.ui.components.RowSelection<Long>()) }
-    val selected: Set<Long>? = selection.selected.takeIf { it.isNotEmpty() }
-    fun clearSelection() { selection = com.boldblot.backgammonplyground.ui.components.RowSelection() }
-    com.boldblot.backgammonplyground.BackHandler(enabled = selected != null) { clearSelection() }
+    // Selecting errors (a long press, or a right click, starts it): null = not selecting.
+    var selected by remember { mutableStateOf<Set<Long>?>(null) }
     var clear by remember { mutableStateOf<ClearKind?>(null) }
     var clearShown by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
-    var adding by remember { mutableStateOf(false) }
+    // What Add to library files: the list shown, or the selection.
+    var adding by remember { mutableStateOf<List<SavedBlunder>?>(null) }
+    val snackbar = remember { androidx.compose.material3.SnackbarHostState() }
+    com.boldblot.backgammonplyground.BackHandler(enabled = selected != null) { selected = null }
     val settings by app.settings.settings.collectAsState(initial = null)
     val sort = settings?.blunderSort ?: BlunderSort.BIGGEST
     // The filter (labels turned off in Settings are left out) and what passes it.
     val filter = settings?.let { it.visible(it.blunderFilter) } ?: emptySet()
     val shown = errors?.filter { filter.isEmpty() || Labels.matches(it.labels, filter) }
     val scope = rememberCoroutineScope()
-    suspend fun reload() {
-        val list = app.repository.blunders(sort, marked = marked)
-        errors = list
-        selection = selection.keepOnly(list.map { it.entity.id })
-    }
+    val setFilter: (Set<String>) -> Unit = { f -> scope.launch { app.settings.update { s -> s.copy(blunderFilter = f) } } }
+    val filterKeys = settings?.labelKeys.orEmpty().filterNot { Labels.isMine(it) || Labels.isTrend(it) }
+    suspend fun reload() { errors = app.repository.blunders(sort, marked = marked) }
     LaunchedEffect(sort, refreshKey) { reload() }
-    Scaffold(
-        topBar = {
+    com.boldblot.backgammonplyground.ui.positions.FolderScaffold(
+        title = (if (marked) "New Marked" else "New errors") + (shown?.let { " (${it.size})" } ?: ""),
+        onBack = {}, railRight = settings?.railRight ?: true, snackbar = snackbar,
+        options = if (errors.isNullOrEmpty()) null else {
+            {
+                com.boldblot.backgammonplyground.ui.positions.SortChip(BlunderSort.entries, sort, { it.label }) { o ->
+                    scope.launch { app.settings.update { s -> s.copy(blunderSort = o) } }
+                }
+                LabelFilterButton(filterKeys, filter, setFilter, count = { f -> errors.orEmpty().count { Labels.matches(it.labels, f) } }, total = errors.orEmpty().size)
+            }
+        },
+        actions = selected?.let { sel ->
+            {
+                val all = shown.orEmpty().map { it.entity.id }.toSet()
+                val allOn = sel.containsAll(all) && all.isNotEmpty()
+                com.boldblot.backgammonplyground.ui.positions.SelectionActions(sel.size, allOn, onAll = { selected = if (allOn) emptySet() else all }, onDone = { selected = null }) {
+                    com.boldblot.backgammonplyground.ui.positions.FolderAction("Add to library", Icons.Default.LibraryAdd, enabled = sel.isNotEmpty()) {
+                        adding = shown.orEmpty().filter { it.entity.id in sel }
+                    }
+                    com.boldblot.backgammonplyground.ui.positions.FolderAction("Delete", Icons.Default.Delete, enabled = sel.isNotEmpty()) { deleting = true }
+                }
+            }
+        } ?: if (shown.isNullOrEmpty()) null else {
+            {
+                com.boldblot.backgammonplyground.ui.positions.FolderAction("Add ${shown.size} to library", Icons.Default.LibraryAdd) { adding = shown }
+                // Clears what the list shows (with a filter on, only the errors that pass it).
+                com.boldblot.backgammonplyground.ui.positions.FolderAction(
+                    if (filter.isEmpty() && !marked) ClearKind.BLUNDERS.button else "Clear ${shown.size}", Icons.Default.DeleteSweep,
+                ) { if (filter.isEmpty() && !marked) clear = ClearKind.BLUNDERS else clearShown = true }
+            }
+        },
+    ) { area ->
+        val list = shown
+        if (list == null) com.boldblot.backgammonplyground.ui.positions.ListLoading(area)
+        else {
             val sel = selected
-            if (sel != null) com.boldblot.backgammonplyground.ui.components.DesktopBar(
-                title = { Text("${sel.size} selected") },
-                navigationIcon = { IconButton(onClick = ::clearSelection) { Icon(Icons.Default.Close, "Clear the selection") } },
-                actions = {
-                    val all = shown.orEmpty().map { it.entity.id }.toSet()
-                    TextButton(onClick = { selection = com.boldblot.backgammonplyground.ui.components.RowSelection(all) }, enabled = sel != all) { Text("Select all") }
-                    IconButton(onClick = { deleting = true }, enabled = sel.isNotEmpty()) { Icon(Icons.Default.Delete, "Delete") }
-                },
-            ) else com.boldblot.backgammonplyground.ui.components.DesktopBar(
-                title = { Text((if (marked) "New Marked" else "New errors") + (shown?.let { " (${it.size})" } ?: "")) },
-                                actions = {
-                    // Clears what the list shows (with a filter on, only the errors that pass it).
-                    TextButton(
-                        onClick = { if (filter.isEmpty() && !marked) clear = ClearKind.BLUNDERS else clearShown = true },
-                        enabled = !shown.isNullOrEmpty(),
-                    ) {
-                        Icon(Icons.Default.DeleteSweep, null)
-                        Spacer(Modifier.width(4.dp))
-                        Text(if (filter.isEmpty() && !marked) ClearKind.BLUNDERS.button else "Clear ${shown?.size ?: 0}")
+            BlunderList(
+                list, filtered = filter.isNotEmpty(), selection = sel, modifier = area, marked = marked,
+                colors = settings?.let { com.boldblot.backgammonplyground.ui.board.boardColorsFor(it) } ?: com.boldblot.backgammonplyground.ui.board.BoardColors.gray(),
+                mirrored = settings?.mirrorBoard ?: false,
+                onKeep = { b -> scope.launch { keepBlunder(app, b, settings?.errorsSort == ErrorsSort.SPLIT); reload(); onChanged() } },
+                onDelete = { b ->
+                    scope.launch {
+                        app.repository.removeBlunder(b.entity.id)
+                        reload(); onChanged()
+                        com.boldblot.backgammonplyground.ui.positions.offerUndo(scope, snackbar, if (marked) "Position deleted." else "Error deleted.") {
+                            app.repository.restoreBlunder(b.entity); reload(); onChanged()
+                        }
                     }
                 },
+                onLongClick = { id -> selected = (sel ?: emptySet()).let { if (id in it) it - id else it + id } },
+                onOpen = { id -> if (sel != null) selected = if (id in sel) sel - id else sel + id else onOpen(id) },
             )
-        },
-        bottomBar = {
-            if (selected == null && !shown.isNullOrEmpty()) {
-                Button(onClick = { adding = true }, modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(12.dp)) {
-                    Icon(Icons.Default.LibraryAdd, null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Add ${shown.size} to library")
-                }
-            }
-        },
-    ) { padding ->
-        Column(Modifier.padding(padding).fillMaxSize()) {
-            if (!errors.isNullOrEmpty()) {
-                Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(ChipGapH)) {
-                    BlunderSort.entries.forEach { o ->
-                        FilterChip(
-                            selected = sort == o, label = { Text(o.label) },
-                            onClick = { scope.launch { app.settings.update { s -> s.copy(blunderSort = o) } } },
-                        )
-                    }
-                    LabelFilterButton(settings?.labelKeys.orEmpty().filterNot { Labels.isMine(it) || Labels.isTrend(it) }, filter, { f ->
-                        scope.launch { app.settings.update { s -> s.copy(blunderFilter = f) } }
-                    }, count = { f -> errors.orEmpty().count { Labels.matches(it.labels, f) } }, total = errors.orEmpty().size)
-                }
-            }
-            shown?.let { list ->
-                val sel = selected
-                BlunderList(
-                    list, filtered = filter.isNotEmpty(), selection = sel.orEmpty(),
-                    colors = settings?.let { com.boldblot.backgammonplyground.ui.board.boardColorsFor(it) } ?: com.boldblot.backgammonplyground.ui.board.BoardColors.gray(),
-                    onPress = { id, ctrl, shift -> selection = selection.press(id, list.map { it.entity.id }, ctrl, shift) },
-                    onOpen = onOpen,
-                )
-            }
         }
     }
     if (clearShown || deleting) {
@@ -740,7 +784,7 @@ fun NewErrorsScreen(
                 TextButton(onClick = {
                     clearShown = false
                     deleting = false
-                    clearSelection()
+                    selected = null
                     scope.launch {
                         app.repository.removeBlunders(ids)
                         reload()
@@ -761,14 +805,15 @@ fun NewErrorsScreen(
             }
         }
     }
-    if (adding) AddErrorsDialog(app, shown.orEmpty(), onDismiss = { adding = false }) { scope.launch { reload(); onChanged() } }
+    adding?.let { add -> AddErrorsDialog(app, add, onDismiss = { adding = null }) { selected = null; scope.launch { reload(); onChanged() } } }
 }
 
 /** A row of the Match Library's table: the right button gives its menu. */
 @Composable
 private fun HistoryRow(
     m: MatchEntity, selected: Boolean, onPress: (ctrl: Boolean, shift: Boolean) -> Unit, onOpen: () -> Unit, onDelete: () -> Unit,
-    onToggleStats: () -> Unit, onSummary: () -> Unit, progress: com.boldblot.backgammonplyground.ui.game.AnalysisProgress? = null,
+    onToggleStats: () -> Unit, onSummary: () -> Unit, onQuiz: () -> Unit, onFavourite: () -> Unit,
+    progress: com.boldblot.backgammonplyground.ui.game.AnalysisProgress? = null,
 ) {
     var menu by remember { mutableStateOf(false) }
     Box {
@@ -783,7 +828,7 @@ private fun HistoryRow(
             LibraryColumn.entries.forEach { c ->
                 val cell = if (c.width != null) Modifier.width(c.width.dp) else Modifier.weight(1f)
                 val text = when (c) {
-                    LibraryColumn.DATE -> DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(m.startedAt))
+                    LibraryColumn.DATE -> (if (m.favourite) "★ " else "") + DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(m.startedAt))
                     LibraryColumn.MATCH -> (if (m.length == 0) "Money" else "${m.length}-pt match") + if (m.imported) " · imported" else ""
                     LibraryColumn.OPPONENT -> Opponent.name(m.cpuLevel)
                     LibraryColumn.RESULT -> libraryResult(m)
@@ -814,6 +859,15 @@ private fun HistoryRow(
                 onClick = { menu = false; onSummary() },
             )
             DropdownMenuItem(
+                text = { Text("Quiz this match…") }, leadingIcon = { Icon(Icons.Default.School, null) },
+                onClick = { menu = false; onQuiz() },
+            )
+            DropdownMenuItem(
+                text = { Text(if (m.favourite) "Remove the star" else "Favourite") },
+                leadingIcon = { Icon(if (m.favourite) Icons.Default.Star else Icons.Default.StarBorder, null) },
+                onClick = { menu = false; onFavourite() },
+            )
+            DropdownMenuItem(
                 text = { Text(if (m.inStats) "Exclude from statistics" else "Count in statistics") },
                 onClick = { menu = false; onToggleStats() },
             )
@@ -825,10 +879,33 @@ private fun HistoryRow(
     }
 }
 
+/** Settings → Deep dive. */
+@Composable
+private fun DeepDiveSettings(s: Settings, update: (f: (Settings) -> Settings) -> Unit) {
+    Toggle("Follow the best plays automatically", s.deepDiveAutoBest) { v -> update { it.copy(deepDiveAutoBest = v) } }
+    Note(
+        "After a run, the best plays of the versions that no colour slot follows go into the free slots (most often best " +
+            "first) and are analyzed where needed. Off: they are listed under the legend as \"Best elsewhere\"; a tap follows one.",
+    )
+    Text("Initial pass", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        listOf(0 to "Off", 1 to "1-ply", 2 to "2-ply", 3 to "3-ply fast").forEach { (n, l) ->
+            FilterChip(selected = s.deepDiveInitial == n, onClick = { update { it.copy(deepDiveInitial = n) } }, label = { Text(l) })
+        }
+    }
+    Note(
+        "Off: every version is analyzed at the analysis level, one after another. On: every version at this level first, so " +
+            "the whole chart is there early, then each at the analysis level.",
+    )
+    Text("Close plays: within ${"%.3f".format(java.util.Locale.US, s.deepDiveClose)}", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp))
+    Slider(value = s.deepDiveClose, valueRange = 0.005f..0.1f, steps = 18, onValueChange = { v -> update { it.copy(deepDiveClose = (Math.round(v * 200) / 200f).coerceIn(0.005f, 0.1f)) } })
+    Note("The grid of two changes can show, in each square, how many plays are within this of the best.")
+}
+
 /** The pages of Settings, each opened from the Settings list. */
 enum class SettingsGroup(val title: String) {
     TRAINING("Training"), ANALYSIS("Analysis"), ENGINE("Advanced engine settings"), PLAY("Play"), DISPLAY("Display"),
-    QUIZ("Quiz"), POSITIONS("My positions"), DATA("Data and help"),
+    QUIZ("Quiz"), POSITIONS("My positions"), DEEP_DIVE("Deep dive"), DATA("Data and help"),
 }
 
 /** One line under a group's name in the Settings list: its main values. */
@@ -837,11 +914,9 @@ private fun SettingsGroup.summary(s: Settings): String = when (this) {
         s.trainingMode.label,
         if (s.quietPlay) "analysis ${s.analysisTiming.label.lowercase()}" else s.feedback.label.lowercase(),
     ).joinToString(" · ")
-    SettingsGroup.ANALYSIS -> "${s.analysisEngine.label} · ${s.checkerPlies}-ply checker play · ${s.cubePlies}-ply cube" +
+    SettingsGroup.ANALYSIS -> "${s.analysisEngine.label} · ${s.checkerDepth.label()} checker play · ${s.cubeDepth.label(cube = true)} cube" +
         if (s.matchChecker >= 0 || s.matchCube >= 0) " · matches ${s.checkerDepth(true).label()}, cube ${s.cubeDepth(true).label(cube = true)}" else ""
-    SettingsGroup.ENGINE -> if (s.analysisEngine != EngineKind.PURETD) {
-        "Background analysis shares the game's engine (${s.analysisEngine.label})"
-    } else {
+    SettingsGroup.ENGINE -> {
         val cores = Runtime.getRuntime().availableProcessors()
         "Game ${threadsOf(s.gameThreads, cores, false)} · analysis ${threadsOf(s.backgroundThreads, cores, true)}, " +
             "${s.backgroundPriority.label.lowercase()} priority" + if (s.analyzeDuringPlay) "" else ", between games"
@@ -861,6 +936,7 @@ private fun SettingsGroup.summary(s: Settings): String = when (this) {
     ).joinToString(" · ")
     SettingsGroup.QUIZ -> "Right answers, cube questions, repeating, Learned"
     SettingsGroup.POSITIONS -> "New errors, labels (${s.labelKeys.size} in use), autofilters"
+    SettingsGroup.DEEP_DIVE -> if (s.deepDiveAutoBest) "Best plays followed automatically" else "Best plays listed under the legend"
     SettingsGroup.DATA -> "Your name in exported files, clearing data, error report"
 }
 
@@ -898,12 +974,13 @@ fun PreferencesContent(app: PlyGroundApp, shell: com.boldblot.backgammonplygroun
                 val onSpeedTest = { shell.speedTestOpen = true }
                 when (group) {
                     SettingsGroup.TRAINING -> TrainingSettings(s, ::update)
-                    SettingsGroup.ANALYSIS -> AnalysisSettings(s, ::update, onSpeedTest)
+                    SettingsGroup.ANALYSIS -> AnalysisSettings(app, s, ::update, onSpeedTest)
                     SettingsGroup.ENGINE -> EngineSettings(s, ::update)
                     SettingsGroup.PLAY -> PlaySettings(s, ::update)
                     SettingsGroup.DISPLAY -> DisplaySettings(s, ::update)
                     SettingsGroup.QUIZ -> QuizSettings(app, s, ::update)
                     SettingsGroup.POSITIONS -> PositionsSettings(app, s, ::update) { clear = it }
+                    SettingsGroup.DEEP_DIVE -> DeepDiveSettings(s, ::update)
                     SettingsGroup.DATA -> DataSettings(app, s, ::update) { clear = it }
                 }
             }
@@ -1070,6 +1147,54 @@ private fun QuizSettings(app: PlyGroundApp, s: Settings, update: (f: (Settings) 
         "Learned is a bin for the positions the quiz has taught you: you can still put them back. It keeps the newest ${s.learnedKeep}; " +
             "older ones are deleted. Off: learned positions are deleted at once.",
     )
+    Header("Analysis in the quiz")
+    Toggle("Analyze again what is below the standard", s.quizReanalyze) { v -> update { it.copy(quizReanalyze = v) } }
+    Note(
+        "When a position comes up, its analysis is made again if it is shallower than the quiz standard below " +
+            "(or was stopped early). An analysis by another engine (one read from an XG or GNU file, or one made by an " +
+            "engine the app no longer has) is left alone. The new analysis replaces the saved one and the answer is " +
+            "judged by it.",
+    )
+    Toggle("Own quiz standard", s.quizOwnDepths) { v -> update { it.copy(quizOwnDepths = v) } }
+    Note(
+        "Off: the quiz standard is the depths of Settings → Analysis. On: the depths below, for the quiz only (a position " +
+            "without analysis is analyzed at them too); games, Analyze Position and My positions keep Settings → Analysis.",
+    )
+    if (s.quizOwnDepths) {
+        Text("Unlimited games", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
+        Text("Checker play depth", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp))
+        CheckerDepthPicker(s.quizCheckerDepth(false), false) { d -> update { it.copy(quizChecker = d.code) } }
+        Text("Cube decision depth", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp))
+        CubeDepthPicker(s.quizCubeDepth(false), false) { d -> update { it.copy(quizCube = d.code) } }
+        Text("Match play", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp))
+        val games = s.analysisEngine == EngineKind.PURETD
+        Text("Checker play depth", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp))
+        CheckerDepthPicker(s.quizCheckerDepth(true), games) { d -> update { it.copy(quizMatchChecker = d.code) } }
+        Text("Cube decision depth", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp))
+        CubeDepthPicker(s.quizCubeDepth(true), games) { d -> update { it.copy(quizMatchCube = d.code) } }
+        if (games) Note(GAME_SEARCH_NOTE)
+    }
+    Toggle("Keep analyses from other programs", s.quizKeepForeign, enabled = s.quizReanalyze) { v -> update { it.copy(quizKeepForeign = v) } }
+    Note("On: an analysis read from an XG or GNU file is never replaced. Off: it counts as below the standard.")
+    Chips("Analyze ahead", listOf(0, 1, 2, 3, 5, 10), s.quizLookAhead, { if (it == 0) "Off" else "$it" }) { v ->
+        com.boldblot.backgammonplyground.AppLog.i("Setting: quiz look-ahead = $v cards")
+        update { it.copy(quizLookAhead = v) }
+    }
+    Note(
+        "While you answer, the next cards that need it (no analysis, or one below the standard) are analyzed, so their answers " +
+            "rarely wait. Outside a game this uses all cores and the GPU; during a game, the background analysis's threads. " +
+            "More cards ahead means more searches you may never reach. Default: 2.",
+    )
+    if (s.quizLookAhead > 0) {
+        Toggle("My answer goes first", s.quizAnswerFirst) { v ->
+            com.boldblot.backgammonplyground.AppLog.i("Setting: quiz answer goes first = $v")
+            update { it.copy(quizAnswerFirst = v) }
+        }
+        Note(
+            "On: when judging your answer needs a search (a play the analysis did not include), the card being analyzed ahead " +
+                "stops at once and is analyzed again afterwards. Off: your answer waits for that card to finish.",
+        )
+    }
     Header("Quick quiz")
     Note("The ⚡ button on the main screen starts the quick quiz: all positions, 10, random, or what you saved with \"Save as quick quiz\" in the quiz menu.")
 }
@@ -1112,7 +1237,7 @@ private fun PositionsSettings(app: PlyGroundApp, s: Settings, update: (f: (Setti
         )
         ErrorsMode.AUTOMATIC -> Note("Errors of at least the minimum go straight to My positions, sorted as set below.")
         ErrorsMode.ADAPTIVE -> {
-            val average by produceState<Float?>(null, s.errorsMode) { value = libraryAverageError(app) }
+            val average by produceState<Float?>(null, s.errorsMode, s.averageBasis) { value = libraryAverageError(app) }
             Text(
                 "Share of the library's average: ${Math.round(s.adaptiveRatio * 100)}%",
                 style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp),
@@ -1132,11 +1257,17 @@ private fun PositionsSettings(app: PlyGroundApp, s: Settings, update: (f: (Setti
         ErrorsMode.TOP_X -> {
             Chips("Errors per match", listOf(1, 2, 3, 5, 10), s.topX, { "$it" }) { v -> update { it.copy(topX = v) } }
             Note(
-                "At the end of each match (a money session: when you end it) its ${s.topX} biggest errors of at least the " +
+                "At the end of each match (an unlimited session: when you end it) its ${s.topX} biggest errors of at least the " +
                     "minimum go to My positions, checker and cube together.",
             )
         }
     }
+    Toggle("Include marked positions", s.fileMarked) { v -> update { it.copy(fileMarked = v) } }
+    Note(
+        if (s.fileMarked) "A position you mark while playing goes through the automatic filing too once it is analyzed (your " +
+            "automatic folders and the method above); one that is filed leaves New Marked, keeping its Marked label."
+        else "Positions you mark while playing wait in New Marked until you add them.",
+    )
     if (s.errorsMode != ErrorsMode.MANUAL) {
         Chips("Sort into", ErrorsSort.entries, s.errorsSort, { it.label }) { v -> update { it.copy(errorsSort = v) } }
         Note("The Checker and Cube folders are made when needed.")
@@ -1147,6 +1278,14 @@ private fun PositionsSettings(app: PlyGroundApp, s: Settings, update: (f: (Setti
         )
     }
     Note("Your autofilters (below) take the errors they match in both cases.")
+    Text("Average error is based on", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
+    Chips("Average error", com.boldblot.backgammonplyground.core.AverageBasis.entries, s.averageBasis, { it.label }) { v -> update { it.copy(averageBasis = v) } }
+    Note(
+        "The average error in My positions feeds the Adaptive levels (New errors and the quiz). Original error: what " +
+            "was played in the game. Original error and last answer: the two averaged per position, so a position " +
+            "you now answer well weighs less. Last answer only: the quiz answer. A position without a last answer " +
+            "(or without a game play) counts the one it has.",
+    )
     HorizontalDivider(Modifier.padding(vertical = 12.dp))
     Header("Automatic labels")
     Note(
@@ -1235,7 +1374,7 @@ private fun PositionsSettings(app: PlyGroundApp, s: Settings, update: (f: (Setti
     Header("My autofilters")
     Note(
         "An autofilter puts every new error that matches all its conditions straight into its own folder, and the " +
-            "error skips New errors. Labels that can't both be true (Checker or Cube, Contact or Race, Money or Match…) " +
+            "error skips New errors. Labels that can't both be true (Checker or Cube, Contact or Race, Unlimited or Match…) " +
             "count as either.",
     )
     var filters by remember { mutableStateOf<List<CategoryCount>>(emptyList()) }
@@ -1356,23 +1495,22 @@ private fun NewAutofilterDialog(s: Settings, onDismiss: () -> Unit, onAdd: (name
 }
 
 @Composable
-private fun AnalysisSettings(s: Settings, update: (f: (Settings) -> Settings) -> Unit, onSpeedTest: () -> Unit) {
-    Text("Engine", style = MaterialTheme.typography.bodyMedium)
-    EngineChips(s.analysisEngine, { e -> update { it.copy(analysisEngine = e) } }, Modifier.padding(vertical = 4.dp))
+private fun AnalysisSettings(app: PlyGroundApp, s: Settings, update: (f: (Settings) -> Settings) -> Unit, onSpeedTest: () -> Unit) {
+    if (engineChoice) {
+        Text("Engine", style = MaterialTheme.typography.bodyMedium)
+        EngineChips(s.analysisEngine, { e -> update { it.copy(analysisEngine = e) } }, Modifier.padding(vertical = 4.dp))
+    }
     Note(
-        "Analyzes your games, hints and positions, and gives PR, errors and luck. The computer plays with " +
-            "the engine chosen in New match. Analyze again in the review can use another engine.",
+        "PureTD analyzes your games, hints and positions, and gives PR, errors and luck. The computer plays with " +
+            "PureTD too, at the strength chosen in New match.",
     )
-    Text("Money games", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
-    Chips("Checker play depth", (1..4).toList(), s.checkerPlies, { "$it-ply" }) { n -> update { it.copy(checkerPlies = n) } }
-    if (s.checkerPlies == 4) {
-        Text(FOUR_PLY_CHECKER_NOTE, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
-    }
-    if (s.checkerPlies > 1) {
-        Chips("Pruning", PRUNING, s.moveFilter, { if (it == MoveFilter.ALL) "Off" else "On" }) { f -> update { it.copy(moveFilter = f) } }
-        Text(PRUNING_NOTE, style = MaterialTheme.typography.labelSmall)
-    }
-    Chips("Cube decision depth", (1..4).toList(), s.cubePlies, { "$it-ply" }) { n -> update { it.copy(cubePlies = n) } }
+    Text("Unlimited games", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
+    Text("Checker play depth", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp))
+    CheckerDepthPicker(s.checkerDepth, false) { d -> update { it.copy(checkerPlies = d.plies, moveFilter = d.filter) } }
+    DepthEstimateBox(app, s, s.checkerDepth, cube = false, match = false)
+    Text("Cube decision depth", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp))
+    CubeDepthPicker(s.cubeDepth, false) { d -> update { it.copy(cubePlies = d.plies, cubeFast = d.filter == MoveFilter.FAST) } }
+    DepthEstimateBox(app, s, s.cubeDepth, cube = true, match = false)
     Note(
         "XG's ply numbering: 1-ply is the network alone, each further ply looks one roll deeper. Deeper is " +
             "stronger but slower; the speed test times each depth on this computer and recommends one.",
@@ -1381,17 +1519,38 @@ private fun AnalysisSettings(s: Settings, update: (f: (Settings) -> Settings) ->
     val games = s.analysisEngine == EngineKind.PURETD
     Text("Checker play depth", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp))
     CheckerDepthPicker(s.checkerDepth(true), games) { d -> update { it.copy(matchChecker = d.code) } }
+    DepthEstimateBox(app, s, s.checkerDepth(true), cube = false, match = true)
     Text("Cube decision depth", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp))
     CubeDepthPicker(s.cubeDepth(true), games) { d -> update { it.copy(matchCube = d.code) } }
+    DepthEstimateBox(app, s, s.cubeDepth(true), cube = true, match = true)
     if (games) Note(GAME_SEARCH_NOTE)
-    Toggle("Played-out games only for errors", s.gamesOnErrorsOnly) { v -> update { it.copy(gamesOnErrorsOnly = v) } }
+    Toggle("Played-out games only for close decisions", s.gamesOnErrorsOnly) { v -> update { it.copy(gamesOnErrorsOnly = v) } }
+    if (s.gamesOnErrorsOnly) {
+        Text(
+            "Only if the second play is within ${"%.3f".format(java.util.Locale.US, s.gamesGap)}",
+            style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp),
+        )
+        Slider(
+            value = s.gamesGap, valueRange = 0.001f..0.1f, steps = 98,
+            onValueChange = { v -> update { it.copy(gamesGap = (Math.round(v * 1000) / 1000f).coerceIn(0.001f, 0.1f)) } },
+        )
+    }
     Note(
         "When whole games are analyzed (during play, in the background, Analyze again), games are played out only " +
-            "for the checker plays that the plies before them call an error. Off: for every decision, which takes " +
+            "for the checker plays where the plies before them leave the second play within this equity of the best. " +
+            "The other decisions stay at 3-ply, and their analysis says so. Off: for every decision, which takes " +
             "far longer. An analysis of one position always plays them out.",
     )
     Toggle("± beside cube decisions from played-out games", s.showCubeSpread) { v -> update { it.copy(showCubeSpread = v) } }
     Note("Click the ± for the standard error of the games: a decision closer than that is a toss-up.")
+    Text("Races", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp))
+    Chips("Deepest search once contact is broken", Depth.RACE_DEPTHS, s.raceDepth, { "$it-ply" }) { n -> update { it.copy(raceDepth = n) } }
+    Note(
+        "In a pure race checker plays are never played out: 4-ply ranks them as well as T-Roller, in half the time. " +
+            "On a slower computer, a shallower depth keeps the analysis up with quick plays at the end of a game. " +
+            "Games only: the computer's play and the analysis during a game (not the quiz, Analyze Position or Analyze " +
+            "again). Below 4-ply, cube decisions too.",
+    )
     Text("Long searches", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp))
     LimitPicker("An analysis offers to stop after", s.analysisLimit) { n -> update { it.copy(analysisLimit = n) } }
     LimitPicker("During play, a search offers to stop after", s.playLimit) { n -> update { it.copy(playLimit = n) } }
@@ -1438,6 +1597,9 @@ private fun threadsOf(n: Int, cores: Int, background: Boolean): String {
 private fun threadChoices(cores: Int): List<Int> =
     (generateSequence(1) { it * 2 }.takeWhile { it < cores }.toList() + cores).distinct()
 
+/** Background analysis threads when it has the GPU during a game: the largest choice up to half the cores. */
+internal fun recommendedBackgroundThreads(cores: Int): Int = threadChoices(cores).filter { it <= (cores / 2).coerceAtLeast(1) }.max()
+
 /**
  * The phone's cores by top speed, fastest first ("2 at 4.5 GHz, 6 at 3.5 GHz"), read from the
  * kernel's cpufreq files (any app may read them); null where the phone hides them.
@@ -1452,9 +1614,8 @@ private fun coreSpeeds(cores: Int): String? = runCatching<String?> {
 }.getOrNull()
 
 /**
- * Advanced engine settings: how the game's searches and the background analysis share the
- * phone's cores. Only PureTD can run a second copy for the analysis, so the settings unlock with
- * PureTD as the analysis engine (the button switches to it).
+ * Advanced engine settings: how the game's searches and the background analysis (a second copy of
+ * PureTD) share the phone's cores.
  */
 @Composable
 private fun EngineSettings(s: Settings, update: (f: (Settings) -> Settings) -> Unit) {
@@ -1462,7 +1623,7 @@ private fun EngineSettings(s: Settings, update: (f: (Settings) -> Settings) -> U
     val speeds = remember { coreSpeeds(cores) }
     Text(
         "What this does: when nothing about your decisions is shown during play, they are analyzed in the background. " +
-            "With PureTD as the analysis engine, that analysis runs on a second copy of PureTD on threads of its own, " +
+            "That analysis runs on a second copy of PureTD on threads of its own, " +
             "so the computer's moves, your rolls and hints never wait for it. These settings decide how many of the " +
             "computer's cores each side may use, and how much the analysis gives way to the game.",
         style = MaterialTheme.typography.bodySmall,
@@ -1476,39 +1637,36 @@ private fun EngineSettings(s: Settings, update: (f: (Settings) -> Settings) -> U
         "This computer: $cores cores" + (speeds?.let { " ($it)" } ?: "") + ".",
         style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 10.dp),
     )
-    val unlocked = s.analysisEngine == EngineKind.PURETD
-    if (!unlocked) {
-        Card(Modifier.fillMaxWidth().padding(top = 10.dp)) {
-            Column(Modifier.padding(12.dp)) {
-                Text(
-                    "Multithreaded analysis is currently available only with PureTD. With ${s.analysisEngine.label} " +
-                        "analyzing (Preferences → Analysis), the background analysis shares the game's engine, so it runs " +
-                        "only between games, while a summary is open.",
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                Button(onClick = { update { it.copy(analysisEngine = EngineKind.PURETD) } }, modifier = Modifier.padding(top = 8.dp)) {
-                    Text("Override analysis engine: use PureTD")
-                }
-                Note("You can still play against any engine (New match).")
-            }
-        }
+    val unlocked = s.analysisEngine.current == EngineKind.PURETD
+    HorizontalDivider(Modifier.padding(vertical = 12.dp))
+    Toggle("Slow analysis modes", s.slowModes) { v ->
+        com.boldblot.backgammonplyground.AppLog.i("Setting: slow analysis modes ${if (v) "on" else "off"}")
+        update { it.copy(slowModes = v) }
     }
+    Note(
+        "Off (the default): 2-ply and deeper always run Fast, which searches deeper only the plays and cube decisions that " +
+            "are close. On: the depth pickers also offer Standard and Pruned, and the choices saved before are used again.",
+    )
     HorizontalDivider(Modifier.padding(vertical = 12.dp))
     Chips("PureTD network", PureTdNet.entries, s.puretdNet, { it.label }) { v -> update { it.copy(puretdNet = v) } }
     Note(s.puretdNet.note + " Applies to play, hints and every analysis, and is recorded with each analysis.")
-    Toggle("Cubeful checker play (money games)", s.cubefulCheckers) { v -> update { it.copy(cubefulCheckers = v) } }
+    Toggle("Cubeful checker play (unlimited games)", s.cubefulCheckers) { v -> update { it.copy(cubefulCheckers = v) } }
     Note(
-        "On: money checker plays are scored by the opponent's cube-aware search with the cubeful network, so the cube " +
+        "On: checker plays in unlimited games are scored by the opponent's cube-aware search with the cubeful network, so the cube " +
             "is part of the choice (about 25% slower). Off: the cubeless network with a Janowski cube adjustment. Matches always use the latter.",
     )
     val choices = threadChoices(cores)
     fun shown(n: Int, background: Boolean) =
         if (n > 0) n.coerceAtMost(cores) else if (background) EngineService.defaultBackgroundThreads(cores) else cores
     HorizontalDivider(Modifier.padding(vertical = 12.dp))
-    Chips("Game threads", choices, shown(s.gameThreads, false), { if (it == cores) "$it (all)" else "$it" }, enabled = unlocked) { n ->
+    Chips("Threads during a game", choices, shown(s.gameThreads, false), { if (it == cores) "$it (all)" else "$it" }, enabled = unlocked) { n ->
+        com.boldblot.backgammonplyground.AppLog.i("Setting: threads during a game = $n of $cores")
         update { it.copy(gameThreads = if (n == cores) 0 else n) }
     }
-    Note("For the computer's moves, hints and the analysis shown during play. Default: all cores.")
+    Note(
+        "While a game is in play: the computer's moves, hints and every analysis. Outside a game (Analyze Position, quizzes, " +
+            "deep dive, reviews) they use all cores. Default: all cores.",
+    )
     Chips("Background analysis threads", choices, shown(s.backgroundThreads, true), { if (it == cores) "$it (all)" else "$it" }, enabled = unlocked) { n ->
         update { it.copy(backgroundThreads = if (n == EngineService.defaultBackgroundThreads(cores)) 0 else n) }
     }
@@ -1525,6 +1683,101 @@ private fun EngineSettings(s: Settings, update: (f: (Settings) -> Settings) -> U
         "Low (the default): the system gives the game's searches the cores first. Normal: the analysis finishes " +
             "sooner but competes with the game. Either way the computer itself stays responsive.",
     )
+    GpuGamesSettings(s, update)
+}
+
+/**
+ * T-Roller's games on the GPU (experimental): the GPU check, its report, and the switch (only after a passing check for this
+ * app version, net, Android build and phone).
+ */
+@Composable
+private fun GpuGamesSettings(s: Settings, update: (f: (Settings) -> Settings) -> Unit) {
+    val app = com.boldblot.backgammonplyground.LocalApp.current ?: return
+    val scope = rememberCoroutineScope()
+    var running by remember { mutableStateOf(false) }
+    var report by remember { mutableStateOf<String?>(null) }
+    val setting = s.gpuSetting()
+    val checked = com.boldblot.backgammonplyground.data.gpuCheckValid(s.gpuCheck.substringAfter('|', ""), s.puretdNet)
+    Text("GPU games (experimental)", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 16.dp))
+    Note(
+        "T-Roller's played-out games can run the network on the graphics processor (GPU, through Vulkan), with the same values as on the " +
+            "processor, faster on some computers. The GPU check (up to a minute) tries " +
+            "every setting against the processor's results and keeps the fastest exact one; it is never run by itself. Run it " +
+            "again after an app update, a change of PureTD's network or of the graphics driver.",
+    )
+    Text(
+        when {
+            setting != null -> "Last check: passed (fma ${if (setting.fma) "on" else "off"}, tile ${setting.tile})."
+            checked -> "Last check: no exact or faster setting on this computer; the games stay on the processor."
+            s.gpuCheck.isNotEmpty() -> "The last check was for other GPU code, network or computer: run it again."
+            else -> "Not checked yet."
+        },
+        style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp),
+    )
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Button(enabled = !running, onClick = {
+            running = true
+            scope.launch {
+                com.boldblot.backgammonplyground.AppLog.i("GPU check started (net ${s.puretdNet.name})")
+                val t0 = (System.nanoTime() / 1_000_000)
+                val r = app.engine.gpuCheck()
+                val last = r.trim().lines().lastOrNull().orEmpty()
+                val best = Regex("BEST fma=(\\d) tile=(\\d+)").find(last)
+                val result = (if (best != null) "${best.groupValues[1]} ${best.groupValues[2]}" else "none") + "|" + com.boldblot.backgammonplyground.data.gpuCheckKey(s.puretdNet)
+                runCatching { app.gpuCheckFile.writeText(r) }
+                com.boldblot.backgammonplyground.AppLog.i("GPU check done in ${(System.nanoTime() / 1_000_000) - t0} ms: $last")
+                update { it.copy(gpuCheck = result, gpuGames = it.gpuGames && best != null) }
+                report = r
+                running = false
+            }
+        }) { Text(if (running) "Checking…" else "Run GPU check") }
+        if (running) androidx.compose.material3.CircularProgressIndicator(Modifier.padding(start = 12.dp).size(20.dp), strokeWidth = 2.dp)
+        else if (app.gpuCheckFile.exists()) TextButton(onClick = { report = runCatching { app.gpuCheckFile.readText() }.getOrNull() }) { Text("Show report") }
+    }
+    Toggle("Use the GPU for T-Roller games", s.gpuGames && setting != null, enabled = setting != null) { v -> update { it.copy(gpuGames = v) } }
+    Note("Off, or without a passing check: the processor plays the games (same values, slower where the GPU helps).")
+    if (s.gpuGames && setting != null) {
+        Text("GPU load limit: ${s.gpuLoad}%", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp))
+        Slider(
+            value = s.gpuLoad.toFloat(), valueRange = 30f..100f, steps = 13,
+            onValueChange = { v -> update { it.copy(gpuLoad = (Math.round(v / 5) * 5).coerceIn(30, 100)) } },
+            onValueChangeFinished = { com.boldblot.backgammonplyground.AppLog.i("Setting: GPU load limit ${s.gpuLoad}%") },
+        )
+        Note("Below 100%, the GPU pauses after each step of the games, so the screen does not stutter while it works. The games take longer in proportion.")
+        Toggle("During a game, give the GPU to the background analysis", s.gpuBackground) { v ->
+            com.boldblot.backgammonplyground.AppLog.i("Setting: GPU to the background analysis during a game = $v")
+            update { it.copy(gpuBackground = v) }
+        }
+        Note(
+            "For playing with a 3- or 4-ply fast level, which needs no GPU: the background analysis (with T-Roller) plays its games " +
+                "on the GPU while the game's own searches use the processor. When you leave the game, the GPU goes back to the " +
+                "analysis you open, once the position the background analysis is on is done.",
+        )
+        if (s.gpuBackground) {
+            val cores = app.engine.cores
+            val rec = recommendedBackgroundThreads(cores)
+            val now = if (s.backgroundThreads > 0) s.backgroundThreads.coerceAtMost(cores) else EngineService.defaultBackgroundThreads(cores)
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
+                Text(
+                    "Recommended background analysis threads with the GPU: $rec of $cores (now $now).",
+                    style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f),
+                )
+                TextButton(enabled = now != rec, onClick = {
+                    com.boldblot.backgammonplyground.AppLog.i("Setting: background analysis threads set to the GPU recommendation $rec of $cores")
+                    update { it.copy(backgroundThreads = if (rec == EngineService.defaultBackgroundThreads(cores)) 0 else rec) }
+                }) { Text("Use it") }
+            }
+            Note("Half the cores: the GPU plays the games, so the background analysis needs fewer threads, and the game keeps the rest.")
+        }
+    }
+    report?.let { r ->
+        AlertDialog(
+            onDismissRequest = { report = null },
+            title = { Text("GPU check") },
+            text = { Text(r, style = MaterialTheme.typography.bodySmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace), modifier = Modifier.verticalScroll(rememberScrollState())) },
+            confirmButton = { TextButton(onClick = { report = null }) { Text("Close") } },
+        )
+    }
 }
 
 @Composable
@@ -1560,6 +1813,8 @@ private fun DisplaySettings(s: Settings, update: (f: (Settings) -> Settings) -> 
     Toggle("Match score as away", s.scoreAway) { v -> update { it.copy(scoreAway = v) } }
     Note("In My positions, the quiz and exports, a match position reads \"2-away, 3-away\" instead of the score and the length of the match.")
     Toggle("Show pip counts", s.showPips) { v -> update { it.copy(showPips = v) } }
+    Chips("Shared pictures", listOf(false, true), s.shareDark, { if (it) "Dark" else "Light" }) { v -> update { it.copy(shareDark = v) } }
+    Note("The background of the pictures you share: Light (white, dark text) or Dark (dark grey, light text). The board keeps its colours.")
     Chips("Winning chances meter (a hint!)", MeterMode.entries, s.meter, { it.label }) { v -> update { it.copy(meter = v) } }
     Note("Your chances on the left, the computer's on the right; the darker parts are gammons and backgammons. With Bar, click it to see the numbers.")
     Chips("Arrows for the computer's move", CpuArrows.entries, s.cpuArrows, { it.label }) { v -> update { it.copy(cpuArrows = v) } }
@@ -1570,6 +1825,8 @@ private fun DisplaySettings(s: Settings, update: (f: (Settings) -> Settings) -> 
     Note("Light or dark, or as the system is set. Also in the View menu.")
     Chips("Errors in", ErrorUnit.entries, s.errorUnit, { it.label }) { v -> update { it.copy(errorUnit = v) } }
     Note("How much equity a play or cube action loses, everywhere in the app: in equity (Eq) or in thousandths of it (mEq, as some programs show).")
+    Toggle("Chances in shared pictures", s.shareChances) { v -> update { it.copy(shareChances = v) } }
+    Note("A shared board with its top plays or cube actions prints win, gammon and backgammon chances for both sides under each row. Off: equities only.")
     HorizontalDivider(Modifier.padding(vertical = 12.dp))
     Header("Board")
     BoardSettings(s) { f -> update(f) }
@@ -1583,7 +1840,7 @@ private fun DataSettings(app: PlyGroundApp, s: Settings, update: (f: (Settings) 
         value = name,
         onValueChange = { v -> name = v.take(30); update { it.copy(playerName = name) } },
         label = { Text("Your name in exported files") },
-        supportingText = { Text("Shown in .mat files for eXtreme Gammon and GNU Backgammon; the computer is named after its engine and PR, e.g. \"PureTD PR 4\" or \"GNU BG PR <1\".") },
+        supportingText = { Text("Shown in .mat files for eXtreme Gammon and GNU Backgammon; the computer is named after its engine and PR, e.g. \"PureTD PR 4\" or \"PureTD PR <1\".") },
         singleLine = true,
         modifier = Modifier.fillMaxWidth(),
     )
@@ -1626,7 +1883,7 @@ private fun DataSettings(app: PlyGroundApp, s: Settings, update: (f: (Settings) 
     Header("Data")
     ClearKind.entries.forEach { k ->
         OutlinedButton(onClick = { onClear(k) }, modifier = Modifier.padding(vertical = 2.dp)) {
-            Icon(Icons.Default.DeleteSweep, null)
+            Icon(if (k == ClearKind.OBSOLETE) Icons.Default.Refresh else Icons.Default.DeleteSweep, null)
             Spacer(Modifier.width(6.dp))
             Text(k.title)
         }
@@ -1639,6 +1896,15 @@ private fun DataSettings(app: PlyGroundApp, s: Settings, update: (f: (Settings) 
             "(recent game events, engine problems and crashes, kept only on this computer). " +
             "Nothing is sent until you send the email.",
     )
+    HorizontalDivider(Modifier.padding(vertical = 12.dp))
+    Header("Debug")
+    Toggle("Analysis indicator", s.analysisIndicator) { v -> update { it.copy(analysisIndicator = v) } }
+    Note(
+        "A small spinning wheel in the top left corner for each call into the engine that is running or waiting: the " +
+            "computer's decisions (one colour), analyses you wait for, and background work. The number inside is how " +
+            "many decisions wait in the analysis queue.",
+    )
+    com.boldblot.backgammonplyground.ui.components.AnalysisNowSection(app)
 }
 
 /** The "clear" actions, offered in Settings and in the Match Library. */
@@ -1667,6 +1933,13 @@ private enum class ClearKind(val title: String, val button: String, val question
         "Delete all positions (My positions)", "Delete all positions", "Delete all positions?",
         "Every position in My positions will be deleted, with its analysis, notes, your answers and quiz counts. Folders, " +
             "autofilters and labels stay, empty; your matches, statistics and New errors are kept. This cannot be undone.",
+    ),
+    OBSOLETE(
+        "Mark all analyses obsolete", "Mark all obsolete", "Mark all analyses obsolete?",
+        "Every analysis in My positions, New errors and New Marked gets \"(obsolete)\" after its label. Nothing is analyzed " +
+            "now: the quiz analyzes a position again the next time it shows it, at the quiz standard, and you can analyze one " +
+            "again from its screen. Analyses read from XG or GNU files stay as they are. The app does this by itself after " +
+            "an update that changes the searches.",
     );
 
     /** [olderThanDays]: for game records, null = all. */
@@ -1676,6 +1949,7 @@ private enum class ClearKind(val title: String, val button: String, val question
         MATCHES -> app.repository.clearMatchHistory()
         BLUNDERS -> app.repository.clearBlunders()
         POSITIONS -> app.positions.removeAll()
+        OBSOLETE -> app.positions.markAllObsolete() + app.repository.markBlundersObsolete()
     }
 }
 
@@ -1695,7 +1969,7 @@ private fun ClearDialog(kind: ClearKind, onDismiss: () -> Unit, onConfirm: (olde
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { onConfirm(days) }) { Text(if (kind.button.startsWith("Delete")) "Delete" else "Clear") } },
+        confirmButton = { TextButton(onClick = { onConfirm(days) }) { Text(kind.button.substringBefore(' ').let { if (it == "Delete" || it == "Mark") it else "Clear" }) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
@@ -1739,7 +2013,7 @@ fun AboutScreen(
             )
             Text("Backgammon PlyGround", style = MaterialTheme.typography.titleLarge)
             Text(
-                "Version ${com.boldblot.backgammonplyground.BuildConfig.VERSION_NAME}",
+                "Version ${com.boldblot.backgammonplyground.BuildConfig.VERSION_NAME} · PureTD ${com.boldblot.backgammonplyground.BuildConfig.PURETD_VERSION}",
                 style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(8.dp))
@@ -1754,16 +2028,9 @@ fun AboutScreen(
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                "Three backgammon engines play and analyze, each with its own neural networks and cube handling:",
-            )
-            Text(
-                "• PureTD by Alexander Strehl: its neural networks and move generator, with Bold Blot's own search, " +
-                    "bear-off database and cube handling, and the Kazaross XG2 match equity table.\n" +
-                    "• GNU Backgammon by the GNU Backgammon authors: its neural networks, bear-off database, cubeful " +
-                    "evaluation and the Kazaross XG2 match equity table.\n" +
-                    "• Open Sage by Mark Higgins: its production networks (stage 11), bear-off database, cubeful " +
-                    "search and match equity table.\n" +
-                    "Licences below.",
+                "PureTD by Alexander Strehl plays and analyzes: its neural networks and move generator, with Bold Blot's " +
+                    "own search, bear-off database and cube handling, and the Kazaross XG2 match equity table. " +
+                    "Licences and notices below.",
             )
             Spacer(Modifier.height(8.dp))
             Text(
@@ -1777,7 +2044,7 @@ fun AboutScreen(
             Text("PureTD", style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(4.dp))
             Text(
-                "PureTD backgammon engine by Alexander Strehl (github.com/alexstrehl/backgammon-ai-engine). " +
+                "PureTD backgammon engine by Alexander Strehl (github.com/alexstrehl/puretd). " +
                     "Copyright © 2026 Alex Strehl, MIT licence: permission is hereby " +
                     "granted, free of charge, to any person obtaining a copy of this software and associated " +
                     "documentation files (the \"Software\"), to deal in the Software without restriction, including " +
@@ -1793,25 +2060,17 @@ fun AboutScreen(
                 style = MaterialTheme.typography.bodySmall,
             )
             Spacer(Modifier.height(16.dp))
-            Text("GNU Backgammon", style = MaterialTheme.typography.titleMedium)
+            Text("Match equity table", style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(4.dp))
             Text(
-                "GNU Backgammon (gnu.org/software/gnubg), copyright © 1998-2003 Gary Wong and © 2000-2022 the GNU " +
-                    "Backgammon authors: Joseph Heled, Oystein Johansen, Jonathan Kinsey, David Montgomery, Jim " +
-                    "Segrave, Joern Thyssen, Gary Wong, Christian Anthon, Michael Petch, Philippe Michel and many " +
-                    "contributors. Free software under the GNU General Public License, version 3 or later. This app " +
-                    "uses its evaluation code, neural network weights and one-sided bear-off database, and the " +
-                    "Kazaross XG2 match equity table distributed with it.",
-                style = MaterialTheme.typography.bodySmall,
-            )
-            Spacer(Modifier.height(16.dp))
-            Text("Open Sage", style = MaterialTheme.typography.titleMedium)
-            Spacer(Modifier.height(4.dp))
-            Text(
-                "Open Sage backgammon engine by Mark Higgins (github.com/markbgsage/bgsage), copyright © 2026 Mark " +
-                    "Higgins, Mozilla Public License 2.0 (mozilla.org/MPL/2.0), covering its code, trained networks " +
-                    "and bear-off database. One file is changed for the desktop build, as noted at the end of engine/sage/LICENSE-OpenSage; " +
-                        "the source is in this app's source code (github.com/BoldBlot/backgammon-plyground_Desktop, folder engine/sage).",
+                "The Kazaross XG2 match equity table, as distributed with GNU Backgammon:\n" +
+                    "Copyright (C) 2011 Neil Kazaross\n" +
+                    "Table rolled up to 9 point match by eXtreme Gammon. Then uses R/K MET which was rolled up to 15 " +
+                    "and extrapolated to 25 points\n" +
+                    "Transcribed for use by GNUbg by Michael Petch <mpetch@capp-sysware.com>\n" +
+                    "Copying and distribution of this file, with or without modification, are permitted in any medium " +
+                    "without royalty provided the copyright notice and this notice are preserved. This file is offered " +
+                    "as-is, without any warranty.",
                 style = MaterialTheme.typography.bodySmall,
             )
             Spacer(Modifier.height(8.dp))
@@ -1820,8 +2079,10 @@ fun AboutScreen(
             Spacer(Modifier.height(16.dp))
             Text(
                 "Backgammon PlyGround is made by Bold Blot (boldblot.com, support@boldblot.com), free software under " +
-                    "the GNU Affero General Public License, version 3 or later; source code at " +
-                    "github.com/BoldBlot/backgammon-plyground_Desktop. Titles use the Archivo " +
+                    "the GNU Affero General Public License, version 3 or later, with an additional term under its " +
+                    "section 7(b): modified versions and works based on it must show \"Based on Backgammon PlyGround " +
+                    "by Bold Blot (boldblot.com)\" in their About screen or wherever their credits are shown. Source " +
+                    "code at github.com/BoldBlot/backgammon-plyground_Desktop. Titles use the Archivo " +
                     "typeface, copyright The Archivo Project Authors, under the SIL Open Font License 1.1 (included " +
                     "in the app as licenses/archivo-OFL.txt).",
                 style = MaterialTheme.typography.bodySmall,
@@ -1856,4 +2117,50 @@ private fun QuizAdaptiveLevel(app: PlyGroundApp, ratio: Float, what: String, uni
             "${errWithUnit(NewErrors.MIN_ERROR.toDouble(), unit)}. Library average now: " +
             (average?.let { errWithUnit(it.toDouble(), unit) } ?: "no errors yet") + " · level now: ${errWithUnit(now.toDouble(), unit)}.",
     )
+}
+
+/**
+ * Beside a depth picker: the time of one analysis at [depth] on this computer (best to worst reference position) from the speed
+ * test, or a tap to run it; and the average gap to the top search (T-Roller 288) on the real-match benchmark, in mEq.
+ */
+@Composable
+private fun DepthEstimateBox(app: PlyGroundApp, s: Settings, depth: com.boldblot.backgammonplyground.core.Depth, cube: Boolean, match: Boolean) {
+    val t = estimateTime(s, depth, cube, match)
+    val gap = com.boldblot.backgammonplyground.core.DepthAccuracy.gap(depth, cube)
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var timing by androidx.compose.runtime.remember(depth.code, cube, match) { androidx.compose.runtime.mutableStateOf(false) }
+    var failed by androidx.compose.runtime.remember(depth.code, cube, match) { androidx.compose.runtime.mutableStateOf(false) }
+    // A tap times this level alone (the three reference positions) and keeps the result.
+    androidx.compose.material3.Surface(
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceVariant,
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable(enabled = !timing) {
+            timing = true; failed = false
+            scope.launch {
+                try { timeDepth(app, depth, cube, match) }
+                catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (e: Exception) { failed = true; AppLog.error("Speed test, one level failed", e) }
+                finally { timing = false }
+            }
+        },
+    ) {
+        Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+            Text(
+                when {
+                    timing -> "Timing this level on this computer…"
+                    failed -> "The timing failed: tap to try again"
+                    t != null && !t.estimated -> "${formatMs(t.bestMs)} – ${formatMs(t.worstMs)} per analysis on this computer (tap to time again)"
+                    t != null -> "≈ ${formatMs(t.bestMs)} – ${formatMs(t.worstMs)} per analysis (estimated): tap to time this level"
+                    else -> "Time per analysis: tap to time this level"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = if (t == null || t.estimated) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            )
+            if (timing) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 2.dp))
+            if (gap != null) Text(
+                if (gap.mEq < 0.005) "The top search (benchmark of real-match positions)"
+                else (if (gap.estimated) "≈ " else "") + "+%.2f mEq per decision against the top search (T-Roller 288) on hard real-match positions".format(java.util.Locale.US, gap.mEq),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
 }

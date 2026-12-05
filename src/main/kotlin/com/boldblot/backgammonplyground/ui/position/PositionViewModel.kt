@@ -181,6 +181,8 @@ class PositionViewModel(val app: PlyGroundApp) : ViewModel() {
 
     fun setBrush(p: Int) = _state.update { it.copy(brush = p) }
 
+    fun setOppositeSwipe(on: Boolean) { viewModelScope.launch { app.settings.update { it.copy(oppositeSwipe = on) } } }
+
     /**
      * A tap on a point (human orientation) at checker [slot]: sets the brush player's checkers
      * there to slot + 1, removes the top checker when it is tapped, adds one when the fifth
@@ -209,7 +211,9 @@ class PositionViewModel(val app: PlyGroundApp) : ViewModel() {
      * A drag along point [target] (human orientation): adds ([delta] > 0) or removes checkers of the
      * side already there, or of the brush player on an empty point.
      */
-    fun swipePoint(target: Int, delta: Int) = edit("point $target") { st ->
+    fun swipePoint(swiped: Int, swipe: Int) = edit("point $swiped") { st ->
+        // Opposite swipe (Analyze Position's option): the point across the board changes, in the reverse direction.
+        val (target, delta) = com.boldblot.backgammonplyground.core.OppositeSwipe.of(swiped, swipe, st.settings.oppositeSwipe)
         val mine = st.board.count(Player.HUMAN, target)
         val theirs = st.board.count(Player.CPU, 23 - target)
         val p = when { mine > 0 -> Player.HUMAN; theirs > 0 -> Player.CPU; else -> st.brush }
@@ -273,7 +277,8 @@ class PositionViewModel(val app: PlyGroundApp) : ViewModel() {
         st.copy(cube = if (value <= 1) CubeState() else CubeState(value, if (owner == -1) Player.HUMAN else owner))
     }
 
-    fun select(i: Int) = _state.update { it.copy(selected = i) }
+    /** A tap on the play shown closes its details (-1: none open; the board keeps the best play's arrows). */
+    fun select(i: Int) = _state.update { it.copy(selected = if (it.selected == i) -1 else i) }
 
     /**
      * Loads a position from an XGID or a GNU Backgammon ID ([PositionIds]); returns why it could
@@ -298,13 +303,16 @@ class PositionViewModel(val app: PlyGroundApp) : ViewModel() {
      * A position another app sent (an XGID): set up as an import, out of "Your play". One that cannot be read
      * leaves an empty board and says why.
      */
-    fun openSent(text: String) {
+    fun openSent(text: String, played: Move? = null) {
         _state.update { it.copy(playMode = false) }
         val error = if (text.isBlank()) "No position came with the request." else import(text.trim())
         if (error != null) {
             clear()
             _state.update { it.copy(message = "The position sent could not be read: $error") }
+            return
         }
+        // A set position's move played: the decision, so the analysis shows its error.
+        if (played != null && _state.value.hasDice) _state.update { it.copy(playMode = true, play = played, steps = played.steps, message = "Played: ${com.boldblot.backgammonplyground.core.MoveNotation.format(it.board, it.onRoll, played)}") }
     }
 
     /** The position as an XGID or a GNU ID ("PositionID:MatchID"), for XG or gnubg. */
@@ -329,6 +337,36 @@ class PositionViewModel(val app: PlyGroundApp) : ViewModel() {
         )
         // With a double on offer the player answering it decides (at the bottom); otherwise the player on roll.
         return StudyPosition(StudyPosition.turned(s, if (st.isOffered) Player.other(st.onRoll) else st.onRoll), doubled = st.isOffered, beavers = false)
+    }
+
+    /**
+     * Opens a deep dive of the position (analyzed first), following the play selected in the list or the best cube
+     * action, at the engine and depths of this analysis.
+     */
+    fun deepDive() {
+        val st = _state.value
+        val p = study() ?: run { _state.update { it.copy(message = st.problem) }; return }
+        val e = st.cubeEval
+        val tracked: com.boldblot.backgammonplyground.core.DeepDive.Tracked? = when {
+            st.checker != null -> st.checker.candidates.getOrNull(st.selected.coerceAtLeast(0))?.move?.takeIf { !it.isEmpty }
+                ?.let { com.boldblot.backgammonplyground.core.DeepDive.Tracked.Play(it) }
+            e != null -> com.boldblot.backgammonplyground.core.DeepDive.Tracked.Cube(
+                when {
+                    st.isOffered -> if (e.doubleTake <= e.doublePass) com.boldblot.backgammonplyground.core.DecisionKind.TAKE else com.boldblot.backgammonplyground.core.DecisionKind.PASS
+                    e.shouldDouble -> com.boldblot.backgammonplyground.core.DecisionKind.DOUBLE
+                    else -> com.boldblot.backgammonplyground.core.DecisionKind.NO_DOUBLE
+                },
+            )
+            else -> null
+        }
+        if (tracked == null) {
+            _state.update { it.copy(message = if (st.checker != null) "There is no play to follow with this roll." else "Analyze the position first: the deep dive follows the play you pick in the list.") }
+            return
+        }
+        app.pendingDeepDive.value = com.boldblot.backgammonplyground.ui.deepdive.DeepDiveRequest(
+            p, tracked, candidates = st.checker?.candidates?.map { it.move }.orEmpty(), engine = st.engine, checker = st.checkerDepth, cube = st.cubeDepth,
+            analysis = com.boldblot.backgammonplyground.core.PositionAnalysis(checker = st.checker, cube = st.cubeEval),
+        )
     }
 
     /** Switches between setting the position up and entering the decision ("Your play"). */
@@ -414,6 +452,24 @@ class PositionViewModel(val app: PlyGroundApp) : ViewModel() {
     fun setLevel(checker: Depth, cube: Depth) = _state.update { it.copy(level = checker to cube) }
 
     /** Analyzes the position; returns the analysis job (null when it cannot start). */
+    /** A long press on play [i] of the analysis: that play searched to the analysis's full depth. */
+    fun deepen(i: Int) {
+        val st = _state.value
+        val ch = st.checker ?: return
+        val c = ch.candidates.getOrNull(i) ?: return
+        if (st.analyzing || !st.hasDice) return
+        if (c.plies == ch.candidates.first().plies) { _state.update { it.copy(message = "That play is already searched to full depth.") }; return }
+        _state.update { it.copy(analyzing = true, message = null) }
+        viewModelScope.launch {
+            val r = runCatching {
+                com.boldblot.backgammonplyground.ui.positions.deepenMove(app, st.engine, st.board, st.onRoll, st.ctx(), Dice(st.dice[0]!!, st.dice[1]!!), ch, c.move, st.cubeDepth.code)
+            }
+            _state.update { s ->
+                r.fold({ a -> s.copy(analyzing = false, checker = a) }, { e -> s.copy(analyzing = false, message = "Analysis failed: ${e.message}") })
+            }
+        }
+    }
+
     fun analyze(): Job? {
         val st = _state.value
         if (st.analyzing) return null

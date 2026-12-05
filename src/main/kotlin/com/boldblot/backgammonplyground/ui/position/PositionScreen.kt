@@ -43,6 +43,10 @@ import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Remove
@@ -52,6 +56,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -143,6 +148,7 @@ private fun PositionCommands(vm: PositionViewModel, st: PositionState, capture: 
     RegisterCommand(Cmd.COPY_GNU_ID) { com.boldblot.backgammonplyground.ui.review.PositionShare.text(vm.exportId(xgid = false)) }
     RegisterCommand(Cmd.IMPORT_XGID) { importing = true }
     RegisterCommand(Cmd.SAVE_POSITION, enabled = st.problem == null) { saving = vm.study() }
+    RegisterCommand(Cmd.DEEP_DIVE, enabled = st.problem == null) { vm.deepDive() }
     // Analyze now is the screen's Best moves (or Cube decision); Stop ends a long search, marked incomplete.
     RegisterCommand(Cmd.ANALYZE_NOW, enabled = !st.analyzing && st.problem == null) { vm.analyze() }
     val engine = com.boldblot.backgammonplyground.LocalApp.current?.engine
@@ -234,9 +240,12 @@ private fun EditorBoard(st: PositionState, vm: PositionViewModel, colors: BoardC
     // "Your play" while a play is being entered: the board takes moves of the player on roll, not edits.
     val entering = st.playMode && st.hasDice && st.play == null
     val board = st.shownBoard
+    // The cube decision is made on the board (chips over it); the panel only says so.
+    Box(modifier) {
     BoardView(
-        board = board, modifier = modifier, colors = colors, mirrored = st.settings.mirrorBoard,
+        board = board, modifier = Modifier.fillMaxSize(), colors = colors, mirrored = st.settings.mirrorBoard,
         dice = if (st.hasDice) listOf(DiceView(st.onRoll, listOf(st.dice[0]!!, st.dice[1]!!).sortedDescending())) else emptyList(),
+        onRoll = st.onRoll,
         cube = if (st.isCrawford) com.boldblot.backgammonplyground.core.CubeState() else st.cube,
         cubeOffered = st.isOffered,
         pips = listOf(board.pipCount(Player.HUMAN), board.pipCount(Player.CPU)),
@@ -244,10 +253,31 @@ private fun EditorBoard(st: PositionState, vm: PositionViewModel, colors: BoardC
         movable = if (entering) st.entry?.movable(st.steps).orEmpty() else emptySet(),
         onTap = if (entering) vm::tapPlay else null,
         onDrag = if (entering) vm::dragPlay else null,
+        onRightClick = if (entering) vm::undoPlayStep else null,
         dragPlayer = st.onRoll,
         onEditTap = if (st.playMode) null else { target, slot, barPlayer -> if (target == BAR) vm.tapBar(barPlayer, slot) else vm.tapPoint(target, slot) },
         onEditSwipe = if (st.playMode) null else { target, delta, barPlayer -> if (target == BAR) vm.swipeBar(barPlayer, delta) else vm.swipePoint(target, delta) },
     )
+    if (st.playMode && st.entry == null) CubeChips(st, vm, Modifier.align(Alignment.Center))
+    }
+}
+
+/** The cube decision as chips over the board: No double / Double, or Take / Pass when the cube is offered. */
+@Composable
+private fun CubeChips(st: PositionState, vm: PositionViewModel, modifier: Modifier) {
+    val choices = when {
+        st.isOffered -> listOf(com.boldblot.backgammonplyground.core.CubeChoice.TAKE, com.boldblot.backgammonplyground.core.CubeChoice.PASS)
+        st.canDouble -> listOf(com.boldblot.backgammonplyground.core.CubeChoice.NO_DOUBLE, com.boldblot.backgammonplyground.core.CubeChoice.DOUBLE)
+        else -> return
+    }
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        choices.forEach { c ->
+            FilterChip(
+                selected = st.cubeChoice == c, onClick = { vm.setCubeChoice(if (st.cubeChoice == c) null else c) }, label = { Text(c.label) },
+                colors = FilterChipDefaults.filterChipColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)),
+            )
+        }
+    }
 }
 
 @Composable
@@ -325,23 +355,12 @@ private fun DecisionRow(st: PositionState, vm: PositionViewModel) {
                 style = hint, color = grey,
             )
         } else {
-            val choices = when {
-                st.isOffered -> listOf(com.boldblot.backgammonplyground.core.CubeChoice.TAKE, com.boldblot.backgammonplyground.core.CubeChoice.PASS)
-                st.canDouble -> listOf(
-                    com.boldblot.backgammonplyground.core.CubeChoice.NO_DOUBLE, com.boldblot.backgammonplyground.core.CubeChoice.DOUBLE_TAKE,
-                    com.boldblot.backgammonplyground.core.CubeChoice.DOUBLE_PASS,
-                )
-                else -> emptyList()
-            }
             Text("$who cube decision", style = MaterialTheme.typography.labelLarge)
-            if (choices.isEmpty()) {
+            val canChoose = st.isOffered || st.canDouble
+            if (!canChoose) {
                 Text("The player on roll can't double here.", style = hint, color = grey)
             } else {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    choices.forEach { c ->
-                        FilterChip(selected = st.cubeChoice == c, onClick = { vm.setCubeChoice(if (st.cubeChoice == c) null else c) }, label = { Text(c.label) })
-                    }
-                }
+                Text("Choose on the board" + if (st.isOffered) ": take or pass." else ": No double or Double.", style = hint, color = grey)
                 st.cubeEval?.let { ev -> st.cubeChoice?.let { c ->
                     val err = c.error(ev)
                     val sev = XgRules.severity(err * factor)
@@ -451,11 +470,27 @@ private fun Controls(st: PositionState, vm: PositionViewModel) {
                 }
             }
         }
-        Labelled("Analysis") {
-            AnalysisLevelPicker(
-                engine = st.engine, onEngine = vm::setEngine,
-                checker = st.checkerDepth, cube = st.cubeDepth, onChange = vm::setLevel, match = st.matchLength > 0,
+        // The analysis settings sit behind a button; the line under it states what Analyze will run with.
+        var settingsOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+        Column {
+            TextButton(onClick = { settingsOpen = !settingsOpen }, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp)) {
+                Icon(Icons.Default.Tune, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Analysis settings")
+                Icon(if (settingsOpen) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, null, Modifier.size(18.dp))
+            }
+            Text(
+                if (st.hasDice) "${st.engine.label} · checker play ${st.checkerDepth.label()}" else "${st.engine.label} · cube ${st.cubeDepth.label(cube = true)}",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp),
             )
+            if (settingsOpen) {
+                Spacer(Modifier.height(4.dp))
+                AnalysisLevelPicker(
+                    engine = st.engine, onEngine = vm::setEngine,
+                    checker = st.checkerDepth, cube = st.cubeDepth, onChange = vm::setLevel, match = st.matchLength > 0,
+                )
+            }
         }
         Button(onClick = vm::analyze, enabled = !st.analyzing, modifier = Modifier.fillMaxWidth()) {
             if (st.analyzing) {
@@ -478,12 +513,13 @@ private fun Results(st: PositionState, vm: PositionViewModel, colors: BoardColor
         Text("$who on roll · ${listOf(st.dice[0]!!, st.dice[1]!!).sortedDescending().joinToString("")}", style = MaterialTheme.typography.titleSmall)
         CandidateList(
             board = st.board, player = st.onRoll, analysis = a, factor = factor, highlightIndex = st.playIndex, playedLabel = "decision",
-            maxRows = 10, selectedIndex = st.selected, detailed = true,
+            maxRows = 10, selectedIndex = st.selected.takeIf { it >= 0 }, detailed = true,
             moverColor = if (st.onRoll == Player.HUMAN) colors.human else colors.cpu,
             opponentColor = if (st.onRoll == Player.HUMAN) colors.cpu else colors.human,
             moverRim = if (st.onRoll == Player.HUMAN) colors.humanRim else colors.cpuRim,
             opponentRim = if (st.onRoll == Player.HUMAN) colors.cpuRim else colors.humanRim,
             onSelect = { i, _ -> vm.select(i) },
+            onDeepen = { i, _ -> vm.deepen(i) },
         )
     }
     st.cubeEval?.let { e ->
@@ -545,9 +581,9 @@ private fun DiePicker(value: Int?, onPick: (Int?) -> Unit) {
 private fun MatchPicker(length: Int, onPick: (Int) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
-        OutlinedButton(onClick = { open = true }) { Text(if (length == 0) "Money game" else "$length-point match") }
+        OutlinedButton(onClick = { open = true }) { Text(if (length == 0) "Unlimited game" else "$length-point match") }
         DropdownMenu(open, onDismissRequest = { open = false }) {
-            DropdownMenuItem(text = { Text("Money game") }, onClick = { open = false; onPick(0) })
+            DropdownMenuItem(text = { Text("Unlimited game") }, onClick = { open = false; onPick(0) })
             for (n in 1..25) DropdownMenuItem(text = { Text("$n-point match") }, onClick = { open = false; onPick(n) })
         }
     }

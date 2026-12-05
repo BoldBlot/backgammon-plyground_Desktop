@@ -2,7 +2,67 @@
 
 The bracket is the Android version this one was last brought up to date with.
 
-## 0.3.0 (A0.9.0) — not released yet
+## 0.4.1 (A0.10.2) — 2026-12-05
+
+Brought up to date with Android 0.10.2 (builds 121 to 124; Android 0.9.40 to 0.10.2), and the tester's requests of 5 December.
+
+From Android 0.9.40 to 0.10.2:
+
+- **PureTD is now the only engine:** GNU Backgammon and Open Sage were removed (code, data and settings), as the PureTD licence
+  requires. A match in progress against either carries on against PureTD; past matches keep their opponent's name, and analyses
+  they made stay as they are. The JNI libraries export only their JNI entry points.
+- **Races in games:** once contact is broken, checker plays are no longer played out (T-Roller); "Races" in Preferences, Analysis
+  sets the deepest search (4-ply by default, 3, 2 or 1-ply) for the computer's play and the analysis during a game.
+- **My positions → Export** writes a text file with one XGID per line (positions only, no analysis or notes). Files exported before
+  still import.
+- **Analyze Position:** the analysis settings fold behind an "Analysis settings" button, with the current setting shown beneath.
+- **Deep dive:** a second click on the selected version's row folds its details.
+- Luck ratings in the game summary: Very lucky, Lucky, Average, Unlucky, Very unlucky.
+- About: the PureTD version, and the Kazaross XG2 match equity table's notice in full.
+- PureTD's move generator updated to Alex Strehl's current release (no change in play; the GPU check runs once again).
+- The board designer's preview shows the highlight colour; the board preview's checkers each have their own pattern.
+
+Desktop only (the tester's requests):
+
+- **Right click** on the board takes back the last checker moved, as in eXtreme Gammon: in a game, in Analyze Position's
+  Your decision, and in the quiz.
+- **Edit → Copy position (Ctrl+C)** copies the position as eXtreme Gammon does: the XGID, the score, the board in text, the pip
+  counts, the cube and who is on roll, then the plays or cube actions shown, with their chances. Ctrl+Shift+C still copies the
+  XGID alone. Also in the Deep dive's menu.
+- **Who is on roll:** where a position has no dice (a cube decision), two faded blank dice stand where the player on roll's dice
+  would be: Analyze Position, My positions and their lists, the review, New errors and the Deep dive.
+
+Not taken over: removing GNU Backgammon's and Open Sage's files from the data folder (the desktop never put them there).
+
+## 0.4.0 (A0.9.39) — 2026-12-02
+
+Brought up to date with Android 0.9.39 (builds 82 to 120; Android 0.9.1 to 0.9.39).
+
+From Android 0.9.1 to 0.9.39:
+
+- **Deep dive** (new): one position analyzed in versions that differ in one thing (a checker, several checkers, the score, the cube; two changes at once, with a grid), following up to four plays or cube actions in their colours through them. Opens from Analyze Position (Analyze, Deep dive…), a review, New errors, My positions, the quiz and a set; the chart, the grid, the version's details and an initial pass (1-ply by default) that shows the whole chart early; cube decisions in the Full, Double / No double or Take / Pass views. Save to set keeps the whole deep dive, and the set's Deep dive button opens it again. Share saves the chart or the grid as one picture.
+- **Searches:** Standard, Pruned and Fast depths (Fast is the default of a new installation); T-Roller (Truncated Roller) replaces the X/YY/Z searches in matches: checker play at 4-ply fast, then short played-out games for the closest plays; cube decisions at 3-ply, then games when close. In match play every position after a play is valued with the cube inside the search (about a third less loss per decision at 3- and 4-ply). A game won whatever is played at double match point no longer waits for a deeper search. "Slow analysis modes" in Advanced engine settings (off) hides 2-ply and deeper Standard and Pruned. Every saved analysis was marked obsolete once.
+- **GPU games** (experimental, Advanced engine settings): T-Roller's games can run the network on the graphics processor through Vulkan, with the processor's values bit for bit, after a GPU check on this computer (it refuses a setting that is not exact and faster than the processor). GPU load limit, the GPU for the background analysis, threads during a game. Built where libvulkan is installed (`libvkgames`); without it the games stay on the processor.
+- **Game quiz:** a quiz on the decisions of a saved match (close decisions, errors made in the game, any; whose; cube or not; how many); Quiz this match in a match's menu, the review and the summaries; Review the opponent's moves and Analyze match. **Quiz a friend:** nothing is written to the positions. Leaving a quiz under way asks first.
+- **Quiz:** statistics (right rate, streak, average error, checker against cube, match against money, rolling average, hardest folders and labels; Statistics window, Quiz switch); Analyze again what is below the standard and an own quiz standard (Preferences, Quiz); Analyze ahead and My answer goes first; neutral and trend chips; your earlier answers listed.
+- **Match Library:** a filter and a favourite star; **Sets** (a switch at the top): a series of positions imported together (pasted or from a text file), each opened like a folder's position, analyzed in the background, with their own quiz.
+- **Lists and positions:** New errors, New Marked, Learned and a folder's positions as one layout with the side column, played / best line, Undo on delete, Previous and Next through the list; a position opens as New errors does, with Modify position (a new position in Analyze Position from this one).
+- **Review:** Arrows / Board and Before / After buttons above every list of plays; chances (win, gammon, backgammon) always under plays and in the cube table; luck markers (a horseshoe for a lucky roll, 💩 for an unlucky one); long press (here: right click on a play's row) searches a play to full depth.
+- **Analyze Position:** the cube decision is made with chips on the board (No double / Double, Take / Pass).
+- **Speed test:** rewritten (six reference positions from real matches, steps one level at a time, a custom test), budget chips, and the time per analysis beside each depth in Preferences, Analysis.
+- **Data and help:** Being analyzed now (every search named, each with Stop).
+- **Pictures:** chances under the plays, depth groups, Light or Dark (Preferences, Display, Shared pictures). "Money" is now "unlimited" in games and labels.
+- **Licence:** an additional term under section 7(b) of the AGPL: modified versions must show "Based on Backgammon PlyGround by Bold Blot (boldblot.com)" in their About or credits.
+
+Desktop only:
+
+- The Deep dive, a set and a game quiz open on the main board like Analyze Position; share saves a picture to a file. The lists in My positions follow Android's layout (click opens; right click or a long press selects).
+- The speed test never pauses for a warm computer (there is no thermal reading); the GPU check is tied to this CPU and the GPU code.
+- Databases of 0.3.0 and earlier migrate in one step (version 8 to 13).
+
+Not taken over: Android's intents (another app sending a set or a position), Opposite swipe (touch only), the thermal pause, and the portrait layouts.
+
+## 0.3.0 (A0.9.0) — 2026-11-15
 
 Brought up to date with Android 0.9.0 (builds 72 to 81), and the second round of comments. Includes 0.2.1, which was not released.
 

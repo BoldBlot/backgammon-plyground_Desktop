@@ -33,7 +33,7 @@ val AppJson = Json {
     encodeDefaults = true
 }
 
-enum class MatchTypeFilter(val label: String) { ALL("All"), MATCHES("Matches"), MONEY("Money") }
+enum class MatchTypeFilter(val label: String) { ALL("All"), MATCHES("Matches"), MONEY("Unlimited") }
 
 enum class PeriodFilter(val label: String, val days: Int?) {
     ALL("All time", null), DAYS_30("30 days", 30), DAYS_7("7 days", 7)
@@ -107,6 +107,9 @@ class Repository(private val db: AppDatabase) {
     /** Called with each blunder newly added to the list (linked folders that add new blunders at once). */
     var onNewBlunder: (suspend (SavedBlunder) -> Unit)? = null
 
+    /** Settings → My positions: marked decisions go through the automatic filing once analyzed. */
+    var fileMarked: (suspend () -> Boolean)? = null
+
     suspend fun createMatch(rules: MatchRules, level: CpuLevel, mistakes: MistakeRate?, engine: EngineKind = EngineKind.PURETD): Long = dao.insertMatch(
         MatchEntity(
             startedAt = System.currentTimeMillis(), length = rules.length, cpuLevel = Opponent.key(level, mistakes, engine),
@@ -134,6 +137,11 @@ class Repository(private val db: AppDatabase) {
 
     suspend fun loadCurrent(): MatchState? = dao.current()?.let {
         runCatching { AppJson.decodeFromString<MatchState>(it.json) }.getOrNull()
+    }?.let { m ->
+        // A match against an engine no longer in the app (0.10.0) carries on against PureTD.
+        if (!m.engine.retired) m
+        else m.also { com.boldblot.backgammonplyground.AppLog.i("Match in progress against ${m.engine.label}: continues against PureTD") }
+            .copy(engine = m.engine.current)
     }
 
     suspend fun clearCurrent() = dao.clearCurrent()
@@ -196,7 +204,7 @@ class Repository(private val db: AppDatabase) {
     suspend fun matchOver(id: Long): Boolean = dao.match(id)?.let { it.status != MatchStatus.IN_PROGRESS } ?: true
 
     /** The errors of match [matchId] waiting in New errors (the human's). */
-    suspend fun blundersOf(matchId: Long): List<SavedBlunder> = dao.blundersOfMatch(matchId).filter { !it.opponent && !it.marked }.mapNotNull { e ->
+    suspend fun blundersOf(matchId: Long, marked: Boolean = false): List<SavedBlunder> = dao.blundersOfMatch(matchId).filter { !it.opponent && (marked || !it.marked) }.mapNotNull { e ->
         runCatching { SavedBlunder(e, AppJson.decodeFromString<DecisionRecord>(e.record)) }.getOrNull()
     }
 
@@ -317,6 +325,9 @@ class Repository(private val db: AppDatabase) {
         recomputeRatings()
     }
 
+    /** The star on match [id] in the Match Library. */
+    suspend fun setFavourite(id: Long, favourite: Boolean) = dao.setFavourite(id, favourite)
+
     /** Counts match [id] in the statistics and rating, or leaves it out. */
     suspend fun setInStats(id: Long, inStats: Boolean) {
         dao.setInStats(id, inStats)
@@ -343,6 +354,19 @@ class Repository(private val db: AppDatabase) {
     }
 
     suspend fun clearBlunders() = dao.deleteAllBlunders()
+
+    /** Marks the analyses of New errors and New Marked obsolete (not those read from other programs' files); returns how many changed. */
+    suspend fun markBlundersObsolete(): Int {
+        var n = 0
+        for (e in dao.blunders(false) + dao.blunders(true)) {
+            val d = runCatching { AppJson.decodeFromString<DecisionRecord>(e.record) }.getOrNull() ?: continue
+            val marked = d.copy(checker = d.checker?.markedObsolete(), cubeEval = d.cubeEval?.markedObsolete())
+            if (marked == d) continue
+            dao.updateBlunder(e.copy(record = AppJson.encodeToString(marked)))
+            n++
+        }
+        return n
+    }
 
     // ---- blunder list ----------------------------------------------------------------
 
@@ -386,7 +410,11 @@ class Repository(private val db: AppDatabase) {
         val rec = d.turned()
         // Marked: it waits in New Marked whatever it cost, now with its analysis.
         dao.blunderAt(matchId, gameNumber, index)?.takeIf { it.marked }?.let { e ->
-            rec.error?.let { dao.setMarkedBlunder(e.id, it * XgRules.errorFactor(matchLength), AppJson.encodeToString(rec)) }
+            val err = rec.error ?: return
+            val record = AppJson.encodeToString(rec)
+            dao.setMarkedBlunder(e.id, err * XgRules.errorFactor(matchLength), record)
+            // With "Include marked positions" the automatic filing sees it now it is analyzed (filed: it leaves New Marked).
+            if (fileMarked?.invoke() == true) onNewBlunder?.invoke(SavedBlunder(e.copy(error = err * XgRules.errorFactor(matchLength), record = record), rec))
             return
         }
         val error = (rec.error ?: return) * XgRules.errorFactor(matchLength)
@@ -487,7 +515,7 @@ class Repository(private val db: AppDatabase) {
     suspend fun blunders(sort: BlunderSort, filter: Set<String> = emptySet(), marked: Boolean = false): List<SavedBlunder> {
         val list = dao.blunders(marked).mapNotNull { e ->
             runCatching { SavedBlunder(e, AppJson.decodeFromString<DecisionRecord>(e.record)) }.getOrNull()
-        }.filter { filter.isEmpty() || Labels.matches(it.labels, filter) }
+        }.filter { filter.isEmpty() || Labels.matches(it.labels, filter) }.let { if (marked) notInLibrary(it) else it }
         return when (sort) {
             BlunderSort.NEWEST -> list
             BlunderSort.BIGGEST -> list.sortedByDescending { it.entity.error }
@@ -520,7 +548,21 @@ class Repository(private val db: AppDatabase) {
     suspend fun blunderCount(): Int = dao.blunderCount()
 
     /** How many marked positions wait in New Marked. */
-    suspend fun markedCount(): Int = dao.blunderCount(marked = true)
+    suspend fun markedCount(): Int = notInLibrary(
+        dao.blunders(marked = true).mapNotNull { e -> runCatching { SavedBlunder(e, AppJson.decodeFromString<DecisionRecord>(e.record)) }.getOrNull() },
+    ).size
+
+    /** The marked decisions whose position is not in My positions yet: one a rule or a folder filed there has no business in New Marked. */
+    private suspend fun notInLibrary(marked: List<SavedBlunder>): List<SavedBlunder> {
+        if (marked.isEmpty()) return marked
+        val keys = db.positions().all().mapTo(HashSet()) { it.xgid to it.doubled }
+        val jacoby = HashMap<Long, Boolean>()
+        return marked.filter { b ->
+            val j = jacoby.getOrPut(b.entity.matchId) { dao.match(b.entity.matchId)?.jacoby ?: false }
+            val p = com.boldblot.backgammonplyground.core.StudyPosition.of(b.decision, b.entity.matchLength, j)
+            p == null || (p.xgid to p.doubled) !in keys
+        }
+    }
 
     /** Puts back a removed blunder (undo). */
     suspend fun restoreBlunder(e: BlunderEntity) {

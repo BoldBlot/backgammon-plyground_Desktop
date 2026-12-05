@@ -1,3 +1,5 @@
+import java.security.MessageDigest
+
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 
 plugins {
@@ -24,12 +26,36 @@ ksp {
     arg("room.generateKotlin", "true")
 }
 
+/**
+ * A fingerprint of the code the GPU games depend on (the shaders and Vulkan code, PureTD's C engine, the games search), as on
+ * Android: a passing GPU check stays valid until it changes, across app updates.
+ */
+val gpuCode: String = run {
+    val root = projectDir
+    val src = "src/main/kotlin/com/boldblot/backgammonplyground/engine"
+    val files = listOf("engine/vkgames", "engine/puretd").flatMap { d ->
+        File(root, d).walkTopDown().filter { f -> f.isFile && "/out/" !in f.path && !f.name.endsWith(".md") && f.name != ".gitignore" }.toList()
+    } + listOf("GpuGames.kt", "VkGamesNative.kt", "GamesSearch.kt").map { File(root, "$src/$it") }
+    val md = MessageDigest.getInstance("SHA-256")
+    files.sortedBy { it.relativeTo(root).invariantSeparatorsPath }.forEach { f ->
+        md.update(f.relativeTo(root).invariantSeparatorsPath.toByteArray()); md.update(f.readBytes())
+    }
+    md.digest().take(6).joinToString("") { "%02x".format(it) }
+}
+
+/** PureTD's version, as engine/puretd/PURETD_VERSION records it: "<commit> <date>" → "<short commit> (<date>)". */
+val puretdVersion: String = file("engine/puretd/PURETD_VERSION").readText().trim().split(Regex("\\s+")).let { p ->
+    p[0].take(7) + (p.getOrNull(1)?.let { " ($it)" } ?: "")
+}
+
 // Generates BuildConfig in the app's package, so code copied from Android compiles unchanged.
 val generateBuildConfig = tasks.register("generateBuildConfig") {
     val outDir = layout.buildDirectory.dir("generated/buildconfig")
     val version = "$desktopVersion (A$androidBase)"
     inputs.property("version", version)
     inputs.property("commit", androidCommit)
+    inputs.property("gpuCode", gpuCode)
+    inputs.property("puretd", puretdVersion)
     outputs.dir(outDir)
     doLast {
         val f = outDir.get().asFile.resolve("com/boldblot/backgammonplyground/BuildConfig.kt")
@@ -44,6 +70,8 @@ val generateBuildConfig = tasks.register("generateBuildConfig") {
                 const val BUILD_LABEL = "A$androidBase"
                 const val ANDROID_COMMIT = "$androidCommit"
                 const val DEBUG = false
+                const val GPU_CODE = "$gpuCode"
+                const val PURETD_VERSION = "$puretdVersion"
             }
             """.trimIndent() + "\n"
         )
@@ -93,6 +121,8 @@ val stageAppResources = tasks.register<Sync>("stageAppResources") {
     from("engine-data") { into("common/engine-data") }
     engineLevels.forEachIndexed { i, level ->
         from(layout.buildDirectory.file("engine/$level/libbgjni-$level.so")) { into("linux-x64/native") }
+        // The GPU games' library: only where libvulkan was found at build time (engine/CMakeLists.txt).
+        from(layout.buildDirectory.file("engine/$level/libvkgames-$level.so")) { into("linux-x64/native") }
     }
     dependsOn(engineBuildTasks)
 }
@@ -132,6 +162,8 @@ tasks.test {
     useJUnit()
     // Engine-backed tests run against a host build of the JNI library (-PbgHostLib=...); skipped without it.
     providers.gradleProperty("bgHostLib").orNull?.let { systemProperty("bg.hostlib", it) }
+    // The GPU parity tests (T-Roller on the GPU equals the CPU bit for bit): only when asked, with -PbgGpuTests=true.
+    providers.gradleProperty("bgGpuTests").orNull?.let { systemProperty("bg.gputests", it) }
     systemProperty("bg.datadir", file("engine-data/puretd").absolutePath)
     providers.gradleProperty("bgCalibrateGames").orNull?.let { systemProperty("bg.calibrate.games", it) }
     providers.gradleProperty("bgCalibrateSet").orNull?.let { systemProperty("bg.calibrate.set", it) }

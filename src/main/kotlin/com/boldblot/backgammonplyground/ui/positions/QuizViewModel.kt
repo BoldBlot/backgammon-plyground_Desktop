@@ -31,6 +31,7 @@ import com.boldblot.backgammonplyground.core.Depth
 import com.boldblot.backgammonplyground.core.EngineKind
 import com.boldblot.backgammonplyground.data.SavedPosition
 import com.boldblot.backgammonplyground.data.Settings
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -82,9 +83,14 @@ data class QuizResult(
     /** Doubled with the follow-up question: the player's "the double was right", and the engine's. */
     val doubleClaim: Boolean? = null,
     val doubleRight: Boolean? = null,
+    /** After "Analyze again": the saved answer is an error by the new analysis, and the card asks what to do with it. */
+    val savedNote: SavedAnswerNote? = null,
 ) {
     val verdict: QuizVerdict get() = if (right) QuizVerdict.RIGHT else if (neutral) QuizVerdict.NEUTRAL else QuizVerdict.WRONG
 }
+
+/** The player's saved answer ([text]) that the analysis now calls an error of [error] (plain equity). */
+data class SavedAnswerNote(val text: String, val error: Float)
 
 /** A card answered this round, for the arrows back through the quiz and the list at its end. */
 data class QuizCard(val position: SavedPosition, val result: QuizResult)
@@ -107,6 +113,8 @@ data class QuizState(
     val busy: Boolean = false,
     /** "Analyze again" on the result is running. */
     val reanalyzing: Boolean = false,
+    /** [busy] or [reanalyzing] for over a minute: the card offers Stop. */
+    val slow: Boolean = false,
     val result: QuizResult? = null,
     /** After an answer: the board with arrows, bare, or after a move; [candidate] is the play picked in the list. */
     val view: ReviewView = ReviewView.ARROWS,
@@ -131,12 +139,41 @@ data class QuizState(
     val viewing: Int? = null,
     /** Doubled, with the follow-up question: the take or pass given, waiting for "was the double right?". */
     val firstCube: DecisionKind? = null,
+    /** Quiz a friend: nothing is written to the positions, and no answer is kept for the statistics. */
+    val friend: Boolean = false,
+    /** A game quiz ([gameTitle]: its match): the cards are a match's decisions, not in My positions; nothing is saved. */
+    val detached: Boolean = false,
+    val gameTitle: String? = null,
+    /** A set quiz ([gameTitle]: the set's name): the cards are a set's positions (Match Library → Sets), not in My positions. */
+    val setQuiz: Boolean = false,
+    /** Game quiz: the cards that are the opponent's decisions, and how they are shown. */
+    val theirs: Set<Long> = emptySet(),
+    val theirView: TheirView = TheirView.COLOUR,
 ) {
+    /** Whether [sp] is shown as the opponent's decision, and how. */
+    fun viewOf(sp: SavedPosition): TheirView? = theirView.takeIf { sp.id in theirs }
+
     val current: SavedPosition? get() = queue.firstOrNull()
 }
 
-/** The My positions quiz: the positions [spec] picks (folders, labels, how many, order), answered on the board. */
-class QuizViewModel(val app: PlyGroundApp, private val spec: QuizSpec) : ViewModel() {
+/**
+ * The My positions quiz: the positions [spec] picks (folders, labels, how many, order), answered on the board.
+ * With [game] it is a game quiz instead: the decisions of a saved match, which are not in My positions.
+ */
+class QuizViewModel(
+    val app: PlyGroundApp, private val spec: QuizSpec, private val game: GameQuizSpec? = null,
+    /** A set quiz instead: the positions of a set, which keeps their analyses and last answers (not with Quiz a friend). */
+    private val set: com.boldblot.backgammonplyground.ui.sets.SetQuizSpec? = null,
+) : ViewModel() {
+
+    /** The cards are not in My positions (game quiz, set quiz): nothing about them is stored there. */
+    private val detached = game != null || set != null
+    /** Quiz a friend, in any of the quizzes. */
+    private val friend = game?.friend ?: set?.friend ?: spec.friend
+    /** The answers go to the positions' quiz counts, last answers and trends (not with Quiz a friend or a game quiz). */
+    private val keep = !spec.friend && !detached
+    private var theirs: Set<Long> = emptySet()
+    private var gameTitle: String? = null
 
     private val _state = MutableStateFlow(QuizState())
     val state: StateFlow<QuizState> = _state.asStateFlow()
@@ -152,7 +189,22 @@ class QuizViewModel(val app: PlyGroundApp, private val spec: QuizSpec) : ViewMod
     init {
         viewModelScope.launch {
             val s = app.settings.settings.first()
-            all = spec.pick(quizPositions(app, spec.folders), s)
+            if (set != null) {
+                val cards = app.sets.cards(set.setId)
+                // A number of positions: that many at random, or in the set's order from where the last quiz stopped.
+                all = when {
+                    set.count <= 0 || set.count >= cards.size -> if (set.shuffle) cards.shuffled() else cards
+                    set.shuffle -> cards.shuffled().take(set.count)
+                    else -> (cards.drop(set.start) + cards.take(set.start)).take(set.count)
+                }
+                gameTitle = app.sets.set(set.setId)?.name
+            } else if (game != null) {
+                // The priority and the limit pick the decisions once; "Repeat" asks the same ones.
+                gameQuizDecisions(app, game.matchId)?.let { (m, ds) ->
+                    val (cards, their) = gameQuizCards(m, com.boldblot.backgammonplyground.core.GameQuiz.pick(ds, game.rules))
+                    all = cards; theirs = their; gameTitle = matchTitle(m)
+                }
+            } else all = spec.pick(quizPositions(app, spec.folders), s)
             _state.update { it.copy(loading = false, settings = s) }
             start()
             // Settings opened from the quiz apply when it comes back (the round's cards stay as they are).
@@ -162,6 +214,28 @@ class QuizViewModel(val app: PlyGroundApp, private val spec: QuizSpec) : ViewMod
 
     /** The cards of the round asked last ([repeat] asks them again), and every card asked since the quiz opened ([another] leaves them out). */
     private var round: List<SavedPosition> = emptyList()
+
+    /** Counts the cards moved on from: a slow analysis of an earlier card must not touch the card shown now. */
+    private var cardToken = 0
+
+    /**
+     * Positions whose analysis is obsolete, or below the standard (Settings → Quiz): analyzed again while the card is shown, so the
+     * answer rarely waits. Each position is tried once a round, so a search that falls short cannot repeat.
+     */
+    private val refreshed = mutableMapOf<Long, kotlinx.coroutines.Deferred<PositionAnalysis?>>()
+
+    private fun staleAnalysis(sp: SavedPosition, s: Settings): Boolean =
+        (!detached || set != null) && sp.id !in refreshed && sp.analysis?.let { it.obsolete || s.quizReanalyze && belowStandard(sp.position, it, s) } == true
+
+    private fun refreshAnalysis(sp: SavedPosition, s: Settings) {
+        if (!staleAnalysis(sp, s)) return
+        AppLog.i("Quiz: position ${sp.id} is below the standard (${sp.analysis?.shownLabel}), analyzing it again")
+        refreshed[sp.id] = viewModelScope.async {
+            runCatching { kotlinx.coroutines.withContext(com.boldblot.backgammonplyground.engine.EngineLabel("Quiz: card ${sp.id} analyzed again")) { analyzeForQuiz(app, sp.position, s, keep = keepMoves(sp)) } }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; AppLog.error("Quiz: analyzing again failed", it) }
+                .getOrNull()
+        }
+    }
 
     /** A new round: the positions in [QuizSpec.order], at most [QuizSpec.limit] of them, none asked before when [fresh]. */
     fun start() = begin(fresh = false)
@@ -173,29 +247,184 @@ class QuizViewModel(val app: PlyGroundApp, private val spec: QuizSpec) : ViewMod
     fun repeat() = ask(round.filter { it.id !in gone })
 
     /** How many cards "Another" would ask (0 = none left, or the quiz asks them all). */
-    fun anotherCount(): Int = if (spec.limit <= 0) 0 else minOf(spec.limit, all.count { it.id !in gone && it.id !in seen })
+    fun anotherCount(): Int = if (spec.limit <= 0 || detached) 0 else minOf(spec.limit, all.count { it.id !in gone && it.id !in seen })
 
     private fun begin(fresh: Boolean) {
         val left = all.filter { it.id !in gone && !(fresh && it.id in seen) }
-        val ordered = spec.order.sort(left)
-        round = if (spec.limit > 0) ordered.take(spec.limit) else ordered
+        // A game quiz's cards come picked and in order.
+        val ordered = if (detached) left else spec.order.sort(left)
+        round = if (spec.limit > 0 && !detached) ordered.take(spec.limit) else ordered
         ask(round)
     }
 
     private fun ask(picked: List<SavedPosition>) {
         seen += picked.map { it.id }
         // Turned over, a double becomes the doubler's full decision (the player's own answer is about the take).
-        val turn = _state.value.settings.quizTheirCube == QuizTheirCube.FLIP
+        val turn = _state.value.settings.quizTheirCube == QuizTheirCube.FLIP && !detached
         val list = picked.map { old ->
             val sp = latest[old.id]?.let { l -> old.copy(entity = l.entity, lastAnswer = l.lastAnswer, labels = l.labels) } ?: old
             if (turn && sp.position.doubled) sp.copy(position = turnedToDoubler(sp.position), answer = null, played = null) else sp
         }
-        _state.update { QuizState(loading = false, settings = it.settings, queue = list, total = list.size, finished = list.isEmpty()) }
+        _state.update {
+            QuizState(
+                loading = false, settings = it.settings, queue = list, total = list.size, finished = list.isEmpty(),
+                friend = friend, detached = detached, setQuiz = set != null, gameTitle = gameTitle, theirs = theirs, theirView = game?.theirView ?: TheirView.COLOUR,
+            )
+        }
         show()
+    }
+
+    // ---- look-ahead: the next cards analyzed while this one is answered ---------------------
+
+    /** An answer is being judged: the look-ahead starts no new card meanwhile. */
+    private val judging = kotlinx.coroutines.flow.MutableStateFlow(false)
+    private val aheadQueue = ArrayDeque<Pair<SavedPosition, kotlinx.coroutines.CompletableDeferred<PositionAnalysis?>>>()
+    private var aheadJob: kotlinx.coroutines.Job? = null
+    private var aheadTotal = 0
+    private var aheadMs = 0.0
+    private var aheadTimed = 0
+
+    /**
+     * The current card and the next [Settings.quizLookAhead] that have no analysis, or one that is obsolete or below the standard: analyzed in the
+     * background analysis slot, one at a time in quiz order, each kept as soon as it is done. The answer waits for its card's
+     * analysis ([refreshed]) instead of starting another.
+     */
+    private fun lookAhead() {
+        val st = _state.value
+        if (st.finished) return
+        val s = st.settings
+        val limit = aheadLimit()
+        if (limit == 0) return
+        val next = st.queue.take(limit + 1)
+        val need = next.filter { it.id !in refreshed && (it.analysis == null || staleAnalysis(it, s)) }
+        if (need.isEmpty()) return
+        for (sp in need) {
+            val d = kotlinx.coroutines.CompletableDeferred<PositionAnalysis?>()
+            refreshed[sp.id] = d
+            aheadQueue.addLast(sp to d)
+        }
+        aheadTotal += need.size
+        AppLog.i("Quiz look-ahead: ${need.size} of the next ${next.size} cards to analyze (${need.joinToString { "${it.id}" + if (it.analysis == null) " new" else " ${it.analysis.shownLabel}" }})")
+        publishAhead()
+        if (aheadJob?.isActive != true) aheadJob = viewModelScope.launch { runAhead() }
+    }
+
+    private suspend fun runAhead() {
+        while (true) {
+            // An answer being judged goes first: the next card waits for it (the card in progress finishes).
+            judging.first { !it }
+            val (sp, d) = aheadQueue.firstOrNull() ?: break
+            val s = _state.value.settings
+            // Outside a game the main slot is free while the player thinks: all cores and the GPU. In a game, the background slot.
+            val main = !app.engine.inGame
+            val t0 = (System.nanoTime() / 1_000_000)
+            val label = com.boldblot.backgammonplyground.engine.EngineLabel("Quiz look-ahead: card ${sp.id}", owned = true, preemptible = main && s.quizAnswerFirst)
+            val a = try {
+                kotlinx.coroutines.withContext(label) {
+                    if (main) analyzeForQuiz(app, sp.position, s, keep = keepMoves(sp)) else analyzeForQuizInBackground(app, sp.position, s, keep = keepMoves(sp))
+                }
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) { d.complete(null); throw e }
+                AppLog.error("Quiz look-ahead: card ${sp.id} (${sp.position.xgid}) failed", e)
+                null
+            }
+            val ms = (System.nanoTime() / 1_000_000) - t0
+            if (label.preempted) {
+                // Stopped for an answer: its result is incomplete. The card stays first in the queue and runs again after.
+                AppLog.i("Quiz look-ahead: card ${sp.id} stopped after $ms ms for an answer, analyzed again after it")
+                continue
+            }
+            if (a != null) {
+                aheadMs = if (aheadTimed == 0) ms.toDouble() else aheadMs * 0.8 + ms * 0.2
+                aheadTimed++
+                runCatching { keepAnalysis(sp.id, a) }.onFailure { AppLog.error("Quiz look-ahead: keeping card ${sp.id}'s analysis failed", it) }
+                AppLog.i("Quiz look-ahead: card ${sp.id} analyzed in $ms ms in the ${if (main) "main" else "background"} slot: ${a.label}")
+            }
+            d.complete(a)
+            aheadQueue.removeFirstOrNull()
+            publishAhead()
+        }
+        aheadTotal = 0
+        publishAhead()
+    }
+
+    /** When the last card was shown, and the average time per card the player takes (ms; 0 = not known yet). */
+    private var shownAt = 0L
+    private var cardMs = 0.0
+    private var limitLogged = -1
+
+    /**
+     * How many cards ahead to analyze: [Settings.quizLookAhead], at most [AHEAD_BEHIND] when each analysis takes longer than the player takes per card
+     * (the look-ahead cannot keep up, so it stays close to the card shown).
+     */
+    private fun aheadLimit(): Int {
+        val now = (System.nanoTime() / 1_000_000)
+        if (shownAt > 0) { val ms = (now - shownAt).toDouble(); cardMs = if (cardMs == 0.0) ms else cardMs * 0.7 + ms * 0.3 }
+        shownAt = now
+        val behind = aheadTimed >= 2 && cardMs > 0 && aheadMs > cardMs
+        val wanted = _state.value.settings.quizLookAhead.coerceAtLeast(0)
+        val limit = if (behind) minOf(wanted, AHEAD_BEHIND) else wanted
+        if (limit != limitLogged) {
+            limitLogged = limit
+            AppLog.i("Quiz look-ahead: ${if (behind) "behind" else "keeping up"} (analysis ${aheadMs.toLong()} ms a card, you ${cardMs.toLong()} ms): $limit cards ahead")
+        }
+        return limit
+    }
+
+    /**
+     * The card shown is still waiting in the look-ahead's queue (not started): it is taken out and analyzed at once in the main
+     * slot (all cores, the GPU), and the answer waits for that instead.
+     */
+    private fun promote(sp: SavedPosition) {
+        val i = aheadQueue.indexOfFirst { it.first.id == sp.id }
+        if (i < 0 || (i == 0 && aheadJob?.isActive == true)) return
+        val (card, d) = aheadQueue.removeAt(i)
+        publishAhead()
+        AppLog.i("Quiz: card ${sp.id} taken from the look-ahead queue to the main analysis")
+        viewModelScope.launch {
+            val s = _state.value.settings
+            val t0 = (System.nanoTime() / 1_000_000)
+            val a = runCatching {
+                kotlinx.coroutines.withContext(com.boldblot.backgammonplyground.engine.EngineLabel("Quiz: card ${card.id} (the card shown)")) { analyzeForQuiz(app, card.position, s, keep = keepMoves(card)) }
+            }.onFailure { if (it is kotlinx.coroutines.CancellationException) { d.complete(null); throw it }; AppLog.error("Quiz: card ${card.id} failed", it) }.getOrNull()
+            if (a != null) runCatching { keepAnalysis(card.id, a) }
+            AppLog.i("Quiz: card ${card.id} analyzed in the main slot in ${(System.nanoTime() / 1_000_000) - t0} ms: ${a?.label}")
+            d.complete(a)
+        }
+    }
+
+    private fun publishAhead() {
+        val left = aheadQueue.size
+        if (left == 0) { app.work.remove(AHEAD_KEY); return }
+        app.work.put(
+            com.boldblot.backgammonplyground.engine.WorkItem(
+                AHEAD_KEY, com.boldblot.backgammonplyground.engine.WorkKind.QUIZ, "Quiz look-ahead", left, maxOf(aheadTotal, left),
+                etaMs = if (aheadTimed >= 3) (aheadMs * left).toLong() else null,
+                stop = { stopAhead("stopped from Data and help") },
+            ),
+        )
+    }
+
+    /** Ends the look-ahead: the cards it did not reach are analyzed when answered, as before. */
+    private fun stopAhead(why: String) {
+        if (aheadQueue.isEmpty() && aheadJob?.isActive != true) return
+        AppLog.i("Quiz look-ahead $why (${aheadQueue.size} cards not reached)")
+        aheadJob?.cancel()
+        aheadJob = null
+        aheadQueue.forEach { (sp, d) -> d.complete(null); refreshed.remove(sp.id) }
+        aheadQueue.clear()
+        aheadTotal = 0
+        publishAhead()
+    }
+
+    override fun onCleared() {
+        stopAhead("ended: the quiz was closed")
+        super.onCleared()
     }
 
     /** "Finish": ends the round now (an answered card counts) and shows the summary. */
     fun finish() {
+        stopAhead("ended with the round")
         val st = _state.value
         val cur = st.current
         val r = st.result
@@ -213,6 +442,9 @@ class QuizViewModel(val app: PlyGroundApp, private val spec: QuizSpec) : ViewMod
         val d = p.dice
         options = d?.let { MoveOptions(p.board, Player.HUMAN, it.d1, it.d2) }
         val opts = options
+        _state.value.current?.let { AppLog.i("Quiz: card ${it.id} shown, ${p.xgid}") }
+        _state.value.current?.let { promote(it); refreshAnalysis(it, _state.value.settings) }
+        lookAhead()
         _state.update {
             it.copy(
                 board = p.board, steps = emptyList(), movable = opts?.movableFrom(emptyList()) ?: emptySet(),
@@ -332,15 +564,28 @@ class QuizViewModel(val app: PlyGroundApp, private val spec: QuizSpec) : ViewMod
         answer(move = null, cube = c.kind, cubeAnswer = c, partial = partial)
     }
 
+    /** Keeps a card's new analysis: in My positions, or in its set (a game quiz keeps none). */
+    private suspend fun keepAnalysis(id: Long, a: PositionAnalysis) {
+        if (set != null) app.sets.setAnalysis(id, a) else if (!detached) app.positions.setAnalysis(id, a)
+    }
+
     private fun answer(move: Move?, cube: DecisionKind?, cubeAnswer: CubeAnswer? = null, partial: Boolean = false, claim: Boolean? = null) {
         val sp = _state.value.current ?: return
         val p = sp.position
         val s = _state.value.settings
-        _state.update { it.copy(busy = true) }
-        viewModelScope.launch {
+        _state.update { it.copy(busy = true, slow = false) }
+        judging.value = true
+        work = viewModelScope.launch {
+            kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.invokeOnCompletion { judging.value = false }
+            val t0 = (System.nanoTime() / 1_000_000)
+            val dog = watchdog("answer to position ${sp.id} (${p.xgid})")
+            AppLog.i("Quiz: answer to position ${sp.id}" + if (sp.analysis == null) ", analyzing it first" else ", saved analysis ${sp.analysis?.label}")
             try {
                 // A position saved without analysis (or imported) is analyzed now, and keeps it.
-                val a = sp.analysis ?: analyzePosition(app, p, s, keep = keepMoves(sp)).also { app.positions.setAnalysis(sp.id, it) }
+                refreshAnalysis(sp, s)
+                val fresh = refreshed[sp.id]?.await()?.also { keepAnalysis(sp.id, it) }
+                val a = fresh ?: sp.analysis ?: kotlinx.coroutines.withContext(com.boldblot.backgammonplyground.engine.EngineLabel("Quiz: analyzing card ${sp.id} for your answer", preempts = true)) { analyzeForQuiz(app, p, s, keep = keepMoves(sp)) }.also { keepAnalysis(sp.id, it) }
+                AppLog.i("Quiz: position ${sp.id} analyzed in ${(System.nanoTime() / 1_000_000) - t0} ms")
                 val factor = factorOf(p)
                 val asked = cubeAnswer?.let { if (partial) withBestResponse(p, a, it.double) else it }
                 val judged = judge(sp, a, move, cube, asked, s, null)
@@ -348,20 +593,33 @@ class QuizViewModel(val app: PlyGroundApp, private val spec: QuizSpec) : ViewMod
                 val asJudged = judged.withAsked(p, a, s, cubeAnswer.takeIf { partial }, claim)
                 // The trend: this answer's cost against the last answer's (the first time, the original play's), both by
                 // the analysis the position has now (a play outside the candidates is valued by the engine, as a new one is).
-                val trend = Labels.trend(
+                // Not kept (Quiz a friend, game quiz): no trend, and nothing written.
+                val trend = if (!keep) null else Labels.trend(
                     (sp.lastAnswer ?: sp.played)?.let { answerCost(p, a, it, s) },
                     if (move != null) judged.error else answerError(p, a, given),
                     right = asJudged.right,
                 )
                 val result = asJudged.copy(trend = trend)
-                val counted = app.positions.setResult(sp.id, result.verdict, given, trend)?.let {
+                val counted = (if (keep) app.positions.setResult(sp.id, result.verdict, given, trend) else null)?.let {
                     sp.copy(
                         entity = it, analysis = a, lastAnswer = given,
                         labels = sp.labels.filterNotTo(HashSet()) { k -> Labels.isTrend(k) } + listOfNotNull(trend?.name),
                     )
                 }
                 counted?.let { latest[sp.id] = it }
-                val favourite = app.positions.isFavourite(sp.id)
+                if (counted != null) app.positions.recordAnswer(sp.id, result.verdict, result.error / factor, cube = p.dice == null, match = p.setup.matchLength > 0, answer = given)
+                // A game quiz's answers count in the statistics like any quiz's (its positions are not in My positions, so
+                // they carry no counts, folders or labels), unless it is a quiz for a friend.
+                else if (game != null && !game.friend) app.positions.recordAnswer(sp.id, result.verdict, result.error / factor, cube = p.dice == null, match = p.setup.matchLength > 0, answer = given)
+                // A set keeps the last answer to each of its positions (shown in its list), never in the statistics.
+                if (set != null && !set.friend) {
+                    app.sets.setLast(sp.id, result.verdict, given)
+                    latest[sp.id] = sp.copy(
+                        entity = sp.entity.copy(lastRight = result.verdict == QuizVerdict.RIGHT, lastNeutral = result.verdict == QuizVerdict.NEUTRAL),
+                        analysis = a, lastAnswer = given,
+                    )
+                }
+                val favourite = !detached && app.positions.isFavourite(sp.id)
                 // A neutral answer leaves the balance alone, so it never moves a position to Learned.
                 val deleted = counted != null && !result.neutral && s.quizAutoDelete && counted.quizBalance >= s.quizDeleteAt && !favourite
                 if (deleted) {
@@ -383,8 +641,30 @@ class QuizViewModel(val app: PlyGroundApp, private val spec: QuizSpec) : ViewMod
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 AppLog.error("Quiz analysis failed", e)
                 _state.update { it.copy(busy = false, message = "Analysis failed: ${e.message}") }
+            } finally {
+                dog.cancel()
+                _state.update { it.copy(slow = false) }
             }
         }
+    }
+
+    /** The answer or "Analyze again" running now (Stop cancels it). */
+    private var work: kotlinx.coroutines.Job? = null
+
+    /** After a minute of [what]: the log says what the engine is busy with, and the card offers Stop. */
+    private fun watchdog(what: String) = viewModelScope.launch {
+        kotlinx.coroutines.delay(60_000)
+        AppLog.i("Quiz: still waiting after 60 s: $what; engine calls running or queued: ${app.engine.activity.value.joinToString { it.kind.name }.ifEmpty { "none" }}")
+        _state.update { it.copy(slow = true) }
+    }
+
+    /** Stop on a card that waits too long: the search is stopped and the card goes back to where it was. */
+    fun stopWaiting() {
+        AppLog.i("Quiz: stopped by the user after waiting")
+        app.engine.stopSearch()
+        work?.cancel()
+        work = null
+        _state.update { it.copy(busy = false, reanalyzing = false, slow = false, message = "Stopped.") }
     }
 
     /**
@@ -433,7 +713,7 @@ class QuizViewModel(val app: PlyGroundApp, private val spec: QuizSpec) : ViewMod
 
     /** [move]'s equity by [c]: from its candidates, else analyzed now with [engine] at [c]'s depth (null without candidates). */
     private suspend fun playedEquity(p: StudyPosition, c: com.boldblot.backgammonplyground.core.CheckerAnalysis, move: Move, s: Settings, engine: EngineKind?): Float? =
-        equityOf(p, c, move) ?: if (c.candidates.isEmpty()) null else app.engine.run(engine) {
+        equityOf(p, c, move) ?: if (c.candidates.isEmpty()) null else app.engine.run(engine, Waiting.ANALYSIS) {
             MatchController(this, DiceSource.secure(), AnalysisSettings(plies = c.plies, cubePlies = s.cubeDepth.code))
                 .analyzeChecker(p.board, p.ctx(), p.dice!!, move, c.plies).playedEquity
         }
@@ -483,38 +763,151 @@ class QuizViewModel(val app: PlyGroundApp, private val spec: QuizSpec) : ViewMod
         val sp = st.current ?: return
         if (st.reanalyzing) return
         val s = st.settings
-        _state.update { it.copy(reanalyzing = true, message = null) }
-        viewModelScope.launch {
+        val token = cardToken
+        _state.update { it.copy(reanalyzing = true, slow = false, message = null) }
+        work = viewModelScope.launch {
+            val t0 = (System.nanoTime() / 1_000_000)
+            val dog = watchdog("analyze again of position ${sp.id} (${sp.position.xgid})")
+            AppLog.i("Quiz: analyze again, position ${sp.id}, ${r.engine.label} ${r.checker.label()} / ${r.cube.label(cube = true)}, ${sp.position.xgid}")
             try {
                 val p = sp.position
-                val a = analyzePosition(app, p, r.engine, r.checker, r.cube, Waiting.ANALYSIS, keep = keepMoves(sp))
-                val kept = !old.deleted && old.removed == null
+                // The answer just given is searched with the rest, so judging it again needs no second search.
+                val a = analyzePosition(app, p, r.engine, r.checker, r.cube, Waiting.ANALYSIS, keep = keepMoves(sp) + listOfNotNull(old.move))
+                AppLog.i("Quiz: analyze again of position ${sp.id} done in ${(System.nanoTime() / 1_000_000) - t0} ms" + if (token != cardToken) " (the quiz had moved on)" else "")
+                val kept = !old.deleted && old.removed == null && !detached
                 if (kept) app.positions.setAnalysis(sp.id, a)
-                // An answer of the cube action alone is judged again with the opponent's best answer by the new analysis.
-                val partialOf = old.cubeAnswer.takeIf { old.youText != null }
-                val asked = partialOf?.let { withBestResponse(p, a, it.double) } ?: old.cubeAnswer
-                val fresh = judge(sp.copy(analysis = a), a, old.move, old.cube, asked, s, r.engine).withAsked(p, a, s, partialOf, old.doubleClaim)
-                val flipped = fresh.verdict != old.verdict
-                val counted = if (kept && flipped) app.positions.fixResult(sp.id, old.verdict, fresh.verdict)?.let { sp.copy(entity = it) } else null
-                val result = fresh.copy(
-                    trend = old.trend,
-                    played = sp.played?.let { answerWithError(p, a, it, s.errorUnit) },
-                    counts = counted?.let(::quizCountText) ?: old.counts, deleted = old.deleted, removed = old.removed,
-                )
-                _state.update {
-                    it.copy(
-                        reanalyzing = false, result = result, candidate = null,
-                        queue = it.queue.mapIndexed { i, q -> if (i == 0) q.copy(analysis = a, entity = counted?.entity ?: q.entity) else q },
-                        right = it.right + (if (fresh.right) 1 else 0) - (if (old.right) 1 else 0),
-                        neutral = it.neutral + (if (fresh.neutral) 1 else 0) - (if (old.neutral) 1 else 0),
-                        totalError = it.totalError - old.error / old.factor + fresh.error / fresh.factor,
-                        message = "Analyzed again: ${a.label}." + if (flipped) " The verdict changed." else "",
-                    )
+                // A set keeps the new analysis too (and the answer judged again by it, below).
+                if (set != null) app.sets.setAnalysis(sp.id, a)
+                // A saved answer that the new analysis calls an error: the card asks what to do with it.
+                val note = sp.answer?.takeIf { kept }?.let { mine ->
+                    val cost = answerCost(p, a, mine, s) ?: return@let null
+                    if (s.quizVerdict(cost, if (s.quizNeedsAverage) libraryAverageError(app) else null) == QuizVerdict.RIGHT) null
+                    else SavedAnswerNote(answerText(p, mine), cost / factorOf(p))
                 }
+                rejudge(sp, a, old, r.engine, "Analyzed again: ${a.label}.", note, token)
+                AppLog.i("Quiz: position ${sp.id} judged again")
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 AppLog.error("Quiz analysis failed", e)
-                _state.update { it.copy(reanalyzing = false, message = "Analysis failed: ${e.message}") }
+                if (token == cardToken) _state.update { it.copy(reanalyzing = false, message = "Analysis failed: ${e.message}") }
+            } finally {
+                dog.cancel()
+                _state.update { it.copy(slow = false) }
+            }
+        }
+    }
+
+    /**
+     * The answer [old] to [sp] judged again by analysis [a] (after "Analyze again", or a change of the saved
+     * answer). If right / missed changes, the position's quiz counts and this round's score change with it.
+     */
+    private suspend fun rejudge(sp: SavedPosition, a: PositionAnalysis, old: QuizResult, engine: EngineKind?, message: String, note: SavedAnswerNote?, token: Int) {
+        val s = _state.value.settings
+        val p = sp.position
+        val kept = !old.deleted && old.removed == null && !detached
+        // An answer of the cube action alone is judged again with the opponent's best answer by the new analysis.
+        val partialOf = old.cubeAnswer.takeIf { old.youText != null }
+        val asked = partialOf?.let { withBestResponse(p, a, it.double) } ?: old.cubeAnswer
+        val fresh = judge(sp.copy(analysis = a), a, old.move, old.cube, asked, s, engine).withAsked(p, a, s, partialOf, old.doubleClaim)
+        val flipped = fresh.verdict != old.verdict
+        if (set != null && !set.friend && flipped) app.sets.setLast(sp.id, fresh.verdict, MyAnswer(move = old.move, cube = old.cube))
+        val counted = if (kept && keep && flipped) app.positions.fixResult(sp.id, old.verdict, fresh.verdict)?.let { sp.copy(entity = it) } else null
+        val result = fresh.copy(
+            trend = old.trend,
+            played = sp.played?.let { answerWithError(p, a, it, s.errorUnit) },
+            counts = counted?.let(::quizCountText) ?: old.counts, deleted = old.deleted, removed = old.removed,
+            favourite = old.favourite, learnedByHand = old.learnedByHand, savedNote = note,
+        )
+        if (token != cardToken) {
+            // The quiz moved on while this ran: the position keeps its new analysis and the round its new score, and the
+            // card in the list of answered ones (and a repeat of it) is updated, but what is on the screen stays.
+            _state.update {
+                it.copy(
+                    history = it.history.map { c -> if (c.position.id == sp.id) c.copy(position = c.position.copy(analysis = a), result = result) else c },
+                    queue = it.queue.map { q -> if (q.id == sp.id) q.copy(analysis = a, entity = counted?.entity ?: q.entity) else q },
+                    right = it.right + (if (fresh.right) 1 else 0) - (if (old.right) 1 else 0),
+                    neutral = it.neutral + (if (fresh.neutral) 1 else 0) - (if (old.neutral) 1 else 0),
+                    totalError = it.totalError - old.error / old.factor + fresh.error / fresh.factor,
+                )
+            }
+            return
+        }
+        _state.update {
+            it.copy(
+                reanalyzing = false, result = result, candidate = null,
+                queue = it.queue.mapIndexed { i, q -> if (i == 0) sp.copy(analysis = a, entity = counted?.entity ?: q.entity) else q },
+                right = it.right + (if (fresh.right) 1 else 0) - (if (old.right) 1 else 0),
+                neutral = it.neutral + (if (fresh.neutral) 1 else 0) - (if (old.neutral) 1 else 0),
+                totalError = it.totalError - old.error / old.factor + fresh.error / fresh.factor,
+                message = message + if (flipped) " The verdict changed." else "",
+            )
+        }
+    }
+
+    /**
+     * A long press on play [i] of the result's analysis: that play searched to the analysis's full depth; the position keeps the
+     * new analysis and the answer is judged again by it.
+     */
+    fun deepenCandidate(i: Int) {
+        val st = _state.value
+        st.viewing?.let { deepenPast(it, i); return }
+        val old = st.result ?: return
+        val sp = st.current ?: return
+        val ch = old.analysis.checker ?: return
+        val c = ch.candidates.getOrNull(i) ?: return
+        val dice = sp.position.dice ?: return
+        if (st.reanalyzing) return
+        if (c.plies == ch.candidates.first().plies) { _state.update { it.copy(message = "That play is already searched to full depth.") }; return }
+        val token = cardToken
+        _state.update { it.copy(reanalyzing = true, slow = false, message = null) }
+        work = viewModelScope.launch {
+            val dog = watchdog("deepening a play of position ${sp.id} (${sp.position.xgid})")
+            try {
+                val p = sp.position
+                val new = deepenMove(app, null, p.board, Player.HUMAN, p.ctx(), dice, ch, c.move, st.settings.cubeDepth(p.setup.matchLength > 0).code)
+                val a = old.analysis.copy(checker = new)
+                val kept = !old.deleted && old.removed == null && !detached
+                if (kept) app.positions.setAnalysis(sp.id, a)
+                if (set != null) app.sets.setAnalysis(sp.id, a)
+                rejudge(sp, a, old, null, "Play searched to full depth.", null, token)
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                AppLog.error("Quiz: deepening a play failed", e)
+                if (token == cardToken) _state.update { it.copy(reanalyzing = false, message = "Analysis failed: ${e.message}") }
+            } finally {
+                dog.cancel()
+                _state.update { it.copy(slow = false) }
+            }
+        }
+    }
+
+    /** The note after "Analyze again": the saved answer stays as it is. */
+    fun keepSavedAnswer() = _state.update { it.copy(result = it.result?.copy(savedNote = null)) }
+
+    /**
+     * The note after "Analyze again": the saved answer becomes the analysis's best ([toBest]) or is cleared, and
+     * the answer is judged again.
+     */
+    fun changeSavedAnswer(toBest: Boolean) {
+        val st = _state.value
+        val old = st.result ?: return
+        val sp = st.current ?: return
+        if (old.savedNote == null || st.reanalyzing || detached) return
+        val a = old.analysis
+        val p = sp.position
+        val best = if (!toBest) null else a.checker?.candidates?.firstOrNull()?.let { MyAnswer(move = it.move) }
+            ?: (if (p.doubled) bestCube(p, a)?.let { MyAnswer(cube = it) } else cubeAnswerChoices(p).minByOrNull { answerError(p, a, it) ?: Float.MAX_VALUE })
+        if (toBest && best == null) return
+        val token = cardToken
+        _state.update { it.copy(reanalyzing = true, message = null) }
+        viewModelScope.launch {
+            try {
+                app.positions.setAnswer(sp.id, best)
+                rejudge(sp.copy(answer = best), a, old, null, if (best == null) "Saved answer cleared." else "Saved answer: ${answerText(p, best)}.", null, token)
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                AppLog.error("Quiz: the saved answer could not be changed", e)
+                if (token == cardToken) _state.update { it.copy(reanalyzing = false, message = "Analysis failed: ${e.message}") }
             }
         }
     }
@@ -526,8 +919,42 @@ class QuizViewModel(val app: PlyGroundApp, private val spec: QuizSpec) : ViewMod
         val cur = st.current ?: return
         val again = r.verdict == QuizVerdict.WRONG && st.settings.quizRepeat && !r.deleted && r.removed == null
         val rest = st.queue.drop(1) + if (again) listOf(cur) else emptyList()
-        _state.update { it.copy(queue = rest, result = null, finished = rest.isEmpty(), history = it.history + QuizCard(cur, r), viewing = null) }
+        AppLog.i("Quiz: next after position ${cur.id}" + if (st.reanalyzing) " (analyze again still running)" else "")
+        cardToken++
+        _state.update { it.copy(queue = rest, result = null, finished = rest.isEmpty(), history = it.history + QuizCard(cur, r), viewing = null, reanalyzing = false, slow = false) }
         if (rest.isNotEmpty()) show()
+    }
+
+    /** A long press on a play of an answered card browsed back to: that play searched to full depth (the verdict stays). */
+    private fun deepenPast(at: Int, i: Int) {
+        val st = _state.value
+        val card = st.history.getOrNull(at) ?: return
+        val ch = card.result.analysis.checker ?: return
+        val c = ch.candidates.getOrNull(i) ?: return
+        val p = card.position.position
+        val dice = p.dice ?: return
+        if (st.reanalyzing) return
+        if (c.plies == ch.candidates.first().plies) { _state.update { it.copy(message = "That play is already searched to full depth.") }; return }
+        _state.update { it.copy(reanalyzing = true, message = null) }
+        viewModelScope.launch {
+            try {
+                AppLog.i("Quiz: deepening a play of answered card ${card.position.id} (${p.xgid})")
+                val new = deepenMove(app, null, p.board, Player.HUMAN, p.ctx(), dice, ch, c.move, st.settings.cubeDepth(p.setup.matchLength > 0).code)
+                val a = card.result.analysis.copy(checker = new)
+                if (!detached && !card.result.deleted && card.result.removed == null) app.positions.setAnalysis(card.position.id, a)
+                if (set != null) app.sets.setAnalysis(card.position.id, a)
+                _state.update { s ->
+                    s.copy(
+                        history = s.history.toMutableList().also { l -> if (at < l.size) l[at] = card.copy(result = card.result.copy(analysis = a)) },
+                        reanalyzing = false, message = "Play searched to full depth.",
+                    )
+                }
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                AppLog.error("Quiz: deepening a play of an answered card failed", e)
+                _state.update { it.copy(reanalyzing = false, message = "Analysis failed: ${e.message}") }
+            }
+        }
     }
 
     /** The arrow back: the card answered before the one shown (view only). */
@@ -544,6 +971,7 @@ class QuizViewModel(val app: PlyGroundApp, private val spec: QuizSpec) : ViewMod
 
     /** Files the card shown (the current one, or an answered one) in [folders] instead of its folders now. */
     fun moveToFolders(id: Long, folders: Set<Long>) {
+        if (detached) return
         viewModelScope.launch {
             app.positions.setCategories(id, folders)
             _state.update { it.copy(message = if (folders.isEmpty()) "Out of all folders." else "Moved.") }
@@ -559,6 +987,7 @@ class QuizViewModel(val app: PlyGroundApp, private val spec: QuizSpec) : ViewMod
 
     /** Deletes the answered position from My positions and all its folders (Undo: [undoDelete]). */
     fun deleteCurrent() {
+        if (detached) return
         val st = _state.value
         val r = st.result ?: return
         val sp = st.current ?: return
@@ -577,6 +1006,7 @@ class QuizViewModel(val app: PlyGroundApp, private val spec: QuizSpec) : ViewMod
 
     /** The Learned chip on the result: into Learned, or (tapped again) back. A favourite stays out of Learned. */
     fun toggleLearned(resetCounters: Boolean = false) {
+        if (detached) return
         val st = _state.value
         val r = st.result ?: return
         val sp = st.current ?: return
@@ -602,6 +1032,7 @@ class QuizViewModel(val app: PlyGroundApp, private val spec: QuizSpec) : ViewMod
 
     /** A position that went to Learned in this round, put back from the summary. */
     fun putBack(id: Long, resetCounters: Boolean) {
+        if (detached) return
         viewModelScope.launch {
             app.positions.unlearn(listOf(id), resetCounters)
             gone -= id
@@ -618,6 +1049,7 @@ class QuizViewModel(val app: PlyGroundApp, private val spec: QuizSpec) : ViewMod
 
     /** The star on the result: into Favourites (out of Learned, if the Learned chip just sent it there), or out. */
     fun toggleFavourite() {
+        if (detached) return
         val st = _state.value
         val r = st.result ?: return
         val sp = st.current ?: return
@@ -650,3 +1082,7 @@ class QuizViewModel(val app: PlyGroundApp, private val spec: QuizSpec) : ViewMod
         }
     }
 }
+
+/** Cards ahead while the look-ahead is slower than the player. */
+private const val AHEAD_BEHIND = 3
+private const val AHEAD_KEY = "quiz"

@@ -62,6 +62,8 @@ fun SavedSummaryDialog(
     onReviewMistakes: ((Int) -> Unit)? = null,
     /** Offers Delete for a finished match; called once it is deleted. */
     onDeleted: (() -> Unit)? = null,
+    /** Offers "Quiz this match" (the game quiz's menu). */
+    onQuiz: (() -> Unit)? = null,
 ) {
     var deleting by remember { mutableStateOf(false) }
     if (deleting) DeleteMatchDialog(app, matchId, onDismiss = { deleting = false }) { deleting = false; onDeleted?.invoke() }
@@ -79,7 +81,7 @@ fun SavedSummaryDialog(
     var showMatch by remember(games) { mutableStateOf(startWithMatch && games.size > 1) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (m == null) "Summary" else if (m.length == 0) "Money session" else "${m.length}-point match") },
+        title = { Text(if (m == null) "Summary" else if (m.length == 0) "Unlimited session" else "${m.length}-point match") },
         text = {
             Column(Modifier.desktopVerticalScroll()) {
                 if (m == null || game == null) {
@@ -119,7 +121,7 @@ fun SavedSummaryDialog(
                 }
                 HorizontalDivider(Modifier.padding(vertical = 6.dp))
                 if (showMatch && r != null) {
-                    SummaryRow(if (m.length > 0) "${m.length}-point match" else "Money session", "You", "Computer", header = true)
+                    SummaryRow(if (m.length > 0) "${m.length}-point match" else "Unlimited session", "You", "Computer", header = true)
                     SummaryRow("Games won", r.gamesWon[0].toString(), r.gamesWon[1].toString(), strong = true)
                     PerformanceRows(r.human, r.cpu)
                     val before = r.eloBefore
@@ -144,6 +146,7 @@ fun SavedSummaryDialog(
         },
         confirmButton = {
             Row {
+                if (onQuiz != null && m != null && games.isNotEmpty()) TextButton(onClick = onQuiz) { Text("Quiz this match") }
                 if (onDeleted != null && m != null && m.status != MatchStatus.IN_PROGRESS) {
                     TextButton(onClick = { deleting = true }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
                 }

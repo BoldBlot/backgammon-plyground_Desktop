@@ -58,6 +58,8 @@ data class MatchEntity(
     @ColumnInfo(defaultValue = "0") val imported: Boolean = false,
     /** Imported: the opponent's mistakes go on the blunder list too (schema 3). */
     @ColumnInfo(defaultValue = "0") val blundersBoth: Boolean = false,
+    /** A favourite of the Match Library (schema 9): the star on its row, and the library's Favourites filter. */
+    @ColumnInfo(defaultValue = "0") val favourite: Boolean = false,
 )
 
 /** A finished game, with its full record for review and its summary for statistics. */
@@ -141,6 +143,27 @@ data class CategoryEntity(
     @ColumnInfo(defaultValue = "0") val autoAdd: Boolean = false,
 )
 
+/** One quiz answer, kept for the quiz statistics (schema 10). Quiz a friend leaves none; a game quiz's answers carry the negative id of their card. */
+@Entity(tableName = "quiz_answers", indices = [Index("at"), Index("positionId")])
+data class QuizAnswerEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val at: Long,
+    val positionId: Long,
+    /** A [com.boldblot.backgammonplyground.data.QuizVerdict] name. */
+    val verdict: String,
+    /** The equity the answer lost (plain, not scaled to the match). */
+    val error: Float,
+    /** A cube decision (otherwise a checker play). */
+    val cube: Boolean,
+    /** A match position (otherwise money). */
+    val match: Boolean,
+    /** The answer given ([com.boldblot.backgammonplyground.core.MyAnswer] as JSON); null before 0.9.27. */
+    val answer: String? = null,
+)
+
+/** A position and a folder it is in, for the quiz statistics. */
+data class FolderLink(val positionId: Long, val name: String, val categoryId: Long = 0)
+
 /** A position's place in a category (a position can be in several). */
 @Entity(tableName = "position_categories", primaryKeys = ["positionId", "categoryId"], indices = [Index("categoryId")])
 data class PositionCategoryEntity(val positionId: Long, val categoryId: Long)
@@ -211,6 +234,9 @@ interface MatchDao {
 
     @Query("UPDATE matches SET inStats = :inStats WHERE id = :id")
     suspend fun setInStats(id: Long, inStats: Boolean)
+
+    @Query("UPDATE matches SET favourite = :favourite WHERE id = :id")
+    suspend fun setFavourite(id: Long, favourite: Boolean)
 
     @Query("UPDATE matches SET inStats = 0 WHERE status != ${MatchStatus.IN_PROGRESS}")
     suspend fun excludeFinishedFromStats()
@@ -328,6 +354,18 @@ interface PositionDao {
     @Query("SELECT * FROM positions WHERE id = :id")
     suspend fun position(id: Long): PositionEntity?
 
+    @Insert
+    suspend fun insertAnswer(a: QuizAnswerEntity)
+
+    @Query("SELECT * FROM quiz_answers ORDER BY at")
+    suspend fun quizAnswers(): List<QuizAnswerEntity>
+
+    @Query("SELECT * FROM quiz_answers WHERE positionId = :id ORDER BY at")
+    suspend fun quizAnswersOf(id: Long): List<QuizAnswerEntity>
+
+    @Query("SELECT pc.positionId AS positionId, c.name AS name, pc.categoryId AS categoryId FROM position_categories pc JOIN categories c ON c.id = pc.categoryId")
+    suspend fun folderLinks(): List<FolderLink>
+
     @Query("SELECT * FROM positions WHERE learnedAt IS NULL ORDER BY savedAt DESC")
     suspend fun all(): List<PositionEntity>
 
@@ -408,21 +446,124 @@ interface PositionDao {
     suspend fun setLearned(id: Long, at: Long?)
 }
 
+/**
+ * A set of positions (schema 11): a series imported together (one ID per line), listed under Sets in the Match
+ * Library. It is not part of My positions: its positions are in no folder, count nowhere and stay out of the quiz
+ * statistics. From one match ([fromMatch]) it names the players at the bottom and the top of the imported IDs.
+ */
+@Entity(tableName = "position_sets")
+data class PositionSetEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val createdAt: Long,
+    val fromMatch: Boolean = false,
+    val bottomName: String = "",
+    val topName: String = "",
+    /** The match's length (0 = money); only with [fromMatch]. */
+    val matchLength: Int = 0,
+)
+
+/** A position of a set, at its place [number] (from 1), stored as My positions stores one (the player who decides as X). */
+@Entity(tableName = "set_positions", indices = [Index("setId")])
+data class SetPositionEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val setId: Long,
+    val number: Int,
+    val xgid: String,
+    val doubled: Boolean = false,
+    val beavers: Boolean = false,
+    /** The imported ID's bottom player decides (false: the top player, and the position was turned). */
+    val bottomDecides: Boolean = true,
+    /** JSON of PositionAnalysis; null until analyzed (the set quiz analyzes it and keeps it). */
+    val analysis: String? = null,
+    /** The last set quiz answer (not Quiz a friend): null = not tried; [lastNeutral] then [lastRight] false. */
+    val lastRight: Boolean? = null,
+    val lastNeutral: Boolean = false,
+    /** JSON of MyAnswer: the last set quiz answer. */
+    /** JSON of MyAnswer: the move played there, when the sender knew it (schema 12). */
+    val played: String? = null,
+    val lastAnswer: String? = null,
+)
+
+/** A set with its number of positions. */
+data class SetCount(
+    val id: Long, val name: String, val createdAt: Long, val fromMatch: Boolean, val bottomName: String, val topName: String,
+    val matchLength: Int, val count: Int,
+)
+
+@Dao
+interface SetDao {
+    @Insert
+    suspend fun insertSet(s: PositionSetEntity): Long
+
+    @Insert
+    suspend fun insertPositions(p: List<SetPositionEntity>)
+
+    @Transaction
+    suspend fun create(s: PositionSetEntity, positions: List<SetPositionEntity>): Long {
+        val id = insertSet(s)
+        insertPositions(positions.map { it.copy(setId = id) })
+        return id
+    }
+
+    @Query("SELECT s.id, s.name, s.createdAt, s.fromMatch, s.bottomName, s.topName, s.matchLength, (SELECT COUNT(*) FROM set_positions p WHERE p.setId = s.id) AS count FROM position_sets s ORDER BY s.createdAt DESC, s.id DESC")
+    suspend fun sets(): List<SetCount>
+
+    @Query("SELECT * FROM position_sets WHERE id = :id")
+    suspend fun set(id: Long): PositionSetEntity?
+
+    @Update
+    suspend fun updateSet(s: PositionSetEntity)
+
+    @Query("SELECT * FROM set_positions WHERE setId = :setId ORDER BY number")
+    suspend fun positions(setId: Long): List<SetPositionEntity>
+
+    @Query("SELECT * FROM set_positions WHERE id = :id")
+    suspend fun position(id: Long): SetPositionEntity?
+
+    @Query("SELECT * FROM set_positions WHERE analysis IS NOT NULL")
+    suspend fun analyzed(): List<SetPositionEntity>
+
+    @Update
+    suspend fun updatePosition(p: SetPositionEntity)
+
+    @Query("UPDATE set_positions SET analysis = :analysis WHERE id = :id")
+    suspend fun setAnalysis(id: Long, analysis: String)
+
+    @Query("UPDATE set_positions SET lastRight = :right, lastNeutral = :neutral, lastAnswer = :answer WHERE id = :id")
+    suspend fun setLast(id: Long, right: Boolean, neutral: Boolean, answer: String?)
+
+    @Query("DELETE FROM set_positions WHERE setId = :setId")
+    suspend fun deletePositionsOf(setId: Long)
+
+    @Query("DELETE FROM position_sets WHERE id = :id")
+    suspend fun deleteSetOnly(id: Long)
+
+    @Transaction
+    suspend fun deleteSet(id: Long) {
+        deletePositionsOf(id)
+        deleteSetOnly(id)
+    }
+}
+
 @Database(
     entities = [
         MatchEntity::class, GameEntity::class, CurrentMatchEntity::class, BlunderEntity::class,
-        PositionEntity::class, CategoryEntity::class, PositionCategoryEntity::class,
+        PositionEntity::class, CategoryEntity::class, PositionCategoryEntity::class, QuizAnswerEntity::class,
+        PositionSetEntity::class, SetPositionEntity::class,
     ],
-    version = 8,
+    version = 13,
     exportSchema = true,
     autoMigrations = [
         AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4),
-        AutoMigration(from = 4, to = 5, spec = QuizCountsMigration::class), AutoMigration(from = 5, to = 6), AutoMigration(from = 6, to = 7), AutoMigration(from = 7, to = 8),
+        AutoMigration(from = 4, to = 5, spec = QuizCountsMigration::class), AutoMigration(from = 5, to = 6), AutoMigration(from = 6, to = 7), AutoMigration(from = 7, to = 8), // The desktop's databases stop at version 8 (0.3.0), so Android's steps 8 to 13 are one: Room reads 8.json and writes 13.json.
+        AutoMigration(from = 8, to = 13),
     ],
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun matches(): MatchDao
     abstract fun positions(): PositionDao
+    abstract fun sets(): SetDao
 
     companion object {
         fun create(path: String): AppDatabase =

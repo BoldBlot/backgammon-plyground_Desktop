@@ -4,13 +4,13 @@ Play a world-class backgammon engine, review every game, and learn from every mi
 [Backgammon PlyGround](https://github.com/BoldBlot/backgammon-plyground) for Android: a separate project that started as a copy
 of the Android app and has its own desktop interface, in the style of eXtreme Gammon and GNU Backgammon.
 
-**Status:** version 0.2.1, in development, on Linux (x86-64) only. For now you build it from
+**Status:** version 0.4.1, in development, on Linux (x86-64) only. For now you build it from
 source. Windows and macOS may follow.
 
 ## What it does
 
 - **Opens on the board**, with the new game options beside it. One main window holds play, review, position analysis and the quiz.
-- **Play** PureTD, GNU Backgammon or Open Sage at a chosen Performance Rating, in money sessions or matches, with hints and
+- **Play** the PureTD engine at a chosen Performance Rating, in money sessions or matches, with hints and
   feedback on your mistakes.
 - **Review** every decision, yours and the computer's, with the engine's candidates, equities and chances.
 - **Analyze any position**: set it up on the board, or paste an XGID or GNU ID.
@@ -22,7 +22,7 @@ source. Windows and macOS may follow.
 
 ## Build and run
 
-You need a JDK (tested with 25; the code targets Java 17), CMake, Ninja and a C/C++ compiler.
+You need a JDK (tested with 25; the code targets Java 17), CMake, Ninja and a C compiler.
 
 ```
 ./gradlew run                     # builds the engines and the app, then opens it
@@ -35,19 +35,13 @@ Your games and settings are kept in `$XDG_DATA_HOME/BackgammonPlyGround`, or `~/
 
 Backgammon PlyGround is made by [Bold Blot](https://boldblot.com). It stands on the work of these people and projects:
 
-**Engines**
+**Engine**
 
-- **PureTD** by Alexander Strehl ([backgammon-ai-engine](https://github.com/alexstrehl/backgammon-ai-engine)): its neural networks
-  and move generator, with Bold Blot's own search, bear-off database, cube handling and match equity table. MIT licence, see
+- **PureTD** by Alexander Strehl ([puretd](https://github.com/alexstrehl/puretd)): its neural networks and move generator, with
+  Bold Blot's own search, bear-off database and cube handling. MIT licence, see
   [`engine/puretd/LICENSE-PureTD`](engine/puretd/LICENSE-PureTD).
-- **[GNU Backgammon](https://www.gnu.org/software/gnubg/)** by Gary Wong and the GNU Backgammon authors, among them Joseph Heled,
-  Oystein Johansen, Jonathan Kinsey, David Montgomery, Jim Segrave, Joern Thyssen, Christian Anthon, Michael Petch and Philippe
-  Michel: its evaluation code, neural networks, bear-off database and cubeful evaluation, and the Kazaross XG2 match equity table
-  distributed with it. GPL v3 or later, see [`engine/gnubg/COPYING`](engine/gnubg/COPYING) and
-  [`engine/gnubg/AUTHORS`](engine/gnubg/AUTHORS).
-- **Open Sage** by Mark Higgins ([bgsage](https://github.com/markbgsage/bgsage)): its code, production networks, bear-off database,
-  cubeful search and match equity table. Mozilla Public License 2.0. One file is changed for the desktop build, as noted at the end
-  of [`engine/sage/LICENSE-OpenSage`](engine/sage/LICENSE-OpenSage).
+- The **Kazaross XG2 match equity table**, copyright 2011 Neil Kazaross, transcribed by Michael Petch; its notice is in
+  `src/main/kotlin/com/boldblot/backgammonplyground/core/KazarossMet.kt` and the app's About.
 
 **Definitions**
 
@@ -65,6 +59,5 @@ Backgammon PlyGround is made by [Bold Blot](https://boldblot.com). It stands on 
 
 ## Licence
 
-Free software under the GNU Affero General Public License, version 3 or later: see [LICENSE](LICENSE). The GNU Backgammon code
-included stays under the GNU GPL v3 or later and is combined with the rest as section 13 of both licences allows. The parts above keep their own
+Free software under the GNU Affero General Public License, version 3 or later: see [LICENSE](LICENSE). The parts above keep their own
 licences.

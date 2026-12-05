@@ -20,8 +20,29 @@ class Reanalysis(
 
     companion object {
         /** Whether [g] has computer decisions that were never analyzed (computer analysis off, or still pending). */
-        fun unanalyzedCpu(g: GameState): Boolean =
-            g.decisions.any { it.player == Player.CPU && !it.auto && it.checker == null && it.cubeEval == null }
+        fun unanalyzedCpu(g: GameState): Boolean = g.decisions.any(::isUnanalyzedCpu)
+
+        /** The computer's decisions in [games] that were never analyzed (the opponent's, in a game quiz). */
+        fun unanalyzedCpuCount(games: List<GameState>): Int = games.sumOf { g -> g.decisions.count(::isUnanalyzedCpu) }
+
+        fun isUnanalyzedCpu(d: DecisionRecord): Boolean = d.player == Player.CPU && !d.auto && d.checker == null && d.cubeEval == null
+    }
+
+    object PlayOut {
+        /**
+         * Whether [d] (a match decision) stopped at the T-Roller gate in the background: the depth asked for is a T-Roller
+         * search ([checker], [cube]) and its analysis has no played-out games.
+         */
+        fun wanted(d: DecisionRecord, matchLength: Int, checker: Depth, cube: Depth): Boolean {
+            if (matchLength <= 0 || d.auto) return false
+            fun tr(x: Depth) = x.search?.let { GameSearch.isTRoller(it) } == true
+            val c = d.checker
+            return when {
+                c != null && c.candidates.size > 1 -> tr(checker) && Depth.of(c.candidates[0].plies).search == null
+                d.cubeEval != null -> tr(cube) && d.cubeEval.cubeAvailable && Depth.of(d.cubeEval.plies ?: return false).search == null
+                else -> false
+            }
+        }
     }
 
     /** Whether "analyze again" redoes [d] ([cpu]: the computer's decisions too). */

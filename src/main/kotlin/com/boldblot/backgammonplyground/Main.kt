@@ -135,6 +135,10 @@ fun main(args: Array<String>) {
         val checkerStyle by androidx.compose.runtime.remember { app.settings.settings.map { it.checkerStyle } }.collectAsState(initial = com.boldblot.backgammonplyground.data.CheckerStyle.RIMMED)
         val scoreAway by androidx.compose.runtime.remember { app.settings.settings.map { it.scoreAway } }.collectAsState(initial = false)
         val cubeSpread by androidx.compose.runtime.remember { app.settings.settings.map { it.showCubeSpread } }.collectAsState(initial = false)
+        val slowModes by androidx.compose.runtime.remember { app.settings.settings.map { it.slowModes } }.collectAsState(initial = false)
+        val shareDark by androidx.compose.runtime.remember { app.settings.settings.map { it.shareDark } }.collectAsState(initial = false)
+        com.boldblot.backgammonplyground.ui.review.PositionShare.darkPictures = shareDark
+        val shareChances by androidx.compose.runtime.remember { app.settings.settings.map { it.shareChances } }.collectAsState(initial = true)
         // Light or dark (View → Theme, Preferences → Display); as the system says until the settings are read.
         val appTheme by androidx.compose.runtime.remember { app.settings.settings.map { it.appTheme } }.collectAsState(initial = com.boldblot.backgammonplyground.data.AppTheme.SYSTEM)
         val crashed by crash.collectAsState()
@@ -148,6 +152,9 @@ fun main(args: Array<String>) {
                 com.boldblot.backgammonplyground.ui.components.LocalErrorUnit provides errorUnit,
                 com.boldblot.backgammonplyground.ui.components.LocalCubeSpread provides cubeSpread,
                 com.boldblot.backgammonplyground.ui.components.LocalCheckerStyle provides checkerStyle,
+                com.boldblot.backgammonplyground.ui.components.LocalSlowModes provides slowModes,
+                com.boldblot.backgammonplyground.ui.components.LocalShareDark provides shareDark,
+                com.boldblot.backgammonplyground.ui.components.LocalShareChances provides shareChances,
                 // A mouse needs no touch-sized targets.
                 androidx.compose.material3.LocalMinimumInteractiveComponentSize provides 24.dp,
             ) {
@@ -228,6 +235,27 @@ fun AppNav(app: PlyGroundApp, shell: ShellState, gameVm: GameViewModel, newInsta
             else if (nav.currentDestination?.route != "position") nav.navigate("position")
         }
     }
+    // A deep dive asked for (Analyze Position, a review, My positions, the quiz) opens on the main board.
+    val pendingDeepDive by app.pendingDeepDive.collectAsState()
+    LaunchedEffect(pendingDeepDive) {
+        val req = pendingDeepDive ?: return@LaunchedEffect
+        app.pendingDeepDive.value = null
+        app.deepDive = req
+        app.deepDives[req.id] = req
+        shell.bringMainForward()
+        nav.navigate("deepdive")
+    }
+    // A set sent in (a text file or the paste dialog) opens the Match Library's Sets.
+    val pendingSet by app.pendingSet.collectAsState()
+    LaunchedEffect(pendingSet != null) { if (pendingSet != null) shell.libraryOpen = true }
+    // A position for Analyze Position from elsewhere in the app (Modify position, a deep dive's Edit position).
+    val pendingAnalyze by app.pendingAnalyze.collectAsState()
+    LaunchedEffect(pendingAnalyze) {
+        val text = pendingAnalyze ?: return@LaunchedEffect
+        app.pendingAnalyze.value = null
+        positionVm.openSent(text, played = app.pendingAnalyzePlayed.also { app.pendingAnalyzePlayed = null })
+        if (nav.currentDestination?.route != "position") nav.navigate("position")
+    }
     val gameState by gameVm.state.collectAsState()
     val hasMatch = gameState.match != null && gameState.match?.isOver == false
     // A positions file to import opens My positions, a match file the Match Library: each shows the import dialog.
@@ -292,7 +320,62 @@ fun AppNav(app: PlyGroundApp, shell: ShellState, gameVm: GameViewModel, newInsta
             PositionScreen(positionVm)
         }
         composable("positions/item/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
-            PositionDetailScreen(app, entry.arguments?.read { getLong("id") } ?: 0L, onBack = { nav.popBackStack() })
+            PositionDetailScreen(
+                app, entry.arguments?.read { getLong("id") } ?: 0L, onBack = { nav.popBackStack() },
+                onSettings = { shell.openPreferences(com.boldblot.backgammonplyground.ui.home.SettingsGroup.POSITIONS) },
+                onStep = { p -> nav.navigate("positions/item/$p") { popUpTo("positions/item/{id}") { inclusive = true } } },
+            )
+        }
+        // The Match Library's sets: a set, a position of it (on the page a folder's position opens on) and its quiz.
+        composable("sets/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+            val setId = entry.arguments?.read { getLong("id") } ?: 0L
+            com.boldblot.backgammonplyground.ui.sets.SetScreen(app, setId, onBack = { nav.popBackStack() }, onOpen = { nav.navigate("sets/$setId/item/$it") }) { spec ->
+                nav.navigate("setquiz/${spec.encode()}")
+            }
+        }
+        composable(
+            "sets/{set}/item/{id}",
+            arguments = listOf(navArgument("set") { type = NavType.LongType }, navArgument("id") { type = NavType.LongType }),
+        ) { entry ->
+            val setId = entry.arguments?.read { getLong("set") } ?: 0L
+            PositionDetailScreen(
+                app, entry.arguments?.read { getLong("id") } ?: 0L, onBack = { nav.popBackStack() },
+                onSettings = { shell.openPreferences(com.boldblot.backgammonplyground.ui.home.SettingsGroup.POSITIONS) },
+                onStep = { p -> nav.navigate("sets/$setId/item/$p") { popUpTo("sets/{set}/item/{id}") { inclusive = true } } },
+                setId = setId,
+            )
+        }
+        composable("setquiz/{spec}") { entry ->
+            val key = entry.arguments?.read { getString("spec") }.orEmpty()
+            val vm: QuizViewModel = viewModel(key = "setquiz-$key") { QuizViewModel(app, QuizSpec(), set = com.boldblot.backgammonplyground.ui.sets.SetQuizSpec.decode(key)) }
+            QuizScreen(vm, onBack = { nav.popBackStack() })
+        }
+        // The game quiz: the decisions of a saved match.
+        composable("gamequizmenu?match={match}", arguments = listOf(navArgument("match") { type = NavType.LongType; defaultValue = -1L })) { entry ->
+            val match = entry.arguments?.read { getLong("match") }?.takeIf { it > 0 }
+            com.boldblot.backgammonplyground.ui.positions.GameQuizMenuScreen(app, match, onBack = { nav.popBackStack() }) { spec ->
+                nav.navigate("gamequiz/${spec.encode()}")
+            }
+        }
+        composable("gamequiz/{spec}") { entry ->
+            val key = entry.arguments?.read { getString("spec") }.orEmpty()
+            val vm: QuizViewModel = viewModel(key = "gamequiz-$key") { QuizViewModel(app, QuizSpec(), com.boldblot.backgammonplyground.ui.positions.GameQuizSpec.decode(key)) }
+            QuizScreen(vm, onBack = { nav.popBackStack() })
+        }
+        // A deep dive; each screen keeps its own request (Analyze Position, opened from one, can start another).
+        composable("deepdive") {
+            val id = androidx.compose.runtime.saveable.rememberSaveable { app.deepDive?.id ?: 0L }
+            val req = app.deepDives[id]
+            if (req == null) {
+                LaunchedEffect(Unit) { nav.popBackStack() }
+            } else {
+                val vm: com.boldblot.backgammonplyground.ui.deepdive.DeepDiveViewModel =
+                    viewModel(key = "deepdive-${req.id}") { com.boldblot.backgammonplyground.ui.deepdive.DeepDiveViewModel(app, req) }
+                com.boldblot.backgammonplyground.ui.deepdive.DeepDiveScreen(
+                    vm, onBack = { nav.popBackStack() },
+                    onSettings = { shell.openPreferences(com.boldblot.backgammonplyground.ui.home.SettingsGroup.DEEP_DIVE) },
+                )
+            }
         }
         composable("positions/quiz/{spec}") { entry ->
             val key = entry.arguments?.read { getString("spec") }.orEmpty()
