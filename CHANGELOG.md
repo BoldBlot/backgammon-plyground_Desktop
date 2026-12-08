@@ -2,6 +2,11 @@
 
 The bracket is the Android version this one was last brought up to date with.
 
+## 0.5.1 (A0.10.9) — 2026-12-08, experimental
+
+- **Windows beta:** a portable .zip and an .msi installer.
+- Fixed: starting the speed test from the Welcome screen showed "ComposeContainer is disposed".
+
 ## 0.5.0 (A0.10.9) — 2026-12-08, experimental
 
 Experimental: 0.4.2 remains the current version, and Check for updates does not announce this one.

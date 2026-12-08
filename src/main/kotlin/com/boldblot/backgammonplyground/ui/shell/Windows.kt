@@ -96,9 +96,11 @@ private fun SeparateWindow(name: String, title: String, width: Int, height: Int,
  * it was opened from, so it comes up in front of that one and holds it until answered; the other windows stay usable.
  */
 @Composable
-private fun AppDialog(title: String, width: Int, height: Int, onClose: () -> Unit, content: @Composable () -> Unit) {
+private fun AppDialog(title: String, width: Int, height: Int, onClose: () -> Unit, ownedByMain: Boolean = false, content: @Composable () -> Unit) {
     val main = LocalShell.current.mainWindow ?: return
-    val owner = remember { java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().activeWindow ?: main }
+    // A dialog that replaces the one it was opened from (welcome → speed test) belongs to the main window: closing an owner disposes
+    // the windows it owns, which would leave this dialog's composition on a disposed container.
+    val owner = remember { if (ownedByMain) main else java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().activeWindow ?: main }
     val escape = remember { EscapeStack() }
     val close = rememberUpdatedState(onClose)
     DialogWindow(
@@ -220,7 +222,7 @@ fun ShellWindows(shell: ShellState, gameVm: GameViewModel) {
         }
     }
     if (shell.speedTestOpen) {
-        AppDialog("Engine speed test", 680, 620, onClose = { shell.speedTestOpen = false; shell.speedTestAuto = false }) {
+        AppDialog("Engine speed test", 680, 620, onClose = { shell.speedTestOpen = false; shell.speedTestAuto = false }, ownedByMain = shell.speedTestAuto) {
             SpeedTestScreen(app, autoStart = shell.speedTestAuto)
         }
     }
