@@ -2,14 +2,16 @@
 
 The bracket is the Android version this one was last brought up to date with.
 
-## 0.5.1 (A0.10.9) — 2026-12-08, experimental
+## 0.5.1 (A0.10.9) — 2026-12-08, Windows
+
+The first Windows version (beta). Linux stays at 0.5.0; the Windows version follows Linux once it has been tested.
 
 - **Windows beta:** a portable .zip and an .msi installer.
 - Fixed: starting the speed test from the Welcome screen showed "ComposeContainer is disposed".
 
-## 0.5.0 (A0.10.9) — 2026-12-08, experimental
+## 0.5.0 (A0.10.9) — 2026-12-08
 
-Experimental: 0.4.2 remains the current version, and Check for updates does not announce this one.
+First offered as experimental beside 0.4.2; now the current Linux version.
 
 - **New: sync with your phone** (File, Sync with phone). The computer shows a QR code, the phone scans it with "Sync with
   desktop" on its main menu, and the Match Library and its analyses, errors, My positions, folders, sets, quiz history,
