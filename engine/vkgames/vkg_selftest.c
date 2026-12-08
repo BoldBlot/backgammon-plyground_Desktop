@@ -13,6 +13,12 @@
  */
 #include "vkgames.c"
 
+#ifdef _WIN32
+/* Windows has no setenv; _putenv_s changes what getenv returns the same way (vk_mlp.c reads VKG_TILE with getenv). */
+static int vkg_setenv(const char *name, const char *value, int overwrite) { (void)overwrite; return _putenv_s(name, value); }
+#define setenv vkg_setenv
+#endif
+
 static const char *ST_TILES[] = {"88", "48", "84", "44"};
 static unsigned st_rs = 20261125u;
 static int st_rnd(int n) { st_rs = st_rs * 1103515245u + 12345u; return (int)((st_rs >> 8) % (unsigned)n); }
