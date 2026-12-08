@@ -18,10 +18,10 @@ enum class CpuLevel(val engineLevel: Int, val label: String, val description: St
     MAXIMUM(8, "Maximum", "3-ply, every legal move"),
 
     /**
-     * Match play with PureTD: checker play [GameSearch.G36], cube [GameSearch.C44] (short played-out games).
+     * Match play with PureTD: T-Roller 48 ([GameSearch.T48], cube [GameSearch.TC48]).
      * In money games, and with the other engines, it plays as [MAXIMUM].
      */
-    NEW_BEST(11, "New Best (experimental)", "Matches: 3-ply, then short played-out games"),
+    NEW_BEST(11, "New Best (experimental)", "Matches: T-Roller 48"),
 
     /** Plays at Grandmaster depth but makes errors and blunders at a set rate ([MistakeRate]). */
     MISTAKES(9, "Mistake rate", "Errors and blunders at a set rate");
@@ -220,7 +220,7 @@ enum class GameSearch(
 data class Depth(val plies: Int, val filter: MoveFilter = MoveFilter.ALL, val search: GameSearch? = null, val incomplete: Boolean = false) {
     val code: Int get() = (search?.code ?: (10 * plies + filter.ordinal)) + (if (incomplete) INCOMPLETE else 0)
 
-    /** "1-ply", "3-ply, pruned", "4-ply, all moves", "3-ply ±0.04", "3/144/7"; [cube] leaves the filter out. */
+    /** "1-ply", "3-ply, pruned", "4-ply, all moves", "3-ply ±0.04", "T-Roller 144"; [cube] leaves the filter out. */
     fun label(cube: Boolean = false): String = when {
         search != null -> search.label
         plies <= 1 -> "$plies-ply"
@@ -265,18 +265,24 @@ data class Depth(val plies: Int, val filter: MoveFilter = MoveFilter.ALL, val se
         const val INCOMPLETE = 100
         private const val DUAL = 1000
 
-        /** The deepest search in a pure race by default (Settings → Analysis → Races). */
-        const val RACE_DEFAULT = 4
+        /**
+         * The deepest search in a pure race by default (Settings → Analysis → Races): 3-ply since 0.10.3. 4-ply runs on the CPU
+         * only, so on a phone with T-Roller on the GPU it saved little (10-23 s a close race play); 3-ply picked the same plays
+         * in a real match's 15 race positions at 3-15 times less.
+         */
+        const val RACE_DEFAULT = 3
+        /** Race cube decisions keep their search at this cap and above (3-ply and 4-ply); below it they are capped too. */
+        const val RACE_CUBE_KEEP = 3
         /** The race depths offered: XG plies. */
         val RACE_DEPTHS = listOf(4, 3, 2, 1)
 
         /**
          * The plain code [code] searches with in a pure race during a game (0.10.1): the computer's play and the game's analysis. Checker
          * play: never played-out games (4-ply ranks close race plays as well as T-Roller 48, at half the time; notes on the late-game
-         * test), and at most [cap] plies. Cube decisions keep their search unless [cap] is below [RACE_DEFAULT].
+         * test), and at most [cap] plies. Cube decisions keep their search unless [cap] is below [RACE_CUBE_KEEP].
          */
         fun inRace(code: Int, cap: Int, cube: Boolean): Int {
-            if (cube && cap >= RACE_DEFAULT) return code
+            if (cube && cap >= RACE_CUBE_KEEP) return code
             val d = of(code)
             val p = if (d.search != null) d.plain.copy(incomplete = false) else d
             if (p.plies <= cap) return p.code

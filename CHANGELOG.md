@@ -2,6 +2,27 @@
 
 The bracket is the Android version this one was last brought up to date with.
 
+## 0.4.2 (A0.10.8) — 2026-12-08
+
+Brought up to date with Android 0.10.8 (builds 125 to 130; Android 0.10.3 to 0.10.8).
+
+- **Fixed:** checker mistakes judged as you played (as with Show mistakes immediately) were not saved to My positions or
+  New errors. Add earlier ones with Save in the match review.
+- **Background analysis** keeps the GPU whenever nothing else is searching, so the last decisions of a game or match finish
+  sooner.
+- **Races:** 3-ply is the new default for the deepest race search (Preferences, Analysis). The setting starts at 3-ply once:
+  if you had picked a depth, pick it again.
+- **Deep dive, grid of two changes:** its options sit just above the grid (Colour, Lead, Equity, Within); Equity is new.
+- **Deep dive, Preferences:** Grid fill shows how close the other followed plays are (Solid, Fixed bars, Expandable bars,
+  Blocks), and Colours has palettes for colour blindness (Red-green, Blue-yellow) and a Custom one.
+- **Quiz:** clicking an empty point (or an opponent's blot) makes that point, and clicking the bear-off tray bears off as
+  many checkers as the roll allows.
+- **My positions:** Move and Copy to folder, for selected positions or the whole list as filtered. A new folder's name typed
+  but not added with + now counts too.
+- A Clear button beside Filter while a filter is on; the filter shows as 12/140 and the sort button uses short names.
+- **New Best opponent:** now T-Roller 48, so it thinks longer.
+- The 3/36/7 and 3/144/7 depths are gone from Training and Autofinish.
+
 ## 0.4.1 (A0.10.2) — 2026-12-05
 
 Brought up to date with Android 0.10.2 (builds 121 to 124; Android 0.9.40 to 0.10.2), and the tester's requests of 5 December.

@@ -260,7 +260,7 @@ fun androidx.compose.foundation.layout.ColumnScope.NewGamePanel(
         } else Toggle("Crawford rule", crawford, enabled = cube) { crawford = it }
         Text("Opponent", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 6.dp, bottom = 2.dp))
         if (engineChoice) EngineChips(engine, { engine = it }, Modifier.padding(bottom = 4.dp))
-            LevelRow(CpuLevel.NEW_BEST.label, "Matches with PureTD: 3-ply, then short played-out games · otherwise as PR <1", level == CpuLevel.NEW_BEST) { level = CpuLevel.NEW_BEST }
+            LevelRow(CpuLevel.NEW_BEST.label, "Matches with PureTD: T-Roller 48 · otherwise as PR <1", level == CpuLevel.NEW_BEST) { level = CpuLevel.NEW_BEST }
         LevelRow("PR <1 · World champion", "Checker 3-ply, all moves, cube 3-ply · no mistakes", level == CpuLevel.MAXIMUM) { level = CpuLevel.MAXIMUM }
         LevelRow("PR <2 · World class", "Checker 2-ply, all moves, cube 2-ply · no mistakes · faster", level == CpuLevel.STRONG) { level = CpuLevel.STRONG }
         val preset = MistakeRate.presets.firstOrNull { it.rate == mistakes }
@@ -717,9 +717,9 @@ fun NewErrorsScreen(
         onBack = {}, railRight = settings?.railRight ?: true, snackbar = snackbar,
         options = if (errors.isNullOrEmpty()) null else {
             {
-                com.boldblot.backgammonplyground.ui.positions.SortChip(BlunderSort.entries, sort, { it.label }) { o ->
+                com.boldblot.backgammonplyground.ui.positions.SortChip(BlunderSort.entries, sort, { it.label }, chip = { it.short }, onSelect = { o ->
                     scope.launch { app.settings.update { s -> s.copy(blunderSort = o) } }
-                }
+                })
                 LabelFilterButton(filterKeys, filter, setFilter, count = { f -> errors.orEmpty().count { Labels.matches(it.labels, f) } }, total = errors.orEmpty().size)
             }
         },
@@ -899,7 +899,11 @@ private fun DeepDiveSettings(s: Settings, update: (f: (Settings) -> Settings) ->
     )
     Text("Close plays: within ${"%.3f".format(java.util.Locale.US, s.deepDiveClose)}", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp))
     Slider(value = s.deepDiveClose, valueRange = 0.005f..0.1f, steps = 18, onValueChange = { v -> update { it.copy(deepDiveClose = (Math.round(v * 200) / 200f).coerceIn(0.005f, 0.1f)) } })
-    Note("The grid of two changes can show, in each square, how many plays are within this of the best.")
+    Note(
+        "The grid of two changes can show, in each square, how many plays are within this of the best. The bars and blocks " +
+            "of the grid's Colour option use it too: a play at this distance is a thin sliver, the best play fills the square.",
+    )
+    com.boldblot.backgammonplyground.ui.deepdive.DiveColourSettings(s, update)
 }
 
 /** The pages of Settings, each opened from the Settings list. */
@@ -1546,10 +1550,10 @@ private fun AnalysisSettings(app: PlyGroundApp, s: Settings, update: (f: (Settin
     Text("Races", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp))
     Chips("Deepest search once contact is broken", Depth.RACE_DEPTHS, s.raceDepth, { "$it-ply" }) { n -> update { it.copy(raceDepth = n) } }
     Note(
-        "In a pure race checker plays are never played out: 4-ply ranks them as well as T-Roller, in half the time. " +
-            "On a slower computer, a shallower depth keeps the analysis up with quick plays at the end of a game. " +
+        "In a pure race checker plays are never played out. 3-ply ranks them almost always as 4-ply does, several " +
+            "times faster, so the analysis keeps up with quick plays at the end of a game. " +
             "Games only: the computer's play and the analysis during a game (not the quiz, Analyze Position or Analyze " +
-            "again). Below 4-ply, cube decisions too.",
+            "again). Below 3-ply, cube decisions too.",
     )
     Text("Long searches", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp))
     LimitPicker("An analysis offers to stop after", s.analysisLimit) { n -> update { it.copy(analysisLimit = n) } }

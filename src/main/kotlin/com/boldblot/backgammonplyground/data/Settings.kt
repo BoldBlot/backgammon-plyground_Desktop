@@ -76,6 +76,19 @@ enum class MeterMode(val label: String) { OFF("Off"), BAR("Bar"), BAR_AND_NUMBER
  */
 enum class QuickCubeCheck(val label: String, val plies: Int) { OFF("Off", 0), ONE("1-ply", 1), TWO("2-ply", 2) }
 
+/** Deep dive grid, Colour mode: how a square shows the followed plays that are close to the best. */
+enum class GridFill(val label: String) {
+    SOLID("Solid"), FIXED_BARS("Fixed bars"), BARS("Expandable bars"), BLOCKS("Blocks")
+}
+
+/** Deep dive colours: the standard set, two for colour-blind users, or the user's own. */
+enum class DivePalette(val label: String, val note: String) {
+    STANDARD("Standard", "The original colours."),
+    RED_GREEN("Red-green", "For protanopia and deuteranopia (the common red-green colour blindness): blue, orange, pink, sky blue."),
+    BLUE_YELLOW("Blue-yellow", "For tritanopia: red, teal, sky blue, plum."),
+    CUSTOM("Custom", "Pick each colour yourself."),
+}
+
 /** How errors (equity lost) are shown everywhere: equity (-0.026) or thousandths of it (-26.0 mEq). */
 enum class ErrorUnit(val label: String) { EQ("Eq (0.026)"), MEQ("mEq (26.0)") }
 
@@ -125,14 +138,15 @@ enum class ErrorsMode(val label: String) {
 enum class ErrorsSort(val label: String) { NO_FOLDER("No folder"), SPLIT("Checker and Cube folders") }
 
 /** Order of the blunder list. */
-enum class BlunderSort(val label: String) { BIGGEST("Biggest first"), NEWEST("Newest first") }
+enum class BlunderSort(val label: String, val short: String) { BIGGEST("Biggest first", "Biggest"), NEWEST("Newest first", "Newest") }
 
 /**
  * The order of a My positions folder. BIGGEST and NEWEST keep [BlunderSort]'s names (the stored value, shared up to 0.9.0);
  * the balance orders go by quiz answers right minus missed, positions never answered last.
  */
-enum class PositionsSort(val label: String) {
-    BIGGEST("Biggest first"), NEWEST("Newest first"), BALANCE_LOW("Quiz balance: lowest first"), BALANCE_HIGH("Quiz balance: highest first");
+enum class PositionsSort(val label: String, /** On the chip, which shares its row with Filter and Clear. */ val short: String) {
+    BIGGEST("Biggest first", "Biggest"), NEWEST("Newest first", "Newest"),
+    BALANCE_LOW("Quiz balance: lowest first", "Balance \u2191"), BALANCE_HIGH("Quiz balance: highest first", "Balance \u2193");
 
     /** [all] (newest first, as stored) in this order; [error]: what was played in the game cost, null when not known. */
     fun <T> sort(all: List<T>, error: (T) -> Float?, balance: (T) -> Int, answered: (T) -> Boolean): List<T> = when (this) {
@@ -146,15 +160,11 @@ enum class PositionsSort(val label: String) {
 /** The analysis depth while mistakes are shown immediately (Intuition training); [plies] 0 = as in Settings → Analysis. */
 enum class IntuitionDepth(val label: String, val plies: Int) {
     SAME("Same as Analysis", 0), ONE("1-ply", 1), TWO("2-ply", 2), THREE("3-ply", 3),
-    /** Matches only (money games: 3-ply): [plies] is the checker [GameSearch] code; cube decisions [GameSearch.C44]. */
-    G36("3/36/7", GameSearch.G36.code), G144("3/144/7", GameSearch.G144.code),
 }
 
 /** How deep autofinish looks when it plays the human's side; never noise. */
 enum class AutoFinishDepth(val label: String, val plies: Int) {
     ONE("1-ply", 1), TWO("2-ply", 2), THREE("3-ply", 3),
-    /** Matches only (money games: 3-ply): [plies] is the checker [GameSearch] code; cube decisions [GameSearch.C44]. */
-    G36("3/36/7", GameSearch.G36.code),
 }
 
 /** Pause after each move while autofinish plays the game out. */
@@ -246,6 +256,11 @@ data class Settings(
     val deepDiveInitial: Int = 1,
     /** Deep dive, the 2D board's "within" count: plays within this equity of the best. */
     val deepDiveClose: Float = 0.02f,
+    /** Deep dive grid, Colour mode: how close plays share a square. */
+    val deepDiveGridFill: GridFill = GridFill.SOLID,
+    /** Deep dive colours; [deepDiveCustomColours] ("AARRGGBB" x5: plays 1-4, too good) are used with [DivePalette.CUSTOM]. */
+    val deepDivePalette: DivePalette = DivePalette.STANDARD,
+    val deepDiveCustomColours: String = "",
     /** Deep dive comparison: only the followed plays, ply by ply up to [deepDiveCompareMax], a play left once it loses [deepDiveCompareCut]. */
     val deepDiveCompare: Boolean = false,
     val deepDiveCompareMax: Int = 3,
@@ -548,22 +563,14 @@ data class Settings(
 
     /** The depths decisions are analyzed at during play: in Intuition training [intuitionDepth] when set. */
     val playCheckerCode: Int
-        get() = when (val p = intuitionPlies) {
-            null -> checkerCode
-            in 1..Depth.MAX_SEARCH_PLIES -> Depth(p, moveFilter).offered(slowModes).code
-            else -> Depth.dual(Depth(3, moveFilter).offered(slowModes).code, p)
-        }
+        get() = intuitionPlies?.let { Depth(it, moveFilter).offered(slowModes).code } ?: checkerCode
     val playCubeCode: Int
-        get() = when (val p = intuitionPlies) {
-            null -> cubeCode
-            in 1..Depth.MAX_SEARCH_PLIES -> Depth(p).offered(slowModes).code
-            else -> Depth.dual(Depth(3).offered(slowModes).code, GameSearch.C44.code)
-        }
+        get() = intuitionPlies?.let { Depth(it).offered(slowModes).code } ?: cubeCode
     /** What autofinish plays the human's side with (see [AutoFinishDepth]). */
     val autoCheckerCode: Int
-        get() = autoFinishDepth.plies.let { if (it <= 1) Depth(1).code else if (it <= Depth.MAX_SEARCH_PLIES) Depth(it, MoveFilter.NARROW).code else Depth.dual(Depth(3, MoveFilter.NARROW).code, it) }
+        get() = autoFinishDepth.plies.let { if (it <= 1) Depth(1).code else Depth(it, MoveFilter.NARROW).code }
     val autoCubeCode: Int
-        get() = autoFinishDepth.plies.let { if (it <= Depth.MAX_SEARCH_PLIES) Depth(it.coerceAtLeast(1)).code else Depth.dual(Depth(3).code, GameSearch.C44.code) }
+        get() = Depth(autoFinishDepth.plies).code
     private val intuitionPlies: Int?
         get() = intuitionDepth.plies.takeIf { it > 0 && trainingMode == TrainingMode.IMMEDIATE }
 
@@ -575,8 +582,8 @@ data class Settings(
 }
 
 /**
- * The defaults of a new installation (from 0.8.15): PureTD's compact 4L network, and match play analyzed by short
- * played-out games (checker 3/36/7, cube 3/44/7). Installations from before keep [Settings]'s defaults.
+ * The defaults of a new installation (from 0.8.15): PureTD's compact 4L network, and match play analyzed at 3-ply, fast.
+ * Installations from before keep [Settings]'s defaults.
  */
 val NEW_INSTALL = Settings(
     puretdNet = PureTdNet.COMPACT, moveFilter = MoveFilter.FAST, cubeFast = true,
@@ -672,6 +679,9 @@ class SettingsStore(file: File) {
         val deepDiveAutoBest = booleanPreferencesKey("deep_dive_auto_best")
         val deepDiveStaggered = booleanPreferencesKey("deep_dive_staggered")
         val deepDiveClose = floatPreferencesKey("deep_dive_close")
+        val deepDiveGridFill = stringPreferencesKey("deep_dive_grid_fill")
+        val deepDivePalette = stringPreferencesKey("deep_dive_palette")
+        val deepDiveCustomColours = stringPreferencesKey("deep_dive_custom_colours")
         val deepDiveInitial = intPreferencesKey("deep_dive_initial")
         /** [deepDiveInitial] was saved since 1-ply became its default: what an older version saved is not a choice. */
         val deepDiveInitialChosen = booleanPreferencesKey("deep_dive_initial_chosen")
@@ -694,6 +704,8 @@ class SettingsStore(file: File) {
         val backgroundGatesOnly = booleanPreferencesKey("background_gates_only")
         val gamesGap = floatPreferencesKey("games_gap")
         val raceDepth = intPreferencesKey("race_depth")
+        /** [raceDepth] was saved since 3-ply became its default (0.10.3): what 0.10.1-0.10.2 saved is not a choice. */
+        val raceDepthChosen = booleanPreferencesKey("race_depth_chosen")
         val quizReanalyze = booleanPreferencesKey("quiz_reanalyze")
         val quizLookAhead = intPreferencesKey("quiz_look_ahead")
         val quizAnswerFirst = booleanPreferencesKey("quiz_answer_first")
@@ -841,6 +853,9 @@ class SettingsStore(file: File) {
             deepDiveAutoBest = p[Keys.deepDiveAutoBest] ?: d.deepDiveAutoBest,
             deepDiveStaggered = p[Keys.deepDiveStaggered] ?: d.deepDiveStaggered,
             deepDiveClose = p[Keys.deepDiveClose] ?: d.deepDiveClose,
+            deepDiveGridFill = p.enum(Keys.deepDiveGridFill, d.deepDiveGridFill),
+            deepDivePalette = p.enum(Keys.deepDivePalette, d.deepDivePalette),
+            deepDiveCustomColours = p[Keys.deepDiveCustomColours] ?: d.deepDiveCustomColours,
             // Step up (build 108) on: the initial pass at 1-ply.
             // From 0.9.39 everyone starts at 1-ply once (older versions saved Off with any setting); then the choice stays.
             deepDiveInitial = p[Keys.deepDiveInitial].takeIf { p[Keys.deepDiveInitialChosen] == true } ?: d.deepDiveInitial,
@@ -862,7 +877,7 @@ class SettingsStore(file: File) {
             gamesOnErrorsOnly = p[Keys.gamesOnErrorsOnly] ?: d.gamesOnErrorsOnly,
             backgroundGatesOnly = p[Keys.backgroundGatesOnly] ?: d.backgroundGatesOnly,
             gamesGap = p[Keys.gamesGap] ?: d.gamesGap,
-            raceDepth = (p[Keys.raceDepth] ?: d.raceDepth).takeIf { it in Depth.RACE_DEPTHS } ?: d.raceDepth,
+            raceDepth = p[Keys.raceDepth].takeIf { p[Keys.raceDepthChosen] == true && it in Depth.RACE_DEPTHS } ?: d.raceDepth,
             quizReanalyze = p[Keys.quizReanalyze] ?: d.quizReanalyze,
             quizLookAhead = p[Keys.quizLookAhead] ?: d.quizLookAhead,
             quizAnswerFirst = p[Keys.quizAnswerFirst] ?: d.quizAnswerFirst,
@@ -1005,6 +1020,9 @@ class SettingsStore(file: File) {
             p[Keys.deepDiveAutoBest] = s.deepDiveAutoBest
             p[Keys.deepDiveStaggered] = s.deepDiveStaggered
             p[Keys.deepDiveClose] = s.deepDiveClose
+            p[Keys.deepDiveGridFill] = s.deepDiveGridFill.name
+            p[Keys.deepDivePalette] = s.deepDivePalette.name
+            p[Keys.deepDiveCustomColours] = s.deepDiveCustomColours
             p[Keys.deepDiveInitial] = s.deepDiveInitial
             p[Keys.deepDiveInitialChosen] = true
             p[Keys.deepDiveCompare] = s.deepDiveCompare
@@ -1026,6 +1044,7 @@ class SettingsStore(file: File) {
             p[Keys.backgroundGatesOnly] = s.backgroundGatesOnly
             p[Keys.gamesGap] = s.gamesGap
             p[Keys.raceDepth] = s.raceDepth
+            p[Keys.raceDepthChosen] = true
             p[Keys.quizReanalyze] = s.quizReanalyze
             p[Keys.quizLookAhead] = s.quizLookAhead
             p[Keys.quizAnswerFirst] = s.quizAnswerFirst

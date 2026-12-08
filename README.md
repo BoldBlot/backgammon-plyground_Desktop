@@ -4,7 +4,7 @@ Play a world-class backgammon engine, review every game, and learn from every mi
 [Backgammon PlyGround](https://github.com/BoldBlot/backgammon-plyground) for Android: a separate project that started as a copy
 of the Android app and has its own desktop interface, in the style of eXtreme Gammon and GNU Backgammon.
 
-**Status:** version 0.4.1, in development, on Linux (x86-64) only. For now you build it from
+**Status:** version 0.4.2, in development, on Linux (x86-64) only. For now you build it from
 source. Windows and macOS may follow.
 
 ## What it does

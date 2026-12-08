@@ -29,7 +29,10 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.SwapVert
-import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -50,7 +53,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
-import com.boldblot.backgammonplyground.ui.components.negativeChipColors
 import com.boldblot.backgammonplyground.ui.components.desktopVerticalScroll
 
 /**
@@ -109,11 +111,11 @@ fun SelectionActions(count: Int, allSelected: Boolean, onAll: () -> Unit, onDone
 
 /** A sort order chip: the current order, a menu of the others. */
 @Composable
-fun <T> SortChip(entries: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit) {
+fun <T> SortChip(entries: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit, chip: (T) -> String = label) {
     var open by remember { mutableStateOf(false) }
     Box {
         FilterChip(
-            selected = false, onClick = { open = true }, label = { Text(label(selected), maxLines = 1) },
+            selected = false, onClick = { open = true }, label = { Text(chip(selected), maxLines = 1) },
             leadingIcon = { Icon(Icons.Default.SwapVert, "Sort order") },
         )
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
@@ -128,13 +130,30 @@ fun <T> SortChip(entries: List<T>, selected: T, label: (T) -> String, onSelect: 
     }
 }
 
-/** A white action button of the action bar (or the side column). */
+/**
+ * A white action button of the action bar (or the side column). It looks like an assist chip with less room around the
+ * icon and the text, so that a folder's Quiz, Move, Copy and Delete fit one row of a 360 dp phone.
+ */
 @Composable
 fun FolderAction(text: String, icon: ImageVector?, enabled: Boolean = true, iconContent: (@Composable () -> Unit)? = null, onClick: () -> Unit) {
-    AssistChip(
-        onClick = onClick, enabled = enabled, label = { Text(text, maxLines = 1) }, colors = negativeChipColors(), border = null,
-        leadingIcon = iconContent ?: icon?.let { { Icon(it, null, Modifier.size(AssistChipDefaults.IconSize)) } },
-    )
+    val scheme = MaterialTheme.colorScheme
+    val leading = iconContent ?: icon?.let { { Icon(it, null, Modifier.size(AssistChipDefaults.IconSize)) } }
+    Button(
+        onClick = onClick, enabled = enabled, shape = AssistChipDefaults.shape,
+        // The room outside the height keeps rows of them apart, as chips are.
+        modifier = Modifier.minimumInteractiveComponentSize().height(32.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = scheme.inverseSurface, contentColor = scheme.inverseOnSurface,
+            disabledContainerColor = scheme.inverseSurface.copy(alpha = 0.25f), disabledContentColor = scheme.onSurface.copy(alpha = 0.45f),
+        ),
+        contentPadding = PaddingValues(start = if (leading != null) 8.dp else 12.dp, end = if (leading != null) 10.dp else 12.dp),
+    ) {
+        if (leading != null) {
+            leading()
+            Spacer(Modifier.width(6.dp))
+        }
+        Text(text, maxLines = 1)
+    }
 }
 
 /** Whether the screen is in landscape. */
