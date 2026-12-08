@@ -160,6 +160,11 @@ fun ShellWindows(shell: ShellState, gameVm: GameViewModel) {
             PreferencesContent(app, shell)
         }
     }
+    if (shell.syncOpen) {
+        AppDialog("Sync with phone", 520, 700, onClose = { shell.syncOpen = false }) {
+            com.boldblot.backgammonplyground.ui.sync.SyncContent(app) { shell.syncOpen = false }
+        }
+    }
     shell.quizSetup?.let { setup ->
         AppDialog("Quiz", 620, 680, onClose = { shell.quizSetup = null }) {
             QuizMenuScreen(

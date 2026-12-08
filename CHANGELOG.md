@@ -2,6 +2,23 @@
 
 The bracket is the Android version this one was last brought up to date with.
 
+## 0.5.0 (A0.10.9) — 2026-12-08, experimental
+
+Experimental: 0.4.2 remains the current version, and Check for updates does not announce this one.
+
+- **New: sync with your phone** (File, Sync with phone). The computer shows a QR code, the phone scans it with "Sync with
+  desktop" on its main menu, and the Match Library and its analyses, errors, My positions, folders, sets, quiz history,
+  your labels and board designs are brought up to date in both directions. It needs Backgammon PlyGround 0.10.9 or newer
+  on the phone.
+- The two talk directly over your own network, encrypted with a key that is only in the QR code. Nothing goes over the
+  internet, and the computer listens only while the sync window is open.
+- **Deletions are synced too**, including *Clear match history* and *Delete all positions*: what you cleared on one
+  device is removed from the other at the next sync. The limits (Match Library, Learned, New errors) stay each device's own.
+- A match in progress is not synced. A position's ID tag can differ between the two devices.
+- **Going back to 0.4:** this version changes the database, and 0.4 cannot open it afterwards. Your data as 0.4 left it is
+  copied first, to `plyground-before-sync.db` in `~/.local/share/BackgammonPlyGround`. To go back, quit, delete
+  `plyground.db`, `plyground.db-wal` and `plyground.db-shm` there, and rename the copy to `plyground.db`.
+
 ## 0.4.2 (A0.10.8) — 2026-12-08
 
 Brought up to date with Android 0.10.8 (builds 125 to 130; Android 0.10.3 to 0.10.8).

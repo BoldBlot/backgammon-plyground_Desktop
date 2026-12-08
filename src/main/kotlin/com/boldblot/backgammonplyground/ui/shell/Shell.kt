@@ -65,6 +65,7 @@ class ShellState(val app: PlyGroundApp) {
     /** The Welcome dialog: null is closed; true when it comes up on a new install. */
     var welcome by mutableStateOf<Boolean?>(null)
     var preferencesOpen by mutableStateOf(false)
+    var syncOpen by mutableStateOf(false)
     var preferencesGroup by mutableStateOf(SettingsGroup.TRAINING)
     var quizSetup by mutableStateOf<QuizSetup?>(null)
 

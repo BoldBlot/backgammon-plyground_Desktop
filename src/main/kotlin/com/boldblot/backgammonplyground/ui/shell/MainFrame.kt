@@ -206,6 +206,9 @@ fun FrameWindowScope.AppMenuBar(shell: ShellState, gameVm: GameViewModel, onFull
             Item("Export matches…") { shell.exportMatches = true; shell.libraryOpen = true }
             Item("Export positions…") { shell.exportPositions = true; shell.positionsOpen = true }
             Separator()
+            // Lists left open would show what was there before the sync.
+            Item("Sync with phone…") { shell.libraryOpen = false; shell.positionsOpen = false; shell.statisticsOpen = false; shell.syncOpen = true }
+            Separator()
             CmdItem(cmds, Cmd.SAVE_BOARD, "Save board picture…")
             CmdItem(cmds, Cmd.SAVE_TOP5, "Save board with top 5…")
             Separator()

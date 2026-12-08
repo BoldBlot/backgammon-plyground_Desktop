@@ -181,7 +181,7 @@ class PlyGroundApp {
     /** The automatic methods' New errors: only the [keep] newest errors left out stay. */
     private suspend fun trimNewErrors(keep: Int) {
         val ids = repository.blunders(com.boldblot.backgammonplyground.data.BlunderSort.NEWEST).map { it.entity.id }
-        NewErrors.overflow(ids, keep).takeIf { it.isNotEmpty() }?.let { repository.removeBlunders(it) }
+        NewErrors.overflow(ids, keep).takeIf { it.isNotEmpty() }?.let { repository.trimBlunders(it) }
     }
 
     /** Called when the window closes: stops new work and lets the database finish what it is writing. */

@@ -2064,6 +2064,14 @@ fun AboutScreen(
                 style = MaterialTheme.typography.bodySmall,
             )
             Spacer(Modifier.height(16.dp))
+            Text("QR code generator", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "QR Code generator library (nayuki.io/page/qr-code-generator-library). Copyright © Project Nayuki, " +
+                    "MIT licence, with the same terms as above.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Spacer(Modifier.height(16.dp))
             Text("Match equity table", style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(4.dp))
             Text(
