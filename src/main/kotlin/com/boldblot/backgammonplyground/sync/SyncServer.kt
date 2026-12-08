@@ -149,9 +149,15 @@ class SyncServer private constructor(private val socket: ServerSocket, private v
     /** The addresses the system has heard from lately; a phone that tried to connect is likely among them. */
     private fun neighbours(): List<String> = runCatching {
         val mine = localAddresses().mapTo(HashSet()) { it.ip }
-        File("/proc/net/arp").readLines().drop(1).mapNotNull { line ->
-            line.trim().split(Regex("\\s+")).firstOrNull()?.takeIf { it !in mine }
+        val all = if (com.boldblot.backgammonplyground.DataDirs.isWindows) {
+            val p = ProcessBuilder("arp", "-a").redirectErrorStream(true).start()
+            val out = p.inputStream.bufferedReader().readText()
+            p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)
+            windowsArpNeighbours(out)
+        } else {
+            File("/proc/net/arp").readLines().drop(1).mapNotNull { line -> line.trim().split(Regex("\\s+")).firstOrNull() }
         }
+        all.filter { it !in mine }
     }.getOrDefault(emptyList())
 
     /** Stops waiting, and any sync under way. */
@@ -182,4 +188,19 @@ class SyncServer private constructor(private val socket: ServerSocket, private v
             throw IOException("Ports $SYNC_PORT to ${SYNC_PORT + SYNC_PORTS - 1} are all in use", last)
         }
     }
+}
+
+/**
+ * The addresses in Windows' `arp -a` output: rows of an IPv4 address and a hardware address, without broadcast and
+ * multicast ones. The type column ("dynamic") is translated on other Windows languages, so it isn't read.
+ */
+internal fun windowsArpNeighbours(out: String): List<String> {
+    val ip = Regex("""\d{1,3}(\.\d{1,3}){3}""")
+    val mac = Regex("""[0-9a-fA-F]{2}(-[0-9a-fA-F]{2}){5}""")
+    return out.lineSequence().mapNotNull { line ->
+        val cols = line.trim().split(Regex("\\s+"))
+        if (cols.size < 2 || !ip.matches(cols[0]) || !mac.matches(cols[1])) return@mapNotNull null
+        val hw = cols[1].lowercase()
+        if (hw == "ff-ff-ff-ff-ff-ff" || hw.startsWith("01-00-5e")) null else cols[0]
+    }.distinct().toList()
 }

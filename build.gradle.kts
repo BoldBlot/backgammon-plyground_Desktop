@@ -103,17 +103,22 @@ dependencies {
 }
 
 // The engines: one JNI library per CPU level (engine/CMakeLists.txt), built with CMake and Ninja.
+// On Windows: MinGW-w64 gcc and a POSIX sh (the GitHub workflow's MSYS2 and Git for Windows).
 val engineLevels = listOf("x86-64", "x86-64-v3")
+val onWindows = System.getProperty("os.name").startsWith("Windows")
+val nativeOsDir = if (onWindows) "windows-x64" else "linux-x64"
+val windowsCompiler = if (onWindows) " -DCMAKE_C_COMPILER=gcc" else ""
 val engineBuildTasks = engineLevels.map { level ->
     tasks.register<Exec>("buildEngine-$level") {
         val buildDir = layout.buildDirectory.dir("engine/$level")
+        val dir = buildDir.get().asFile.invariantSeparatorsPath   // sh would eat Windows' backslashes
         inputs.dir("engine")
         outputs.dir(buildDir)
         // CMake skips bgjni, without an error, unless JAVA_HOME is set: use the JDK that runs Gradle.
         environment("JAVA_HOME", System.getProperty("java.home"))
         commandLine("sh", "-c",
-            "cmake -S engine -B ${buildDir.get().asFile} -G Ninja -DCMAKE_BUILD_TYPE=Release -DBG_MARCH=$level > /dev/null && " +
-                "cmake --build ${buildDir.get().asFile} > ${buildDir.get().asFile}.log 2>&1 || { tail -30 ${buildDir.get().asFile}.log; exit 1; }")
+            "cmake -S engine -B $dir -G Ninja -DCMAKE_BUILD_TYPE=Release -DBG_MARCH=$level$windowsCompiler > /dev/null && " +
+                "cmake --build $dir > $dir.log 2>&1 || { tail -30 $dir.log; exit 1; }")
     }
 }
 
@@ -122,9 +127,9 @@ val stageAppResources = tasks.register<Sync>("stageAppResources") {
     into(layout.buildDirectory.dir("app-resources"))
     from("engine-data") { into("common/engine-data") }
     engineLevels.forEachIndexed { i, level ->
-        from(layout.buildDirectory.file("engine/$level/libbgjni-$level.so")) { into("linux-x64/native") }
+        from(layout.buildDirectory.file("engine/$level/${System.mapLibraryName("bgjni-$level")}")) { into("$nativeOsDir/native") }
         // The GPU games' library: only where libvulkan was found at build time (engine/CMakeLists.txt).
-        from(layout.buildDirectory.file("engine/$level/libvkgames-$level.so")) { into("linux-x64/native") }
+        from(layout.buildDirectory.file("engine/$level/${System.mapLibraryName("vkgames-$level")}")) { into("$nativeOsDir/native") }
     }
     dependsOn(engineBuildTasks)
 }
@@ -136,13 +141,14 @@ compose.desktop {
         jvmArgs("--enable-native-access=ALL-UNNAMED")
         nativeDistributions {
             // AppImage here is only the app folder; scripts/package-appimage.sh makes the single file from it.
-            targetFormats(TargetFormat.AppImage, TargetFormat.Deb)
+            // Windows: the .msi; the portable .zip is createDistributable's folder, zipped by the GitHub workflow.
+            targetFormats(TargetFormat.AppImage, TargetFormat.Deb, TargetFormat.Msi)
             packageName = "BackgammonPlyGround"
             packageVersion = desktopVersion
             description = "Play a world-class backgammon engine, review every game, learn from every mistake"
             vendor = "Bold Blot"
             licenseFile.set(project.file("LICENSE"))
-            modules("java.sql", "jdk.unsupported")
+            modules("java.sql", "jdk.unsupported", "jdk.management")   // jdk.management: the CPU level on Windows (EngineFiles)
             linux {
                 packageName = "backgammon-plyground"
                 debMaintainer = "support@boldblot.com"
@@ -150,6 +156,15 @@ compose.desktop {
                 appCategory = "games"
                 shortcut = true
                 iconFile.set(project.file("src/main/composeResources/drawable/plyground_logo.png"))
+            }
+            windows {
+                menuGroup = "Backgammon PlyGround"
+                shortcut = true
+                dirChooser = true
+                perUserInstall = true
+                // Never change: Windows recognizes an upgrade of the installed app by it.
+                upgradeUuid = "f1d70c3f-1822-4627-a026-9814925ec6dc"
+                iconFile.set(project.file("packaging/plyground.ico"))
             }
         }
     }

@@ -21,7 +21,8 @@ object EngineFiles {
 
     /**
      * The library level this CPU can run: "x86-64-v3" needs AVX2, FMA, BMI1, BMI2, F16C, LZCNT, MOVBE and AVX
-     * (the x86-64-v3 feature level); otherwise the baseline "x86-64". [flags] are the CPU's /proc/cpuinfo flags.
+     * (the x86-64-v3 feature level); otherwise the baseline "x86-64". [flags] are the CPU's /proc/cpuinfo flags
+     * (on Windows, [jvmCpuFlags]).
      */
     fun cpuLevel(flags: Set<String>): String {
         val v3 = listOf("avx", "avx2", "bmi1", "bmi2", "fma", "f16c", "abm", "movbe")
@@ -29,9 +30,27 @@ object EngineFiles {
         return if (v3.all { it in flags }) "x86-64-v3" else "x86-64"
     }
 
-    private fun hostFlags(): Set<String> = runCatching {
+    private fun hostFlags(): Set<String> = if (DataDirs.isWindows) jvmCpuFlags() else runCatching {
         File("/proc/cpuinfo").useLines { ls ->
             ls.firstOrNull { it.startsWith("flags") }?.substringAfter(':')?.trim()?.split(Regex("\\s+"))?.toSet().orEmpty()
+        }
+    }.getOrDefault(emptySet())
+
+    /**
+     * Windows has no /proc/cpuinfo: the JVM's own CPU detection, as /proc/cpuinfo's names. F16C and MOVBE have no JVM
+     * flag; every CPU with AVX2, FMA and BMI2 has them.
+     */
+    internal fun jvmCpuFlags(): Set<String> = runCatching {
+        val vm = java.lang.management.ManagementFactory.getPlatformMXBean(com.sun.management.HotSpotDiagnosticMXBean::class.java)
+        fun opt(name: String) = vm.getVMOption(name).value
+        buildSet {
+            val avx = opt("UseAVX").toInt()
+            if (avx >= 1) add("avx")
+            if (avx >= 2) addAll(listOf("avx2", "f16c", "movbe"))
+            if (opt("UseFMA") == "true") add("fma")
+            if (opt("UseBMI1Instructions") == "true") add("bmi1")
+            if (opt("UseBMI2Instructions") == "true") add("bmi2")
+            if (opt("UseCountLeadingZerosInstruction") == "true") add("abm")
         }
     }.getOrDefault(emptySet())
 
@@ -44,6 +63,7 @@ object EngineFiles {
 
     /**
      * Loads libbgjni from [libraryPath], `-Dbgjni.library=...`, or the bundled `native/libbgjni-<level>.so`
+     * (`bgjni-<level>.dll` on Windows)
      * chosen by CPU detection (`-Dbgjni.level=` forces a level).
      */
     @Synchronized
@@ -52,10 +72,10 @@ object EngineFiles {
         val explicit = libraryPath ?: System.getProperty("bgjni.library")
         if (explicit != null) {
             System.load(explicit)
-            loadedLevel = Regex("libbgjni-(.*)\\.so").find(File(explicit).name)?.groupValues?.get(1) ?: "unknown"
+            loadedLevel = Regex("(?:lib)?bgjni-(.*)\\.(?:so|dll)").find(File(explicit).name)?.groupValues?.get(1) ?: "unknown"
         } else {
             val level = System.getProperty("bgjni.level") ?: cpuLevel(hostFlags())
-            val lib = File(libDir, "libbgjni-$level.so")
+            val lib = File(libDir, System.mapLibraryName("bgjni-$level"))
             check(lib.isFile) { "The engine library is missing: $lib" }
             System.load(lib.absolutePath)
             loadedLevel = level
@@ -72,7 +92,7 @@ object EngineFiles {
         val explicit = System.getProperty("vkgames.library")
         if (explicit != null) { System.load(explicit); return }
         load()
-        val lib = File(libDir, "libvkgames-$loadedLevel.so")
+        val lib = File(libDir, System.mapLibraryName("vkgames-$loadedLevel"))
         check(lib.isFile) { "The GPU games library is missing: $lib" }
         System.load(lib.absolutePath)
     }

@@ -27,14 +27,32 @@ endif()
 
 # bgjni (the app's library, also used by the JVM tests) exports only JNI_OnLoad and the Java_* functions:
 # hidden visibility, a version script, and no exports from the static libraries linked into it.
+# Windows (MinGW-w64): a DLL exports only what is marked __declspec(dllexport), which JNIEXPORT is, so no version script;
+# the C runtime and winpthreads are linked in, so the DLL needs nothing beside it.
 function(bgjni_link_options target)
     target_compile_options(${target} PRIVATE -fvisibility=hidden)
-    target_link_options(${target} PRIVATE
-        -Wl,--version-script=${CMAKE_CURRENT_FUNCTION_LIST_DIR}/bgjni.map -Wl,--exclude-libs,ALL)
-    set_target_properties(${target} PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/bgjni.map)
+    if(WIN32)
+        target_link_options(${target} PRIVATE -static -static-libgcc -Wl,--exclude-libs,ALL)
+        set_target_properties(${target} PROPERTIES PREFIX "")   # bgjni-<level>.dll, as System.mapLibraryName names it
+    else()
+        target_link_options(${target} PRIVATE
+            -Wl,--version-script=${CMAKE_CURRENT_FUNCTION_LIST_DIR}/bgjni.map -Wl,--exclude-libs,ALL)
+        set_target_properties(${target} PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/bgjni.map)
+    endif()
 endfunction()
 
-find_package(JNI COMPONENTS JVM)
+# Only the JNI headers are needed (the library doesn't link libjvm); on Windows the JVM component's jvm.lib is for MSVC.
+if(WIN32)
+    file(TO_CMAKE_PATH "$ENV{JAVA_HOME}" BG_JAVA_HOME)
+    find_path(JNI_INCLUDE_DIR jni.h HINTS ${BG_JAVA_HOME}/include)
+    find_path(JNI_MD_DIR jni_md.h HINTS ${BG_JAVA_HOME}/include/win32)
+    if(JNI_INCLUDE_DIR AND JNI_MD_DIR)
+        set(JNI_FOUND TRUE)
+        set(JNI_INCLUDE_DIRS ${JNI_INCLUDE_DIR} ${JNI_MD_DIR})
+    endif()
+else()
+    find_package(JNI COMPONENTS JVM)
+endif()
 if(JNI_FOUND)
     set(JNI_SRC ${CMAKE_CURRENT_LIST_DIR}/jni)
     add_library(bgjni SHARED ${JNI_SRC}/ptd_jni.c)
@@ -49,7 +67,8 @@ endif()
 # vkgames (experimental, Android 0.9.21): T-Roller's played-out games with the network on the GPU (Vulkan 1.1), a library of its own
 # (libvkgames-<level>.so, loaded only when the GPU path is used). It compiles PureTD's ptd.c into itself (vkgames.c includes it).
 # Built only where libvulkan is installed and JNI is found; the Khronos headers it needs are in vkgames/include.
-find_library(VULKAN_LIB NAMES vulkan libvulkan.so.1)
+# Windows: MinGW's import library for vulkan-1.dll (MSYS2's vulkan-loader); the GPU's driver installs the DLL itself.
+find_library(VULKAN_LIB NAMES vulkan libvulkan.so.1 vulkan-1)
 if(VULKAN_LIB AND JNI_FOUND)
     add_library(vkgames SHARED vkgames/vkg_selftest.c vkgames/vk_mlp.c puretd/bg_engine.c)
     set_target_properties(vkgames PROPERTIES C_STANDARD 11 OUTPUT_NAME vkgames-${BG_MARCH})

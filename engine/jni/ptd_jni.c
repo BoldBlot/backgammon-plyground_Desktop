@@ -8,9 +8,13 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <jni.h>
+#ifdef _WIN32
+#include <windows.h>
+#else
 #include <sys/resource.h>
 #include <sys/syscall.h>
 #include <unistd.h>
+#endif
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -122,7 +126,14 @@ FN(nativeSetStop)(JNIEnv *env, jclass cls, jlong ptr, jboolean stop)
 JNIEXPORT jint JNICALL
 FN(nativeSetThreadNice)(JNIEnv *env, jclass cls, jint nice)
 {
+#ifdef _WIN32
+    /* Windows has priorities, not nice levels; any positive nice is taken as "low". New threads don't inherit the
+     * priority there: PureTD's search workers copy their creator's (ptd.c), the games' workers call this (workerInit). */
+    int prio = nice > 0 ? THREAD_PRIORITY_BELOW_NORMAL : THREAD_PRIORITY_NORMAL;
+    return SetThreadPriority(GetCurrentThread(), prio) ? 0 : (jint)GetLastError();
+#else
     return setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), nice) == 0 ? 0 : errno;
+#endif
 }
 
 /* Worker threads for ptr's next searches (call between searches, on the thread that searches). */

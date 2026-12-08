@@ -12,6 +12,14 @@
 #include <string.h>
 #include <time.h>
 
+#ifdef _WIN32
+/* Threads don't inherit their creator's priority on Windows (Linux's nice level they do): the search workers copy it
+ * (the desktop's low-priority background analysis). Declared here rather than taking all of windows.h in. */
+__declspec(dllimport) void *__stdcall GetCurrentThread(void);
+__declspec(dllimport) int __stdcall GetThreadPriority(void *thread);
+__declspec(dllimport) int __stdcall SetThreadPriority(void *thread, int priority);
+#endif
+
 #define MAX_LAYERS 8
 #define ROWS 16            /* rows per forward block: each weight row is reused this many times */
 #define MAX_KIDS 2048      /* legal plays per roll; the most seen is about 1200 */
@@ -399,10 +407,16 @@ struct pool {
     float *out;                 /* per task results */
     int jacoby;
     int plies;
+#ifdef _WIN32
+    int priority;               /* the creating thread's, for the workers */
+#endif
 };
 
 static void *worker(void *arg) {
     pool *p = arg;
+#ifdef _WIN32
+    SetThreadPriority(GetCurrentThread(), p->priority);
+#endif
     scratch *sc = malloc(sizeof *sc);
     for (int t; (t = atomic_fetch_add(&p->next, 1)) < p->n_tasks;) {
         if (p->e->stop && *p->e->stop) break;   /* abandoned: the caller throws the results away */
@@ -421,6 +435,9 @@ static void run_pool(pool *p) {
     pthread_attr_t at;
     pthread_attr_init(&at);
     pthread_attr_setstacksize(&at, 1 << 20);
+#ifdef _WIN32
+    p->priority = GetThreadPriority(GetCurrentThread());
+#endif
     for (int i = 1; i < n; i++) pthread_create(&th[i], &at, worker, p);
     pthread_attr_destroy(&at);
     worker(p);

@@ -1,0 +1,66 @@
+# Builds the Windows version: the portable .zip (unzip and run) and the .msi installer, as artifacts of the run.
+# Runs on each push to the windows branch, or by hand from the Actions tab.
+name: Windows build
+
+on:
+  push:
+    branches: [windows]
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # Keep LF line endings: gradlew is a shell script.
+      - run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      # MinGW-w64 gcc, CMake and Ninja for the engine DLLs (engine/CMakeLists.txt); the Vulkan loader's import library for vkgames.
+      - uses: msys2/setup-msys2@v2
+        id: msys2
+        with:
+          msystem: MINGW64
+          update: false
+          install: mingw-w64-x86_64-gcc mingw-w64-x86_64-cmake mingw-w64-x86_64-ninja mingw-w64-x86_64-vulkan-loader
+
+      - name: Put MinGW on the path
+        run: echo "$(cygpath -u '${{ steps.msys2.outputs.msys2-location }}')/mingw64/bin" >> "$GITHUB_PATH"
+
+      - name: Build
+        run: |
+          gcc --version | head -1
+          ./gradlew packageMsi createDistributable --console=plain
+
+      # Both libraries at both CPU levels; they may import only Windows' own DLLs (and vulkan-1.dll, from the GPU driver).
+      - name: Check the engine DLLs
+        run: |
+          d=build/compose/binaries/main/app/BackgammonPlyGround/app/resources/native
+          ls -la "$d"
+          for f in bgjni-x86-64 bgjni-x86-64-v3 vkgames-x86-64 vkgames-x86-64-v3; do
+            test -f "$d/$f.dll" || { echo "missing: $f.dll"; exit 1; }
+            echo "$f imports: $(objdump -p "$d/$f.dll" | grep 'DLL Name' | awk '{print $3}' | tr '\n' ' ')"
+          done
+
+      - name: Zip the portable folder
+        run: |
+          v=$(grep '^desktopVersion=' gradle.properties | cut -d= -f2)
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+          cd build/compose/binaries/main/app
+          7z a -tzip "$GITHUB_WORKSPACE/BackgammonPlyGround-$v-windows-x64.zip" BackgammonPlyGround > /dev/null
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BackgammonPlyGround-${{ env.VERSION }}-windows-x64
+          path: |
+            BackgammonPlyGround-*-windows-x64.zip
+            build/compose/binaries/main/msi/*.msi
+          if-no-files-found: error

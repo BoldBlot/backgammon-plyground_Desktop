@@ -15,9 +15,17 @@ fun showMessage(text: String) {
 /** Percent-encodes like Android's Uri.encode: spaces become %20 (not "+", as URLEncoder writes them). */
 fun encodeUri(s: String): String = java.net.URLEncoder.encode(s, Charsets.UTF_8).replace("+", "%20")
 
-/** The CPU's model name, for the speed test. */
+/** The CPU's model name, for the speed test (on Windows from the registry). */
 fun cpuName(): String = runCatching {
-    java.io.File("/proc/cpuinfo").useLines { ls -> ls.firstOrNull { it.startsWith("model name") }?.substringAfter(':')?.trim() }
+    if (DataDirs.isWindows) {
+        val p = ProcessBuilder("reg", "query", "HKLM\\HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0", "/v", "ProcessorNameString")
+            .redirectErrorStream(true).start()
+        val out = p.inputStream.bufferedReader().readText()
+        p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)
+        out.lineSequence().firstOrNull { "ProcessorNameString" in it }?.substringAfter("REG_SZ")?.trim()?.takeIf { it.isNotEmpty() }
+    } else {
+        java.io.File("/proc/cpuinfo").useLines { ls -> ls.firstOrNull { it.startsWith("model name") }?.substringAfter(':')?.trim() }
+    }
 }.getOrNull() ?: "unknown CPU"
 
 /** Reverses [encodeUri]; a literal "+" stays a "+" (as Android's Uri.decode). */
