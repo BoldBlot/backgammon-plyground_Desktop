@@ -118,7 +118,7 @@ val engineBuildTasks = engineLevels.map { level ->
         environment("JAVA_HOME", System.getProperty("java.home"))
         commandLine("sh", "-c",
             "cmake -S engine -B $dir -G Ninja -DCMAKE_BUILD_TYPE=Release -DBG_MARCH=$level$windowsCompiler > /dev/null && " +
-                "cmake --build $dir > $dir.log 2>&1 || { tail -30 $dir.log; exit 1; }")
+                "cmake --build $dir > $dir.log 2>&1 || { grep -A40 '^FAILED' $dir.log || tail -30 $dir.log; exit 1; }")
     }
 }
 

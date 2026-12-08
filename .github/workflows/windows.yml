@@ -17,9 +17,9 @@ jobs:
       # Keep LF line endings: gradlew is a shell script.
       - run: git config --global core.autocrlf false
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '25'
@@ -28,12 +28,12 @@ jobs:
       - uses: msys2/setup-msys2@v2
         id: msys2
         with:
-          msystem: MINGW64
+          msystem: UCRT64
           update: false
-          install: mingw-w64-x86_64-gcc mingw-w64-x86_64-cmake mingw-w64-x86_64-ninja mingw-w64-x86_64-vulkan-loader
+          install: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-vulkan-loader
 
       - name: Put MinGW on the path
-        run: echo "$(cygpath -u '${{ steps.msys2.outputs.msys2-location }}')/mingw64/bin" >> "$GITHUB_PATH"
+        run: echo "$(cygpath -u '${{ steps.msys2.outputs.msys2-location }}')/ucrt64/bin" >> "$GITHUB_PATH"
 
       - name: Build
         run: |
@@ -57,7 +57,7 @@ jobs:
           cd build/compose/binaries/main/app
           7z a -tzip "$GITHUB_WORKSPACE/BackgammonPlyGround-$v-windows-x64.zip" BackgammonPlyGround > /dev/null
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: BackgammonPlyGround-${{ env.VERSION }}-windows-x64
           path: |
