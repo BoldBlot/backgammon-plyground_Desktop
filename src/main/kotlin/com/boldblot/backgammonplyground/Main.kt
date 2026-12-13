@@ -55,7 +55,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -134,6 +133,8 @@ fun main(args: Array<String>) {
         val errorUnit by androidx.compose.runtime.remember { app.settings.settings.map { it.errorUnit } }.collectAsState(initial = com.boldblot.backgammonplyground.data.ErrorUnit.EQ)
         val checkerStyle by androidx.compose.runtime.remember { app.settings.settings.map { it.checkerStyle } }.collectAsState(initial = com.boldblot.backgammonplyground.data.CheckerStyle.RIMMED)
         val scoreAway by androidx.compose.runtime.remember { app.settings.settings.map { it.scoreAway } }.collectAsState(initial = false)
+        val namesScale by androidx.compose.runtime.remember { app.settings.settings.map { it.namesScale } }.collectAsState(initial = com.boldblot.backgammonplyground.data.Settings().namesScale)
+        val playerName by androidx.compose.runtime.remember { app.settings.settings.map { com.boldblot.backgammonplyground.ui.board.shownPlayerName(it.playerName) } }.collectAsState(initial = com.boldblot.backgammonplyground.data.Settings().playerName)
         val cubeSpread by androidx.compose.runtime.remember { app.settings.settings.map { it.showCubeSpread } }.collectAsState(initial = false)
         val slowModes by androidx.compose.runtime.remember { app.settings.settings.map { it.slowModes } }.collectAsState(initial = false)
         val shareDark by androidx.compose.runtime.remember { app.settings.settings.map { it.shareDark } }.collectAsState(initial = false)
@@ -149,6 +150,8 @@ fun main(args: Array<String>) {
                 LocalViewModelStoreOwner provides owner, LocalApp provides app,
                 LocalShell provides shell, LocalCommands provides commands, LocalStatus provides status,
                 com.boldblot.backgammonplyground.ui.components.LocalScoreAway provides scoreAway,
+                com.boldblot.backgammonplyground.ui.board.LocalNamesScale provides namesScale,
+                com.boldblot.backgammonplyground.ui.board.LocalPlayerName provides playerName,
                 com.boldblot.backgammonplyground.ui.components.LocalErrorUnit provides errorUnit,
                 com.boldblot.backgammonplyground.ui.components.LocalCubeSpread provides cubeSpread,
                 com.boldblot.backgammonplyground.ui.components.LocalCheckerStyle provides checkerStyle,
@@ -163,13 +166,23 @@ fun main(args: Array<String>) {
                     onCloseRequest = ::quit, state = state, title = "Backgammon PlyGround ${BuildConfig.VERSION_NAME}",
                     icon = painterResource(Res.drawable.plyground_logo),
                     onPreviewKeyEvent = { e ->
-                        e.type == KeyEventType.KeyDown && !e.isCtrlPressed && !e.isAltPressed && !e.isMetaPressed && KeyActions.handle(e)
+                        e.type == KeyEventType.KeyDown && !e.isAltPressed && !e.isMetaPressed && KeyActions.handle(e)
                     },
                 ) {
                     window.minimumSize = java.awt.Dimension(WindowPrefs.MIN_WIDTH, WindowPrefs.MIN_HEIGHT)
                     androidx.compose.runtime.SideEffect { shell.mainWindow = window }
                     LaunchedEffect(Unit) { kotlinx.coroutines.delay(2000); settled = state.size }
                     if (saved?.maximized == true) androidx.compose.runtime.LaunchedEffect(Unit) { state.placement = WindowPlacement.Maximized }
+                    // A dialog window closing can leave the focus on the frame itself, where no key arrives until a click.
+                    androidx.compose.runtime.DisposableEffect(Unit) {
+                        val passOn = object : java.awt.event.FocusAdapter() {
+                            override fun focusGained(e: java.awt.event.FocusEvent) {
+                                drawingSurface(window)?.requestFocusInWindow()
+                            }
+                        }
+                        window.addFocusListener(passOn)
+                        onDispose { window.removeFocusListener(passOn) }
+                    }
                     // Files from the command line, from another copy, or dropped on the window.
                     androidx.compose.runtime.DisposableEffect(Unit) {
                         val target = java.awt.dnd.DropTarget(window, java.awt.dnd.DnDConstants.ACTION_COPY, object : java.awt.dnd.DropTargetAdapter() {
@@ -224,7 +237,11 @@ fun AppNav(app: PlyGroundApp, shell: ShellState, gameVm: GameViewModel, newInsta
             when (route) {
                 START_ROUTE -> nav.popBackStack(START_ROUTE, inclusive = false)
                 "game" -> nav.navigate("game") { popUpTo(START_ROUTE); launchSingleTop = true }
-                else -> nav.navigate(route) { launchSingleTop = true }
+                else -> nav.navigate(route) {
+                    // One transcription at a time: the one before is left, and its video closed.
+                    if (route.startsWith("transcribe")) popUpTo(START_ROUTE)
+                    launchSingleTop = true
+                }
             }
         }
     }
@@ -319,6 +336,26 @@ fun AppNav(app: PlyGroundApp, shell: ShellState, gameVm: GameViewModel, newInsta
         composable("position") {
             PositionScreen(positionVm)
         }
+        composable(
+            "transcribe?match={match}&video={video}&fresh={fresh}&n={n}",
+            arguments = listOf(
+                navArgument("match") { type = NavType.LongType; defaultValue = -1L },
+                navArgument("video") { type = NavType.BoolType; defaultValue = false },
+                navArgument("fresh") { type = NavType.BoolType; defaultValue = false },
+                navArgument("n") { type = NavType.LongType; defaultValue = 0L },
+            ),
+        ) { entry ->
+            val match = entry.arguments?.read { getLong("match") }?.takeIf { it > 0 }
+            val withVideo = entry.arguments?.read { getBoolean("video") } ?: false
+            val fresh = entry.arguments?.read { getBoolean("fresh") } ?: false
+            val n = entry.arguments?.read { getLong("n") } ?: 0L
+            val vm: com.boldblot.backgammonplyground.ui.transcribe.TranscribeViewModel = viewModel(key = "transcribe-$n") {
+                val files = if (fresh) shell.newTranscriptFiles.orEmpty() else null
+                shell.newTranscriptFiles = null
+                com.boldblot.backgammonplyground.ui.transcribe.TranscribeViewModel(app, match, files, withVideo)
+            }
+            com.boldblot.backgammonplyground.ui.transcribe.TranscribeScreen(vm, gameVm, askDetails = fresh, onNew = { shell.transcribeAsk = true })
+        }
         composable("positions/item/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
             PositionDetailScreen(
                 app, entry.arguments?.read { getLong("id") } ?: 0L, onBack = { nav.popBackStack() },
@@ -392,3 +429,7 @@ fun AppNav(app: PlyGroundApp, shell: ShellState, gameVm: GameViewModel, newInsta
         RegisterCommand(Cmd.CLOSE_VIEW, label = backLabel(nav.previousBackStackEntry?.destination?.route)) { nav.popBackStack() }
     }
 }
+
+/** The component inside a Compose window that draws it, and is where key presses arrive from. */
+private fun drawingSurface(c: java.awt.Container): java.awt.Canvas? =
+    c.components.firstNotNullOfOrNull { it as? java.awt.Canvas ?: (it as? java.awt.Container)?.let(::drawingSurface) }

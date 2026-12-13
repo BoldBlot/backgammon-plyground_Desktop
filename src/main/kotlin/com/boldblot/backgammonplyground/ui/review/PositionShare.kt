@@ -20,6 +20,10 @@ import org.jetbrains.skia.Surface
 import org.jetbrains.skia.Typeface
 import com.boldblot.backgammonplyground.FileDialogs
 import androidx.compose.ui.graphics.asSkiaBitmap
+import com.boldblot.backgammonplyground.core.TextDiagram
+import com.boldblot.backgammonplyground.AppLog
+import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -137,7 +141,10 @@ fun EmptyPlayedBestBar() = PlayedBestBar("", null, Severity.NONE, "", null, Modi
  */
 fun reviewBoard(d: DecisionRecord, view: ReviewView, candidate: Int?): Pair<Board, Boolean> {
     if (!view.after) return d.board to false
-    val move = candidate?.let { d.checker?.candidates?.getOrNull(it)?.move } ?: d.reviewMove ?: return d.board to false
+    val chosen = candidate?.let { d.checker?.candidates?.getOrNull(it)?.move }
+    // An illegal play's board is on the record: applyMove only makes legal steps.
+    if (chosen == null) d.illegal?.let { return it.after to true }
+    val move = chosen ?: d.reviewMove ?: return d.board to false
     return d.board.applyMove(d.player, move) to true
 }
 
@@ -216,13 +223,29 @@ fun ShareCommands(
     }
     RegisterCommand(Cmd.COPY_POSITION, enabled = xgid != null) { xgid?.let { PositionShare.text(PositionText.of(it, lines, analysisLabel, PositionText.PROGRAM)) } }
     RegisterCommand(Cmd.COPY_XGID, enabled = xgid != null) { xgid?.let { PositionShare.text(it) } }
-    RegisterCommand(Cmd.SAVE_BOARD) {
-        scope.launch { PositionShare.image(PositionShare.withAnalysis(capture.image().asSkiaBitmap(), title, emptyList(), null, unit, checkers = checkers), "board") }
-    }
+    RegisterCommand(Cmd.COPY_DIAGRAM, enabled = xgid != null) { xgid?.let { PositionShare.diagram(it) } }
+    suspend fun board() = PositionShare.withAnalysis(capture.image().asSkiaBitmap(), title, emptyList(), null, unit, checkers = checkers)
+    RegisterCommand(Cmd.SAVE_BOARD) { scope.launch { PositionShare.image(board(), "board") } }
+    RegisterCommand(Cmd.COPY_BOARD) { scope.launch { PositionShare.copyImage(board()) } }
     RegisterCommand(Cmd.SAVE_TOP5, enabled = lines.isNotEmpty() || noAnalysis != null) {
         if (lines.isEmpty()) noAnalysis?.invoke()
         else scope.launch { PositionShare.analysisImage(capture, title, lines, xgid, unit, playedTag, analysisLabel, checkers, chances) }
     }
+    // Without an analysis there is nothing to copy yet.
+    RegisterCommand(Cmd.COPY_TOP5, enabled = lines.isNotEmpty()) {
+        scope.launch { PositionShare.analysisImage(capture, title, lines, xgid, unit, playedTag, analysisLabel, checkers, chances, copy = true) }
+    }
+}
+
+/** A share menu entry, with a button that puts the same on the clipboard instead. */
+@Composable
+fun ShareItem(text: String, onShare: () -> Unit, onCopy: (() -> Unit)?, leading: (@Composable () -> Unit)? = null) {
+    DropdownMenuItem(
+        text = { Text(text) },
+        onClick = onShare,
+        leadingIcon = leading,
+        trailingIcon = onCopy?.let { copy -> { IconButton(onClick = copy) { Icon(Icons.Default.ContentCopy, "Copy to clipboard") } } },
+    )
 }
 
 /** Sharing positions as text or pictures (Messenger, WhatsApp, email…). */
@@ -253,6 +276,32 @@ object PositionShare {
         showMessage("Copied to the clipboard.")
     }
 
+    /** Puts the XGID [xgid] on the clipboard as a text diagram. */
+    fun diagram(xgid: String) {
+        val text = runCatching { TextDiagram.of(xgid) }.onFailure { AppLog.error("Text diagram of $xgid failed", it) }.getOrNull()
+        if (text == null) { showMessage("The diagram could not be made."); return }
+        AppLog.i("Copy text diagram $xgid")
+        text(text)
+    }
+
+    /** Puts [image] on the clipboard, as a picture. */
+    fun copyImage(image: Image) {
+        runCatching {
+            val data = image.encodeToData(EncodedImageFormat.PNG, 100) ?: error("no data")
+            val picture = javax.imageio.ImageIO.read(data.bytes.inputStream()) ?: error("unreadable")
+            java.awt.Toolkit.getDefaultToolkit().systemClipboard.setContents(PictureSelection(picture), null)
+        }.onFailure { AppLog.error("The picture could not be copied", it); showMessage("The picture could not be made."); return }
+        AppLog.i("Copied a picture")
+        showMessage("Copied to the clipboard.")
+    }
+
+    private class PictureSelection(private val picture: java.awt.image.BufferedImage) : java.awt.datatransfer.Transferable {
+        override fun getTransferDataFlavors() = arrayOf(java.awt.datatransfer.DataFlavor.imageFlavor)
+        override fun isDataFlavorSupported(flavor: java.awt.datatransfer.DataFlavor) = flavor == java.awt.datatransfer.DataFlavor.imageFlavor
+        override fun getTransferData(flavor: java.awt.datatransfer.DataFlavor): Any =
+            if (isDataFlavorSupported(flavor)) picture else throw java.awt.datatransfer.UnsupportedFlavorException(flavor)
+    }
+
     /** Asks where to save [image] as a PNG called PlyGround-[name].png. */
     fun image(image: Image, name: String) {
         val file = FileDialogs.save("Save picture", "PlyGround-$name.png") ?: return
@@ -267,7 +316,10 @@ object PositionShare {
     suspend fun analysisImage(
         capture: BoardCapture, title: String, lines: List<Line>, xgid: String?, unit: ErrorUnit,
         playedTag: String = "played", analysisLabel: String? = null, checkers: ScoreCheckers? = null, chances: Boolean = false,
-    ) = image(withAnalysis(capture.image().asSkiaBitmap(), title, lines, xgid, unit, playedTag, analysisLabel, checkers, chances), "analysis")
+        /** To the clipboard instead of a file. */
+        copy: Boolean = false,
+    ) = withAnalysis(capture.image().asSkiaBitmap(), title, lines, xgid, unit, playedTag, analysisLabel, checkers, chances)
+        .let { if (copy) copyImage(it) else image(it, "analysis") }
 
     /** The analysis of decision [d] for a shared picture (see the other [analysisLines]). */
     fun analysisLines(d: DecisionRecord, factor: Float): List<Line> {
@@ -597,15 +649,16 @@ fun SharePositionItems(
         text = { Text("Copy position") }, onClick = { onDone(); PositionShare.text(PositionText.of(xgid, lines, label, PositionText.PROGRAM)) },
     )
     androidx.compose.material3.DropdownMenuItem(text = { Text("Copy XGID") }, onClick = { onDone(); PositionShare.text(xgid) })
-    androidx.compose.material3.DropdownMenuItem(
-        text = { Text("Save the board as a picture…") },
-        onClick = {
-            onDone()
-            scope.launch { PositionShare.image(PositionShare.withAnalysis(capture.image().asSkiaBitmap(), title, emptyList(), null, unit, checkers = checkers), "board") }
-        },
+    androidx.compose.material3.DropdownMenuItem(text = { Text("Copy text diagram") }, onClick = { onDone(); PositionShare.diagram(xgid) })
+    suspend fun board() = PositionShare.withAnalysis(capture.image().asSkiaBitmap(), title, emptyList(), null, unit, checkers = checkers)
+    ShareItem(
+        "Save the board as a picture…",
+        onShare = { onDone(); scope.launch { PositionShare.image(board(), "board") } },
+        onCopy = { onDone(); scope.launch { PositionShare.copyImage(board()) } },
     )
-    androidx.compose.material3.DropdownMenuItem(
-        text = { Text("Save the board with the top plays…") }, enabled = lines.isNotEmpty(),
-        onClick = { onDone(); scope.launch { PositionShare.analysisImage(capture, title, lines, xgid, unit, "you", label, checkers, chances) } },
+    if (lines.isNotEmpty()) ShareItem(
+        "Save the board with the top plays…",
+        onShare = { onDone(); scope.launch { PositionShare.analysisImage(capture, title, lines, xgid, unit, "you", label, checkers, chances) } },
+        onCopy = { onDone(); scope.launch { PositionShare.analysisImage(capture, title, lines, xgid, unit, "you", label, checkers, chances, copy = true) } },
     )
 }

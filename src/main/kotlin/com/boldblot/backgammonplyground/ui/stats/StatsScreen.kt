@@ -1,5 +1,6 @@
 package com.boldblot.backgammonplyground.ui.stats
 
+import com.boldblot.backgammonplyground.ui.board.LocalPlayerName
 import com.boldblot.backgammonplyground.ui.components.ChipGapH
 import com.boldblot.backgammonplyground.ui.components.ChipGapV
 import androidx.compose.runtime.LaunchedEffect
@@ -260,9 +261,17 @@ private fun Report(r: StatsReport) {
     }
 
     Section("Luck") {
-        LuckRows("You", h, r.gamesPlayed)
+        LuckRows(LocalPlayerName.current, h, r.gamesPlayed)
         LuckRows("Computer", r.cpu, r.gamesPlayed)
         Labelled("Net luck per game (you − computer)", if (r.gamesPlayed == 0) "–" else fmt((h.luck - r.cpu.luck) / r.gamesPlayed, 3))
+        if (r.adjustedMatchGames > 0) Labelled(
+            "Luck-adjusted result per match game (MWC)",
+            com.boldblot.backgammonplyground.ui.game.luckAdjustedText(r.adjustedMatchSum / r.adjustedMatchGames, money = false) + " (${r.adjustedMatchGames} games)",
+        )
+        if (r.adjustedMoneyGames > 0) Labelled(
+            "Luck-adjusted result per unlimited game",
+            com.boldblot.backgammonplyground.ui.game.luckAdjustedText(r.adjustedMoneySum / r.adjustedMoneyGames, money = true) + " (${r.adjustedMoneyGames} games)",
+        )
         Text(
             "Luck = equity of the roll's best play minus the average over all rolls (0-ply), for each player's " +
                 "own rolls, so both players can be lucky; the net luck shows who was luckier.",
@@ -298,10 +307,11 @@ private fun DiceSection(you: DiceTotals, cpu: DiceTotals) {
     if (you.rolls + cpu.rolls == 0) return
     Spacer(Modifier.height(8.dp))
     Text("Rolls containing each number", style = MaterialTheme.typography.titleSmall)
+    val playerName = LocalPlayerName.current
     fun share(d: DiceTotals) = d.faceCounts().map { if (d.rolls == 0) 0.0 else 100.0 * it / d.rolls }
     GroupedBarChart(
         groups = (1..6).map { it.toString() },
-        series = listOf("You" to share(you), "Computer" to share(cpu)),
+        series = listOf(playerName to share(you), "Computer" to share(cpu)),
         valueFormat = { "${fmt(it, 0)}%" },
         reference = 100.0 * 11 / 36,
         referenceLabel = "expected 30.6%",
@@ -316,7 +326,7 @@ private fun DiceSection(you: DiceTotals, cpu: DiceTotals) {
 private fun RollTable(you: DiceTotals, cpu: DiceTotals) {
     Row(Modifier.fillMaxWidth()) {
         Text("Roll", Modifier.width(56.dp), style = MaterialTheme.typography.labelMedium)
-        Text("You", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
+        Text(LocalPlayerName.current, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
         Text("Computer", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
         Text("Expected", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
     }

@@ -1,5 +1,6 @@
 package com.boldblot.backgammonplyground
 
+import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.compositionLocalOf
@@ -44,13 +45,16 @@ fun BackHandler(enabled: Boolean = true, onBack: () -> Unit) {
 
 /** Keyboard shortcuts of the screen on show: the innermost enabled handler gets a key first (see [KeyHandler]). */
 object KeyActions {
-    private val stack = ArrayList<(androidx.compose.ui.input.key.KeyEvent) -> Boolean>()
+    class Handler(val withCtrl: Boolean, val onKey: (androidx.compose.ui.input.key.KeyEvent) -> Boolean)
 
-    fun add(h: (androidx.compose.ui.input.key.KeyEvent) -> Boolean) { stack.add(h) }
-    fun remove(h: (androidx.compose.ui.input.key.KeyEvent) -> Boolean) { stack.remove(h) }
+    private val stack = ArrayList<Handler>()
 
-    /** Offers a key press to the handlers, innermost first; true if one used it. */
-    fun handle(e: androidx.compose.ui.input.key.KeyEvent): Boolean = stack.asReversed().any { it(e) }
+    fun add(h: Handler) { stack.add(h) }
+    fun remove(h: Handler) { stack.remove(h) }
+
+    /** Offers a key press to the handlers, innermost first; true if one used it. With Ctrl, only those that asked. */
+    fun handle(e: androidx.compose.ui.input.key.KeyEvent): Boolean =
+        stack.asReversed().any { (it.withCtrl || !e.isCtrlPressed) && it.onKey(e) }
 }
 
 /**
@@ -58,10 +62,10 @@ object KeyActions {
  * Dialogs are their own windows, so while one is open the main window gets no keys. Only for screens without text fields.
  */
 @Composable
-fun KeyHandler(enabled: Boolean = true, onKey: (androidx.compose.ui.input.key.KeyEvent) -> Boolean) {
+fun KeyHandler(enabled: Boolean = true, withCtrl: Boolean = false, onKey: (androidx.compose.ui.input.key.KeyEvent) -> Boolean) {
     val current = rememberUpdatedState(onKey)
     DisposableEffect(enabled) {
-        val h: (androidx.compose.ui.input.key.KeyEvent) -> Boolean = { current.value(it) }
+        val h = KeyActions.Handler(withCtrl) { current.value(it) }
         if (enabled) KeyActions.add(h)
         onDispose { KeyActions.remove(h) }
     }

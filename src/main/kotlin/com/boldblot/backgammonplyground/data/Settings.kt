@@ -1,5 +1,6 @@
 package com.boldblot.backgammonplyground.data
 
+import com.boldblot.backgammonplyground.core.QuizBucket
 import androidx.datastore.core.DataStoreFactory
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import java.io.File
@@ -137,6 +138,17 @@ enum class ErrorsMode(val label: String) {
 /** Where new errors are filed: in no folder, or checker plays in Checker and cube decisions in Cube. */
 enum class ErrorsSort(val label: String) { NO_FOLDER("No folder"), SPLIT("Checker and Cube folders") }
 
+/** What the review's Previous and Next stop at: decisions at least this bad. */
+enum class ReviewStopLevel(val label: String, val severity: Severity) {
+    INACCURACY("Inaccuracy", Severity.INACCURACY), ERROR("Error", Severity.ERROR), BLUNDER("Blunder", Severity.BLUNDER),
+}
+
+/** Whose decisions Previous and Next stop at. */
+enum class ReviewStopPlayer(val label: String) { YOU("You"), COMPUTER("Opponent"), BOTH("Both") }
+
+/** Which decisions Previous and Next stop at. */
+enum class ReviewStopType(val label: String) { CHECKER("Checker"), CUBE("Cube"), BOTH("Both") }
+
 /** Order of the blunder list. */
 enum class BlunderSort(val label: String, val short: String) { BIGGEST("Biggest first", "Biggest"), NEWEST("Newest first", "Newest") }
 
@@ -219,6 +231,11 @@ data class Settings(
     /** Money games: beavers allowed, and with them raccoons. */
     val beavers: Boolean = false,
     val raccoons: Boolean = false,
+    /** Money games: the most automatic doubles in a game (0 = off, see [MatchRules.autoDoubles]). */
+    val autoDoubles: Int = 0,
+    val reviewStopLevel: ReviewStopLevel = ReviewStopLevel.ERROR,
+    val reviewStopPlayer: ReviewStopPlayer = ReviewStopPlayer.YOU,
+    val reviewStopType: ReviewStopType = ReviewStopType.BOTH,
     /** Opponent's error and blunder rates for [CpuLevel.MISTAKES]. */
     val mistakes: MistakeRate = MistakeRate.PR8,
     /** The engine the computer plays with in a new match. */
@@ -345,6 +362,14 @@ data class Settings(
     val autoConfirm: Boolean = false,
     /** Play the human's move automatically when the roll can only be played one way. */
     val autoForced: Boolean = true,
+    /** How long a finished move stands before [autoConfirm] submits it, so that it can still be taken back. */
+    val confirmDelayMs: Int = 0,
+    /** A click anywhere on the board submits a finished move, as in eXtreme Gammon. */
+    val confirmClickAnywhere: Boolean = false,
+    /** Transcribing: under the mouse, where the checker would land, or a cross if it cannot move. */
+    val moveHelp: Boolean = false,
+    /** Transcribing: names, dice and cube in large type above and below the board, for a broadcast. */
+    val broadcastBanner: Boolean = false,
     val animation: AnimationSpeed = AnimationSpeed.NORMAL,
     val showPips: Boolean = true,
     /** Shared pictures on a dark grey background with light text (key share_dark). */
@@ -457,6 +482,8 @@ data class Settings(
     val gameQuiz: String = "",
     /** Match scores in My positions, the quiz and exports as "2-away, 3-away" instead of the score and the match length. */
     val scoreAway: Boolean = false,
+    /** The size of the players' names by the board, in percent of the app's normal size. */
+    val namesScale: Int = 200,
     /** The game screen has arrows to look at (and mark) the positions of earlier turns. */
     val pastPositions: Boolean = true,
     /** Automatic labels turned off in Settings → My positions ([com.boldblot.backgammonplyground.core.AutoLabel] names): hidden everywhere. */
@@ -479,6 +506,11 @@ data class Settings(
     val builtInFolders: Boolean = false,
     /** The 0.7.4 folder changes were made ([com.boldblot.backgammonplyground.data.Positions.migrateFolders074]). */
     val folders074: Boolean = false,
+    /** The games stored before 0.10.10 were given their luck-adjusted result ([Repository.backfillLuckAdjusted]). */
+    val luckBackfilled: Boolean = false,
+    /** Quiz statistics, the answers chart: per day, week or month, and how many of them. */
+    val quizAnswersUnit: QuizBucket = QuizBucket.DAY,
+    val quizAnswersCount: Int = QuizBucket.DAY.usual,
 ) {
     /** The label keys in use: the automatic ones not turned off, then the player's own. */
     val labelKeys: List<String>
@@ -667,6 +699,10 @@ class SettingsStore(file: File) {
         val crawford = booleanPreferencesKey("crawford")
         val beavers = booleanPreferencesKey("beavers")
         val raccoons = booleanPreferencesKey("raccoons")
+        val autoDoubles = intPreferencesKey("auto_doubles")
+        val reviewStopLevel = stringPreferencesKey("review_stop_level")
+        val reviewStopPlayer = stringPreferencesKey("review_stop_player")
+        val reviewStopType = stringPreferencesKey("review_stop_type")
         val cpuAnalysis = booleanPreferencesKey("analyze_cpu_on")
         val opponentEngine = stringPreferencesKey("opponent_engine")
         val analysisEngine = stringPreferencesKey("analysis_engine")
@@ -740,6 +776,10 @@ class SettingsStore(file: File) {
         val autoRoll = booleanPreferencesKey("auto_roll")
         val autoConfirm = booleanPreferencesKey("auto_confirm")
         val autoForced = booleanPreferencesKey("auto_forced")
+        val confirmDelayMs = intPreferencesKey("confirm_delay_ms")
+        val confirmClickAnywhere = booleanPreferencesKey("confirm_click_anywhere")
+        val moveHelp = booleanPreferencesKey("move_help")
+        val broadcastBanner = booleanPreferencesKey("broadcast_banner")
         val animation = stringPreferencesKey("animation")
         val pips = booleanPreferencesKey("show_pips")
         val shareDark = booleanPreferencesKey("share_dark")
@@ -806,6 +846,7 @@ class SettingsStore(file: File) {
         val librarySort = stringPreferencesKey("library_sort")
         val gameQuiz = stringPreferencesKey("game_quiz")
         val scoreAway = booleanPreferencesKey("score_away")
+        val namesScale = intPreferencesKey("names_scale")
         val pastPositions = booleanPreferencesKey("past_positions")
         val labelsOff = stringPreferencesKey("labels_off")
         val myLabels = stringPreferencesKey("my_labels")
@@ -818,6 +859,9 @@ class SettingsStore(file: File) {
         val learnedSort = stringPreferencesKey("learned_sort")
         val builtInFolders = booleanPreferencesKey("built_in_folders")
         val folders074 = booleanPreferencesKey("folders_074")
+        val luckBackfilled = booleanPreferencesKey("luck_backfilled")
+        val quizAnswersUnit = stringPreferencesKey("quiz_answers_unit")
+        val quizAnswersCount = intPreferencesKey("quiz_answers_count")
     }
 
     private fun lines(text: String?): List<String> = text?.split('\n')?.filter { it.isNotBlank() } ?: emptyList()
@@ -837,6 +881,10 @@ class SettingsStore(file: File) {
             crawford = p[Keys.crawford] ?: d.crawford,
             beavers = p[Keys.beavers] ?: d.beavers,
             raccoons = p[Keys.raccoons] ?: d.raccoons,
+            autoDoubles = p[Keys.autoDoubles] ?: d.autoDoubles,
+            reviewStopLevel = p.enum(Keys.reviewStopLevel, d.reviewStopLevel),
+            reviewStopPlayer = p.enum(Keys.reviewStopPlayer, d.reviewStopPlayer),
+            reviewStopType = p.enum(Keys.reviewStopType, d.reviewStopType),
             mistakes = MistakeRate(
                 p[Keys.errorRate] ?: d.mistakes.errors, p[Keys.blunderRate] ?: d.mistakes.blunders,
                 (p[Keys.mistakeCheckerPlies] ?: d.mistakes.checkerPlies).coerceIn(1, Depth.MAX_SEARCH_PLIES),
@@ -911,6 +959,10 @@ class SettingsStore(file: File) {
             autoRoll = p[Keys.autoRoll] ?: d.autoRoll,
             autoConfirm = p[Keys.autoConfirm] ?: d.autoConfirm,
             autoForced = p[Keys.autoForced] ?: d.autoForced,
+            confirmDelayMs = p[Keys.confirmDelayMs] ?: d.confirmDelayMs,
+            confirmClickAnywhere = p[Keys.confirmClickAnywhere] ?: d.confirmClickAnywhere,
+            moveHelp = p[Keys.moveHelp] ?: d.moveHelp,
+            broadcastBanner = p[Keys.broadcastBanner] ?: d.broadcastBanner,
             animation = p.enum(Keys.animation, d.animation),
             showPips = p[Keys.pips] ?: d.showPips,
             shareDark = p[Keys.shareDark] ?: d.shareDark,
@@ -979,6 +1031,7 @@ class SettingsStore(file: File) {
             librarySort = p.enum(Keys.librarySort, d.librarySort),
             gameQuiz = p[Keys.gameQuiz] ?: d.gameQuiz,
             scoreAway = p[Keys.scoreAway] ?: d.scoreAway,
+            namesScale = p[Keys.namesScale] ?: d.namesScale,
             pastPositions = p[Keys.pastPositions] ?: d.pastPositions,
             labelsOff = lines(p[Keys.labelsOff]).toSet(),
             myLabels = lines(p[Keys.myLabels]),
@@ -991,6 +1044,9 @@ class SettingsStore(file: File) {
             learnedSort = p.enum(Keys.learnedSort, d.learnedSort),
             builtInFolders = p[Keys.builtInFolders] ?: d.builtInFolders,
             folders074 = p[Keys.folders074] ?: d.folders074,
+            luckBackfilled = p[Keys.luckBackfilled] ?: d.luckBackfilled,
+            quizAnswersUnit = p.enum(Keys.quizAnswersUnit, d.quizAnswersUnit),
+            quizAnswersCount = p[Keys.quizAnswersCount] ?: d.quizAnswersCount,
         )
     }
 
@@ -1018,6 +1074,10 @@ class SettingsStore(file: File) {
             p[Keys.crawford] = s.crawford
             p[Keys.beavers] = s.beavers
             p[Keys.raccoons] = s.raccoons
+            p[Keys.autoDoubles] = s.autoDoubles
+            p[Keys.reviewStopLevel] = s.reviewStopLevel.name
+            p[Keys.reviewStopPlayer] = s.reviewStopPlayer.name
+            p[Keys.reviewStopType] = s.reviewStopType.name
             p[Keys.errorRate] = s.mistakes.errors
             p[Keys.blunderRate] = s.mistakes.blunders
             p[Keys.mistakeCheckerPlies] = s.mistakes.checkerPlies
@@ -1089,6 +1149,10 @@ class SettingsStore(file: File) {
             p[Keys.autoRoll] = s.autoRoll
             p[Keys.autoConfirm] = s.autoConfirm
             p[Keys.autoForced] = s.autoForced
+            p[Keys.confirmDelayMs] = s.confirmDelayMs
+            p[Keys.confirmClickAnywhere] = s.confirmClickAnywhere
+            p[Keys.moveHelp] = s.moveHelp
+            p[Keys.broadcastBanner] = s.broadcastBanner
             p[Keys.animation] = s.animation.name
             p[Keys.pips] = s.showPips
             p[Keys.shareDark] = s.shareDark
@@ -1152,6 +1216,7 @@ class SettingsStore(file: File) {
             p[Keys.librarySort] = s.librarySort.name
             p[Keys.gameQuiz] = s.gameQuiz
             p[Keys.scoreAway] = s.scoreAway
+            p[Keys.namesScale] = s.namesScale
             p[Keys.pastPositions] = s.pastPositions
             p[Keys.labelsOff] = s.labelsOff.joinToString("\n")
             p[Keys.myLabels] = s.myLabels.joinToString("\n")
@@ -1164,6 +1229,9 @@ class SettingsStore(file: File) {
             p[Keys.learnedSort] = s.learnedSort.name
             p[Keys.builtInFolders] = s.builtInFolders
             p[Keys.folders074] = s.folders074
+            p[Keys.luckBackfilled] = s.luckBackfilled
+            p[Keys.quizAnswersUnit] = s.quizAnswersUnit.name
+            p[Keys.quizAnswersCount] = s.quizAnswersCount
         }
     }
 }

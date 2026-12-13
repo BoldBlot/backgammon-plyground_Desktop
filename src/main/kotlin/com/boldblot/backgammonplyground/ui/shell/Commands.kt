@@ -15,13 +15,13 @@ import androidx.compose.runtime.staticCompositionLocalOf
 /** What the view on the main board offers to the menu bar and the toolbar. A command nobody registers is greyed out. */
 enum class Cmd {
     // Game
-    CLOSE_VIEW, ROLL_DONE, DOUBLE, HINT, MARK, MAX_BEAROFF, KEEP_ROLLING, BACK_TO_GAME, AUTOFINISH, RESIGN, NEXT_GAME, LAST_SUMMARY, TOGGLE_STATS, ABANDON,
+    CLOSE_VIEW, ROLL_DONE, DOUBLE, HINT, MARK, MAX_BEAROFF, KEEP_ROLLING, BACK_TO_GAME, AUTOFINISH, RESIGN, RESIGN_MATCH, NEXT_GAME, LAST_SUMMARY, TOGGLE_STATS, ABANDON,
     // Analyze
-    ANALYZE_NOW, ANALYZE_AGAIN, RESTORE_ORIGINAL, STOP_ANALYSIS, DEEP_DIVE, REVIEW_MATCH, REVIEW_MISTAKES, REVIEW_MARKED, PREVIOUS, NEXT, SUMMARY, SAVE_POSITION,
+    ANALYZE_NOW, ANALYZE_AGAIN, RESTORE_ORIGINAL, STOP_ANALYSIS, DEEP_DIVE, ANALYZE_ONE, MET_TABLE, REVIEW_STOPS, REVIEW_MATCH, REVIEW_MISTAKES, REVIEW_MARKED, PREVIOUS, NEXT, SUMMARY, SAVE_POSITION,
     // File
     SAVE_MATCH, SAVE_GAME, SAVE_BOARD, SAVE_TOP5,
     // Edit
-    UNDO, COPY_POSITION, COPY_XGID, COPY_GNU_ID, IMPORT_XGID,
+    UNDO, COPY_POSITION, COPY_XGID, COPY_GNU_ID, COPY_DIAGRAM, COPY_BOARD, COPY_TOP5, IMPORT_XGID,
 }
 
 /** One view's offer of a [Cmd]: what it does, whether it can run now, and its label if that changes ("Roll" or "Done"). */
@@ -35,6 +35,8 @@ class Command(private val action: State<() -> Unit>) {
 /** The commands on offer now. A view leaving the composition takes its own away; the newest offer of a [Cmd] wins. */
 class CommandBoard {
     private val entries = mutableStateListOf<Pair<Cmd, Command>>()
+    /** Set while the transcription view is open: it has a menu of its own. */
+    var transcription by mutableStateOf<com.boldblot.backgammonplyground.ui.transcribe.TranscriptionMenu?>(null)
 
     fun add(cmd: Cmd, c: Command) { entries.add(cmd to c) }
     fun remove(cmd: Cmd, c: Command) { entries.removeAll { it.first == cmd && it.second === c } }

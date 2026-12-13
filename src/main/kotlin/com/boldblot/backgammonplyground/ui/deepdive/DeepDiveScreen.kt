@@ -102,7 +102,6 @@ import com.boldblot.backgammonplyground.data.GridFill
 import com.boldblot.backgammonplyground.data.Settings
 import com.boldblot.backgammonplyground.ui.board.BoardColors
 import com.boldblot.backgammonplyground.ui.board.BoardView
-import com.boldblot.backgammonplyground.ui.board.roller
 import com.boldblot.backgammonplyground.ui.board.DiceView
 import com.boldblot.backgammonplyground.ui.board.PointLabel
 import com.boldblot.backgammonplyground.ui.board.arrowsFor
@@ -112,6 +111,10 @@ import com.boldblot.backgammonplyground.ui.components.eq
 import com.boldblot.backgammonplyground.ui.components.err
 import kotlin.math.ceil
 import kotlin.math.roundToInt
+import com.boldblot.backgammonplyground.ui.board.BoardWithNames
+import com.boldblot.backgammonplyground.ui.board.TurnMark
+import com.boldblot.backgammonplyground.ui.board.LocalPlayerName
+import com.boldblot.backgammonplyground.ui.board.positionNames
 
 private val BestFill = Color(0xFF1F7A4A)
 private val SmallFill = Color(0xFFD9A925)
@@ -167,11 +170,11 @@ fun DeepDiveScreen(vm: DeepDiveViewModel, onBack: () -> Unit, onSettings: () -> 
     val gridCapture = com.boldblot.backgammonplyground.ui.review.rememberBoardCapture()
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val unit0 = LocalErrorUnit.current
-    fun share(c: com.boldblot.backgammonplyground.ui.review.BoardCapture, what: String) {
+    fun share(c: com.boldblot.backgammonplyground.ui.review.BoardCapture, what: String, copy: Boolean = false) {
         scope.launch {
             val title = "Deep dive: ${st.focusText} · " + st.dims.joinToString(" × ") { it.mode.label.lowercase() } +
                 " · " + com.boldblot.backgammonplyground.core.DeepDive.scoreLabel(st.base)
-            com.boldblot.backgammonplyground.AppLog.i("Deep dive: share $what")
+            com.boldblot.backgammonplyground.AppLog.i("Deep dive: ${if (copy) "copy" else "share"} $what")
             // One picture: the version shown (board, dice, arrows) with its plays, the followed plays in their colours,
             // then the chart or the grid.
             val v = st.versions.getOrNull(st.selected)
@@ -184,7 +187,9 @@ fun DeepDiveScreen(vm: DeepDiveViewModel, onBack: () -> Unit, onSettings: () -> 
                 boardCapture.image().asSkiaBitmap(), title + (v?.let { " · ${it.label}" } ?: ""), lines, null, unit0, analysisLabel = a?.shownLabel?.ifBlank { null },
             )
             val legend = st.tracked.withIndex().mapNotNull { (k, t) -> t?.let { st.colorOf(k).toArgb() to st.text(it) } }
-            com.boldblot.backgammonplyground.ui.review.PositionShare.image(com.boldblot.backgammonplyground.ui.review.PositionShare.stack(top, legend, c.image().asSkiaBitmap()), "deep-dive-$what")
+            val picture = com.boldblot.backgammonplyground.ui.review.PositionShare.stack(top, legend, c.image().asSkiaBitmap())
+            if (copy) com.boldblot.backgammonplyground.ui.review.PositionShare.copyImage(picture)
+            else com.boldblot.backgammonplyground.ui.review.PositionShare.image(picture, "deep-dive-$what")
         }
     }
     LaunchedEffect(st.message) {
@@ -225,13 +230,15 @@ fun DeepDiveScreen(vm: DeepDiveViewModel, onBack: () -> Unit, onSettings: () -> 
                     Box {
                         IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "More") }
                         DropdownMenu(menu, onDismissRequest = { menu = false }) {
-                            if (st.hasResults) DropdownMenuItem(
-                                text = { Text(if (st.secondary != null) "Share the chart (one slice)…" else "Share the chart…") },
-                                leadingIcon = { Icon(Icons.Default.Share, null) }, onClick = { menu = false; share(chartCapture, "chart") },
+                            if (st.hasResults) com.boldblot.backgammonplyground.ui.review.ShareItem(
+                                if (st.secondary != null) "Save the chart (one slice)…" else "Save the chart…",
+                                onShare = { menu = false; share(chartCapture, "chart") }, onCopy = { menu = false; share(chartCapture, "chart", copy = true) },
+                                leading = { Icon(Icons.Default.Share, null) },
                             )
-                            if (st.hasResults && st.secondary != null) DropdownMenuItem(
-                                text = { Text("Share the grid…") }, leadingIcon = { Icon(Icons.Default.Share, null) },
-                                onClick = { menu = false; share(gridCapture, "grid") },
+                            if (st.hasResults && st.secondary != null) com.boldblot.backgammonplyground.ui.review.ShareItem(
+                                "Save the grid…",
+                                onShare = { menu = false; share(gridCapture, "grid") }, onCopy = { menu = false; share(gridCapture, "grid", copy = true) },
+                                leading = { Icon(Icons.Default.Share, null) },
                             )
                             DropdownMenuItem(
                                 text = { Text("Edit position") }, leadingIcon = { Icon(Icons.Default.Edit, null) },
@@ -395,20 +402,22 @@ private fun DiveBoard(st: DeepDiveState, vm: DeepDiveViewModel, colors: BoardCol
     } else st.tracked.withIndex().flatMap { (k, t) ->
         if (t is Tracked.Play && DeepDive.isLegal(p, t)) arrowsFor(Player.HUMAN, t.move, st.colorOf(k)) else emptyList()
     }
-    BoardView(
-        board = p.board, modifier = modifier.then(LocalDiveCapture.current?.modifier ?: Modifier), colors = colors, mirrored = mirrored,
-        dice = p.dice?.let { listOf(DiceView(Player.HUMAN, it.highFirst)) } ?: emptyList(),
-        onRoll = p.roller, cube = if (crawford) CubeState() else s.cube, cubeOffered = p.doubled, crawford = crawford,
-        pips = listOf(p.board.pipCount(Player.HUMAN), p.board.pipCount(Player.CPU)),
-        arrows = if (slot != null) emptyList() else arrows,
-        movable = slot?.let { setOf(human(it.player, it.from)) } ?: emptySet(),
-        selected = slot?.let { human(it.player, it.from) },
-        selectedCount = slot?.count ?: 1,
-        destinations = slot?.let { sl -> sl.targets.filter { it != sl.from }.map { human(sl.player, it) }.toSet() } ?: emptySet(),
-        dragPlayer = slot?.player ?: Player.HUMAN,
-        onTap = if (setup && editDim?.checkers == true) vm::tapPoint else null,
-        pointLabels = labels,
-    )
+    BoardWithNames(positionNames(LocalPlayerName.current), s.matchLength, s.score, colors, TurnMark(Player.HUMAN, p.doubled)) {
+        BoardView(
+            board = p.board, modifier = modifier.then(LocalDiveCapture.current?.modifier ?: Modifier), colors = colors, mirrored = mirrored,
+            dice = p.dice?.let { listOf(DiceView(Player.HUMAN, it.highFirst)) } ?: emptyList(),
+            cube = if (crawford) CubeState() else s.cube, cubeOffered = p.doubled, crawford = crawford,
+            pips = listOf(p.board.pipCount(Player.HUMAN), p.board.pipCount(Player.CPU)),
+            arrows = if (slot != null) emptyList() else arrows,
+            movable = slot?.let { setOf(human(it.player, it.from)) } ?: emptySet(),
+            selected = slot?.let { human(it.player, it.from) },
+            selectedCount = slot?.count ?: 1,
+            destinations = slot?.let { sl -> sl.targets.filter { it != sl.from }.map { human(sl.player, it) }.toSet() } ?: emptySet(),
+            dragPlayer = slot?.player ?: Player.HUMAN,
+            onTap = if (setup && editDim?.checkers == true) vm::tapPoint else null,
+            pointLabels = labels,
+        )
+    }
 }
 
 @Composable

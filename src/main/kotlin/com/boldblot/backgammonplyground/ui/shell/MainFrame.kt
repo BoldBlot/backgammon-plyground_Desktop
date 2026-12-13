@@ -52,6 +52,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.FrameWindowScope
 import androidx.compose.ui.window.MenuBar
 import androidx.compose.ui.window.MenuScope
+import com.boldblot.backgammonplyground.ui.transcribe.TAction
+import com.boldblot.backgammonplyground.ui.transcribe.TranscriptionMenu
 import com.boldblot.backgammonplyground.AppLog
 import com.boldblot.backgammonplyground.DesktopMessages
 import com.boldblot.backgammonplyground.FileDialogs
@@ -197,6 +199,7 @@ fun FrameWindowScope.AppMenuBar(shell: ShellState, gameVm: GameViewModel, onFull
             Item("Continue match", enabled = hasMatch) { shell.open("game") }
             Separator()
             Item("Import matches…", shortcut = KeyShortcut(Key.O, ctrl = true)) { importMatch(shell) }
+            Item("Transcribe video…") { shell.transcribeAsk = true }
             Item("Import positions…", shortcut = KeyShortcut(Key.O, ctrl = true, shift = true)) {
                 FileDialogs.open("Import positions")?.let { app.openFile(it) }
             }
@@ -222,6 +225,9 @@ fun FrameWindowScope.AppMenuBar(shell: ShellState, gameVm: GameViewModel, onFull
             CmdItem(cmds, Cmd.COPY_POSITION, "Copy position", KeyShortcut(Key.C, ctrl = true))
             CmdItem(cmds, Cmd.COPY_XGID, "Copy XGID", KeyShortcut(Key.C, ctrl = true, shift = true))
             CmdItem(cmds, Cmd.COPY_GNU_ID, "Copy GNU ID")
+            CmdItem(cmds, Cmd.COPY_DIAGRAM, "Copy text diagram")
+            CmdItem(cmds, Cmd.COPY_BOARD, "Copy board picture")
+            CmdItem(cmds, Cmd.COPY_TOP5, "Copy board with top 5")
             // A text box that has the focus takes Ctrl+V itself; everywhere else it opens the position in Analyze Position.
             Item("Paste XGID", shortcut = KeyShortcut(Key.V, ctrl = true)) {
                 val text = runCatching {
@@ -267,15 +273,18 @@ fun FrameWindowScope.AppMenuBar(shell: ShellState, gameVm: GameViewModel, onFull
             CmdItem(cmds, Cmd.AUTOFINISH, "Autofinish game")
             Separator()
             CmdItem(cmds, Cmd.RESIGN, "Resign…")
+            CmdItem(cmds, Cmd.RESIGN_MATCH, "Resign match…")
             CmdItem(cmds, Cmd.NEXT_GAME, "Next game")
             CmdItem(cmds, Cmd.LAST_SUMMARY, "Last game's summary")
             CmdItem(cmds, Cmd.TOGGLE_STATS, "Exclude from statistics")
             CmdItem(cmds, Cmd.ABANDON, "Abandon match")
         }
+        cmds.transcription?.let { TranscriptionItems(it, s, ::update) }
         Menu("Analyze", mnemonic = 'A') {
             Item("Analyze Position", shortcut = KeyShortcut(Key.E, ctrl = true)) { shell.open("position") }
             CmdItem(cmds, Cmd.ANALYZE_NOW, "Analyze now")
             CmdItem(cmds, Cmd.ANALYZE_AGAIN, "Analyze again…")
+            CmdItem(cmds, Cmd.ANALYZE_ONE, "Analyze this decision…")
             CmdItem(cmds, Cmd.RESTORE_ORIGINAL, "Restore original analysis")
             CmdItem(cmds, Cmd.STOP_ANALYSIS, "Stop analysis")
             CmdItem(cmds, Cmd.DEEP_DIVE, "Deep dive…")
@@ -286,6 +295,11 @@ fun FrameWindowScope.AppMenuBar(shell: ShellState, gameVm: GameViewModel, onFull
             CmdItem(cmds, Cmd.PREVIOUS, "Previous decision", KeyShortcut(Key.DirectionLeft))
             CmdItem(cmds, Cmd.NEXT, "Next decision", KeyShortcut(Key.DirectionRight))
             CmdItem(cmds, Cmd.SUMMARY, "Summary")
+            CmdItem(cmds, Cmd.REVIEW_STOPS, "Previous/Next stop at…")
+            Item("Match equity table…") {
+                // The view on the board knows the score; without one the table is shown as it is.
+                cmds[Cmd.MET_TABLE]?.run() ?: run { shell.met = com.boldblot.backgammonplyground.ui.components.MetRequest(null, false) }
+            }
             Separator()
             CmdItem(cmds, Cmd.SAVE_POSITION, "Save to My positions…")
             Item("Engine speed test…") { shell.speedTestOpen = true }
@@ -310,6 +324,30 @@ fun FrameWindowScope.AppMenuBar(shell: ShellState, gameVm: GameViewModel, onFull
             Separator()
             Item("About") { shell.aboutOpen = true }
         }
+    }
+}
+
+/** The Transcription menu: every action with its key, then the options (XG's). */
+@Composable
+private fun androidx.compose.ui.window.MenuBarScope.TranscriptionItems(
+    menu: TranscriptionMenu, s: Settings, update: ((Settings) -> Settings) -> Unit,
+) {
+    Menu("Transcription", mnemonic = 'T') {
+        for (a in TAction.entries) {
+            if (a.group) Separator()
+            Item(a.label, enabled = menu.enabled, shortcut = a.key?.let { KeyShortcut(it, ctrl = a.ctrl) }) { menu.run(a) }
+        }
+        Separator()
+        CheckboxItem("Play forced moves automatically", s.autoForced) { v -> update { it.copy(autoForced = v) } }
+        CheckboxItem("End the turn without confirmation", s.autoConfirm) { v -> update { it.copy(autoConfirm = v) } }
+        Menu("Wait before ending it", enabled = s.autoConfirm) {
+            for ((ms, label) in listOf(0 to "Not at all", 500 to "Half a second", 1000 to "1 second", 2000 to "2 seconds")) {
+                RadioButtonItem(label, selected = s.confirmDelayMs == ms) { update { it.copy(confirmDelayMs = ms) } }
+            }
+        }
+        CheckboxItem("Click anywhere to end the turn", s.confirmClickAnywhere) { v -> update { it.copy(confirmClickAnywhere = v) } }
+        CheckboxItem("Show move help", s.moveHelp) { v -> update { it.copy(moveHelp = v) } }
+        CheckboxItem("Broadcast banner", s.broadcastBanner) { v -> update { it.copy(broadcastBanner = v) } }
     }
 }
 

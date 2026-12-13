@@ -1,5 +1,7 @@
 package com.boldblot.backgammonplyground.data
 
+import androidx.room.immediateTransaction
+import com.boldblot.backgammonplyground.core.LuckFill
 import com.boldblot.backgammonplyground.core.AutoLabel
 import com.boldblot.backgammonplyground.core.Blunders
 import com.boldblot.backgammonplyground.core.CpuLevel
@@ -69,6 +71,11 @@ data class StatsReport(
     val experience: Int,
     /** PR of each finished match/session in the filter, oldest first. */
     val prHistory: List<PrPoint>,
+    /** Luck-adjusted results per game: match games (match-winning chance) and money games (points), over the games that have it. */
+    val adjustedMatchGames: Int = 0,
+    val adjustedMatchSum: Double = 0.0,
+    val adjustedMoneyGames: Int = 0,
+    val adjustedMoneySum: Double = 0.0,
 ) {
     /** NJ Backgammon / gnubg style error rate: millipoints lost per move of both players. */
     val njErrorRate: Double?
@@ -90,13 +97,15 @@ data class MatchReport(
     val cpu: PerformanceTotals,
     val eloBefore: Double? = null,
     val eloAfter: Double? = null,
+    /** [GameSummary.luckAdjusted] over all the games; null unless every game has it. */
+    val luckAdjusted: Double? = null,
 )
 
 /** A saved blunder with its decision decoded. */
 data class SavedBlunder(val entity: BlunderEntity, val decision: DecisionRecord) {
     /** Its labels' keys (all of them; Settings may hide some). */
     val labels: Set<String> by lazy {
-        Labels.of(decision, entity.matchLength, entity.opponent).mapTo(HashSet()) { it.name }.also { if (entity.marked) it += AutoLabel.MARKED.name }
+        Labels.of(decision, entity.matchLength, entity.opponent.takeUnless { Opponent.isWatched(entity.cpuLevel) }).mapTo(HashSet()) { it.name }.also { if (entity.marked) it += AutoLabel.MARKED.name }
     }
 }
 
@@ -221,6 +230,7 @@ class Repository(private val db: AppDatabase) {
             cpu = summaries.fold(PerformanceTotals()) { acc, s -> acc + s.performance[1] },
             eloBefore = entity?.eloBefore,
             eloAfter = entity?.eloAfter,
+            luckAdjusted = summaries.map { it.luckAdjusted }.takeIf { a -> a.size == games.size && a.isNotEmpty() && a.all { it != null } }?.sumOf { it!! },
         )
     }
 
@@ -232,6 +242,9 @@ class Repository(private val db: AppDatabase) {
         }
 
     suspend fun match(id: Long): MatchEntity? = dao.match(id)
+
+    /** The user's name in the file match [matchId] was imported from ([GameState.importedPlayer]); null for any other match. */
+    suspend fun importedPlayer(matchId: Long): String? = games(matchId).firstNotNullOfOrNull { it.second.importedPlayer }
 
     /** Game [number] of match [matchId] with its record, or null (records cleared). */
     suspend fun savedGame(matchId: Long, number: Int): Pair<GameEntity, GameState>? =
@@ -279,6 +292,8 @@ class Repository(private val db: AppDatabase) {
      * match is over (statistics and PR history read both).
      */
     suspend fun saveReanalyzedGame(e: GameEntity, g: GameState, matchLength: Int): GameEntity {
+        @Suppress("NAME_SHADOWING")
+        val g = if (LuckFill.missing(g)) savedGame(e.matchId, e.number)?.let { LuckFill.keep(g, it.second) } ?: g else g
         val updated = e.copy(record = AppJson.encodeToString(g), summary = AppJson.encodeToString(Summaries.of(g, matchLength)))
         dao.updateGame(updated)
         val m = dao.match(e.matchId) ?: return updated
@@ -292,6 +307,51 @@ class Repository(private val db: AppDatabase) {
             )
         }
         return updated
+    }
+
+    /** Games with rolls still without their luck (see [LuckFill]), oldest first; not those whose record was cleared. */
+    suspend fun gamesMissingLuck(): List<GameKey> = dao.gamesWithoutLuckAdjusted().filter { k ->
+        savedGame(k.matchId, k.number)?.let { LuckFill.missing(it.second) } == true
+    }
+
+    /**
+     * Stores the luck [filled] has on game [key] as it is stored now (analysis may have gone on meanwhile), with the
+     * summary and match totals. [quiet]: not a newer version for sync (older games: another device works out its own).
+     */
+    suspend fun saveLuck(key: GameKey, filled: GameState, matchLength: Int, quiet: Boolean) = db.withTransaction {
+        val (e, stored) = savedGame(key.matchId, key.number) ?: return@withTransaction
+        if (quiet) db.sync().setQuiet(true)
+        try {
+            saveReanalyzedGame(e, LuckFill.keep(stored, filled), matchLength)
+        } finally {
+            if (quiet) db.sync().setQuiet(false)
+        }
+    }
+
+    /**
+     * Gives the games stored before the luck-adjusted result was kept theirs, where their record has the luck of every
+     * roll. Quietly for sync: another device works out its own, and this must not count as a newer version of the game.
+     * Returns how many games got one.
+     */
+    suspend fun backfillLuckAdjusted(): Int = db.withTransaction {
+        db.sync().setQuiet(true)
+        var n = 0
+        try {
+            val lengths = HashMap<Long, Int?>()
+            for (s in dao.allGameSummaries()) {
+                val summary = runCatching { AppJson.decodeFromString<GameSummary>(s.summary) }.getOrNull() ?: continue
+                if (summary.luckAdjusted != null) continue
+                val length = lengths.getOrPut(s.matchId) { dao.match(s.matchId)?.length } ?: continue
+                val e = dao.game(s.matchId, s.number) ?: continue
+                val g = runCatching { AppJson.decodeFromString<GameState>(e.record) }.getOrNull() ?: continue
+                val v = Summaries.luckAdjusted(g, length) ?: continue
+                dao.updateGame(e.copy(summary = AppJson.encodeToString(summary.copy(luckAdjusted = v))))
+                n++
+            }
+        } finally {
+            db.sync().setQuiet(false)
+        }
+        n
     }
 
     /** Stores a saved blunder analyzed again ([d]); its error is the new one. */
@@ -442,27 +502,32 @@ class Repository(private val db: AppDatabase) {
      * statistics, with all its decisions waiting for the background analysis. [blundersBoth]:
      * the opponent's mistakes go on the blunder list too. Returns the games to analyze.
      *
+     * [watched]: the user is neither player ([Opponent.watched]); the blunder list gets both players' mistakes
+     * ([blundersBoth]) or none.
+     *
      * [withAnalysis]: the match came from an .xg file with its own analysis ([com.boldblot.backgammonplyground.core.XgImport]).
      * Each game is kept a second time as it came, so that the file's analysis can be restored after the game
      * is analyzed again, and the mistakes it shows of at least [minError] go on the blunder list now.
      */
-    suspend fun importMatch(im: MatImport.ImportedMatch, blundersBoth: Boolean, withAnalysis: Boolean = false, minError: Float = 0f): List<GameKey> {
+    suspend fun importMatch(
+        im: MatImport.ImportedMatch, blundersBoth: Boolean, withAnalysis: Boolean = false, minError: Float = 0f, watched: Boolean = false,
+    ): List<GameKey> {
         // Listed by when it joined the library (the Match Library is newest first).
         val started = System.currentTimeMillis()
+        val opponentKey = if (watched) Opponent.watched(im.names[Player.HUMAN], im.names[Player.CPU]) else Opponent.imported(im.names[Player.CPU])
         val id = dao.insertMatch(
             MatchEntity(
-                startedAt = started, finishedAt = started, length = im.rules.length, cpuLevel = Opponent.imported(im.names[Player.CPU]),
+                startedAt = started, finishedAt = started, length = im.rules.length, cpuLevel = opponentKey,
                 useCube = im.rules.useCube, jacoby = im.rules.jacoby, crawford = im.rules.crawford,
                 humanScore = im.score[0], cpuScore = im.score[1], winner = im.winner,
                 status = if (im.rules.isMoney || im.winner != null) MatchStatus.FINISHED else MatchStatus.ABANDONED,
                 games = im.games.size, inStats = false, imported = true, blundersBoth = blundersBoth,
             ),
         )
-        val opponentKey = Opponent.imported(im.names[Player.CPU])
         val keys = im.games.map { g ->
             val r = requireNotNull(g.state.result)
             val summary = AppJson.encodeToString(Summaries.of(g.state, im.rules.length))
-            val record = AppJson.encodeToString(g.state)
+            val record = AppJson.encodeToString(g.state.copy(importedPlayer = im.names[Player.HUMAN].takeUnless { watched }))
             dao.insertGame(
                 GameEntity(
                     matchId = id, number = g.number, finishedAt = started, winner = r.winner, winType = r.type.name, points = r.points,
@@ -471,7 +536,7 @@ class Repository(private val db: AppDatabase) {
                 ),
             )
             if (withAnalysis) for ((i, d) in g.state.decisions.withIndex()) {
-                if (d.pending || d.error == null || (d.player != Player.HUMAN && !blundersBoth)) continue
+                if (d.pending || d.error == null || !(blundersBoth || (d.player == Player.HUMAN && !watched))) continue
                 saveIfBlunder(d, id, g.number, i, im.rules.length, opponentKey, Severity.ERROR, opponent = d.player != Player.HUMAN, minError = minError)
             }
             GameKey(id, g.number)
@@ -490,6 +555,68 @@ class Repository(private val db: AppDatabase) {
         }
         enforceLibraryLimit()
         return keys
+    }
+
+    /**
+     * Stores a transcribed match (File → Transcribe video, desktop only): a new one as an import does, or in the place of
+     * match [matchId]. There only the games whose moves or scores changed are written again, so the others keep their
+     * analysis; the errors found in a changed game go. Returns the match's id and the games to analyze (of a new match;
+     * of an old one the caller marks them, see [markForAnalysis]).
+     */
+    suspend fun saveTranscribed(
+        matchId: Long?, im: MatImport.ImportedMatch, blundersBoth: Boolean, watched: Boolean,
+    ): Pair<Long, List<GameKey>> {
+        val m = matchId?.let { dao.match(it) }
+        if (m == null) {
+            val keys = importMatch(im, blundersBoth, watched = watched)
+            return keys.first().matchId to keys
+        }
+        val opponentKey = if (watched) Opponent.watched(im.names[Player.HUMAN], im.names[Player.CPU]) else Opponent.imported(im.names[Player.CPU])
+        val old = dao.games(m.id).associateBy { it.number }
+        val changed = mutableListOf<GameKey>()
+        for (g in im.games) {
+            val e = old[g.number]
+            val state = g.state.copy(importedPlayer = im.names[Player.HUMAN].takeUnless { watched })
+            val was = e?.let { runCatching { AppJson.decodeFromString<GameState>(it.record) }.getOrNull() }
+            val before = listOf(g.score[0], g.score[1])
+            if (e != null && was != null && essence(was) == essence(state) && before == listOf(e.scoreBeforeHuman, e.scoreBeforeCpu)) {
+                if (was.importedPlayer != state.importedPlayer) {
+                    dao.updateGame(e.copy(record = AppJson.encodeToString(was.copy(importedPlayer = state.importedPlayer))))
+                }
+                continue
+            }
+            val r = requireNotNull(state.result)
+            val entity = GameEntity(
+                id = e?.id ?: 0, matchId = m.id, number = g.number, finishedAt = m.startedAt, winner = r.winner, winType = r.type.name,
+                points = r.points, summary = AppJson.encodeToString(Summaries.of(state, im.rules.length)),
+                record = AppJson.encodeToString(state), scoreBeforeHuman = g.score[0], scoreBeforeCpu = g.score[1],
+            )
+            if (e != null) dao.updateGame(entity) else dao.insertGame(entity)
+            dao.deleteErrorsOfGame(m.id, g.number)
+            changed += GameKey(m.id, g.number)
+        }
+        val numbers = im.games.map { it.number }.toSet()
+        for (e in old.values.filter { it.number !in numbers }) {
+            dao.deleteGame(e.id)
+            dao.deleteErrorsOfGame(m.id, e.number)
+        }
+        val summaries = dao.games(m.id).map { AppJson.decodeFromString<GameSummary>(it.summary) }
+        dao.upsertMatch(
+            m.copy(
+                length = im.rules.length, cpuLevel = opponentKey, useCube = im.rules.useCube, jacoby = im.rules.jacoby,
+                crawford = im.rules.crawford, humanScore = im.score[0], cpuScore = im.score[1], winner = im.winner,
+                status = if (im.rules.isMoney || im.winner != null) MatchStatus.FINISHED else MatchStatus.ABANDONED,
+                games = im.games.size, blundersBoth = blundersBoth,
+                humanPerformance = AppJson.encodeToString(summaries.fold(PerformanceTotals()) { acc, s -> acc + s.performance[0] }),
+                cpuPerformance = AppJson.encodeToString(summaries.fold(PerformanceTotals()) { acc, s -> acc + s.performance[1] }),
+            ),
+        )
+        return m.id to changed
+    }
+
+    /** What was played in [g], without analysis. */
+    private fun essence(g: GameState) = g.result to g.decisions.map { d ->
+        listOf(d.player, d.kind, d.board, d.cube, d.dice?.highFirst, d.move?.let { d.board.applyMove(d.player, it) }, d.illegal)
     }
 
     /** The game as it came from its .xg file; null for a game that came with no analysis of its own. */
@@ -598,6 +725,10 @@ class Repository(private val db: AppDatabase) {
         var cpu = PerformanceTotals()
         var humanDice = DiceTotals()
         var cpuDice = DiceTotals()
+        var adjustedMatchGames = 0
+        var adjustedMatchSum = 0.0
+        var adjustedMoneyGames = 0
+        var adjustedMoneySum = 0.0
 
         for (g in dao.allGameSummaries()) {
             val m = matches[g.matchId] ?: continue
@@ -615,6 +746,10 @@ class Repository(private val db: AppDatabase) {
             if (m.length == 0) {
                 moneyGames++
                 if (won) moneyWon += s.result.points else moneyLost += s.result.points
+            }
+            s.luckAdjusted?.let {
+                if (m.length == 0) { adjustedMoneyGames++; adjustedMoneySum += it }
+                else { adjustedMatchGames++; adjustedMatchSum += it }
             }
             human += s.performance[0]
             cpu += s.performance[1]
@@ -647,6 +782,8 @@ class Repository(private val db: AppDatabase) {
             eloHistory = eloHistory,
             experience = rated.sumOf { it.length },
             prHistory = prHistory,
+            adjustedMatchGames = adjustedMatchGames, adjustedMatchSum = adjustedMatchSum,
+            adjustedMoneyGames = adjustedMoneyGames, adjustedMoneySum = adjustedMoneySum,
         )
     }
 }
@@ -654,3 +791,6 @@ class Repository(private val db: AppDatabase) {
 /** The oldest finished matches of [all] that go to bring the Match Library down to [max] (none while it is within the limit). */
 fun matchesOverLimit(all: List<MatchEntity>, max: Int): List<MatchEntity> =
     all.filter { it.status != MatchStatus.IN_PROGRESS }.sortedBy { it.startedAt }.take((all.size - max).coerceAtLeast(0))
+
+/** Runs [block] in one write transaction; the DAO calls in it use the same connection. */
+private suspend fun <R> AppDatabase.withTransaction(block: suspend () -> R): R = useWriterConnection { it.immediateTransaction { block() } }

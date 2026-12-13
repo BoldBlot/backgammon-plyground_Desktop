@@ -1,5 +1,7 @@
 package com.boldblot.backgammonplyground.core
 
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 
 enum class Phase {
@@ -63,6 +65,10 @@ data class DecisionRecord(
     val pending: Boolean = false,
     /** Checker plays: the luck of the roll played (the roller's, normalized equity), when the game measured it (0.9.21). */
     val luck: Float? = null,
+    /** A play that breaks the rules, as an imported match file has it: then [move] is null, and it is not scored. */
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val illegal: IllegalPlay? = null,
 ) {
     /** The error PR and the mistake lists use: the first try's when the decision was tried again. */
     val scoredError: Float? get() = firstTry?.error ?: error
@@ -85,6 +91,10 @@ data class DecisionRecord(
     val triedIndices: Set<Int> get() = firstTry?.let { t -> (listOf(t.move) + t.tried).mapNotNull(::candidateIndex).toSet() } ?: emptySet()
 }
 
+/** A checker play that is not legal for its dice: its steps as written, and the board after them. */
+@Serializable
+data class IllegalPlay(val steps: List<LooseStep>, val after: Board)
+
 /** The first try at a decision that was then tried again ([DecisionRecord.firstTry]). */
 @Serializable
 data class FirstTry(
@@ -99,7 +109,14 @@ data class FirstTry(
 )
 
 @Serializable
-data class RollRecord(val player: Int, val dice: Dice, val luck: Float? = null, val opening: Boolean = false)
+data class RollRecord(
+    val player: Int,
+    val dice: Dice,
+    val luck: Float? = null,
+    val opening: Boolean = false,
+    /** The cube's value when the dice were rolled; 0 in records saved before it was kept. */
+    val cube: Int = 0,
+)
 
 /** A single game. Immutable: every action returns a new state. */
 @Serializable
@@ -111,6 +128,8 @@ data class GameState(
     val dice: Dice? = null,
     val cube: CubeState = CubeState(),
     val crawford: Boolean = false,
+    /** The tied opening rolls that doubled the stake (automatic doubles): one die of each. */
+    val autoTies: List<Int> = emptyList(),
     val decisions: List<DecisionRecord> = emptyList(),
     /** The indices in [decisions] of those the player marked while playing. */
     val marked: Set<Int> = emptySet(),
@@ -122,6 +141,11 @@ data class GameState(
     val resignOffer: WinType? = null,
     /** Largest resignation per player that the opponent rejected in this game (no repeats). */
     val resignRejected: List<WinType?> = listOf(null, null),
+    /**
+     * Imported from a file: the name of the user's side there (the other is in [Opponent]'s key); null in any other match
+     * and in matches imported before it was kept. Desktop only.
+     */
+    val importedPlayer: String? = null,
 ) {
     /** Player who must respond to a double. */
     val responder: Int get() = Player.other(turn)
@@ -137,13 +161,19 @@ data class GameState(
         val dice = Dice(humanDie, cpuDie)
         return copy(
             turn = starter, phase = Phase.MOVING, dice = dice, openingMove = true,
-            rolls = rolls + RollRecord(starter, dice, luck, opening = true),
+            rolls = rolls + RollRecord(starter, dice, luck, opening = true, cube = cube.value),
         )
+    }
+
+    /** A tied opening roll with automatic doubles: the stake doubles, the cube stays in the middle. */
+    fun openingTie(die: Int): GameState {
+        require(phase == Phase.OPENING && cube.centred)
+        return copy(cube = CubeState(cube.value * 2), autoTies = autoTies + die)
     }
 
     fun roll(dice: Dice, luck: Float? = null): GameState {
         require(phase == Phase.PRE_ROLL)
-        return copy(phase = Phase.MOVING, dice = dice, rolls = rolls + RollRecord(turn, dice, luck))
+        return copy(phase = Phase.MOVING, dice = dice, rolls = rolls + RollRecord(turn, dice, luck, cube = cube.value))
     }
 
     fun double(): GameState {
@@ -191,9 +221,11 @@ data class GameState(
         return copy(phase = Phase.OVER, result = GameResult(turn, WinType.SINGLE, cube.value, byPass = true))
     }
 
-    fun move(move: Move, rules: MatchRules): GameState {
+    fun move(move: Move, rules: MatchRules): GameState = moveTo(board.applyMove(turn, move), rules)
+
+    /** The turn finished with [newBoard] as the board after it (also an illegal play's, see [IllegalPlay]). */
+    fun moveTo(newBoard: Board, rules: MatchRules): GameState {
         require(phase == Phase.MOVING)
-        val newBoard = board.applyMove(turn, move)
         if (newBoard.off(turn) == CHECKERS_PER_SIDE) {
             return copy(
                 board = newBoard, phase = Phase.OVER, dice = null, openingMove = false,
@@ -249,6 +281,25 @@ data class GameState(
             next[d.player] = i + 1
             rolls[i].luck
         }
+    }
+
+    /**
+     * The cube's value at each of [rolls]: kept with the roll since 0.10.10, else that of the checker play made with it
+     * (paired as in [luckOf]), else the one before.
+     */
+    fun rollCubes(): List<Int> {
+        val cubes = IntArray(rolls.size) { rolls[it].cube }
+        val next = IntArray(2)
+        for (d in decisions) {
+            if (d.kind != DecisionKind.CHECKER || d.dice == null) continue
+            var i = next[d.player]
+            while (i < rolls.size && !(rolls[i].player == d.player && sameDice(rolls[i].dice, d.dice))) i++
+            if (i >= rolls.size) continue
+            next[d.player] = i + 1
+            if (cubes[i] <= 0) cubes[i] = d.cube.value
+        }
+        var last = 1
+        return cubes.map { c -> if (c > 0) c.also { last = it } else last }
     }
 
     private fun sameDice(a: Dice, b: Dice) = (a.d1 == b.d1 && a.d2 == b.d2) || (a.d1 == b.d2 && a.d2 == b.d1)

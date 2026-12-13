@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
@@ -76,7 +77,6 @@ data class BoardColors(
  * Two dice to draw in [owner]'s half of the board.
  * [dim] per die: 0 = available, 0.5 = half used (one move of a double), 1 = used.
  * [greyed] draws the opponent's last roll as a faded reminder; [error] outlines them in red.
- * A value of 0 is a blank face (BoardView's onRoll: who is on roll before the dice are rolled).
  */
 data class DiceView(
     val owner: Int,
@@ -247,11 +247,6 @@ fun BoardView(
     /** Tap on the human's dice. */
     onDiceTap: (() -> Unit)? = null,
     onDrag: ((from: Int, to: Int) -> Unit)? = null,
-    /**
-     * The player on roll, when the position has no dice for them (a cube decision): two faded blank dice in their dice's
-     * place say whose turn it is, as eXtreme Gammon shows it. Null: nothing drawn.
-     */
-    onRoll: Int? = null,
     /** A right click anywhere on the board (as in eXtreme Gammon: takes back the last checker moved). The click is not a tap or a drag. */
     onRightClick: (() -> Unit)? = null,
     /** Whose checkers [onDrag] moves (Analyze Position enters either side's play); targets stay in human orientation. */
@@ -260,6 +255,16 @@ fun BoardView(
     flagged: Set<Int> = emptySet(),
     /** Home board on the left (Preferences → Board); see [BoardGeometry]. */
     mirrored: Boolean = false,
+    /** A click with Ctrl held (transcribing: both dice). */
+    onCtrlTap: ((Int) -> Unit)? = null,
+    /** A click on the cube (transcribing: a double). */
+    onCubeTap: (() -> Unit)? = null,
+    /** The mouse over point [target] (null: over none), with the player whose half of the bar it is in. */
+    onHover: ((target: Int?, barPlayer: Int) -> Unit)? = null,
+    /** As [onEditTap], for the right button. */
+    onEditRightTap: ((target: Int, slot: Int, barPlayer: Int) -> Unit)? = null,
+    /** A point (human orientation, or [BAR]) whose checker cannot move: marked with a cross. */
+    cross: Int? = null,
     /** Small labels by the points' tips (human orientation): the deep dive's losses. */
     pointLabels: Map<Int, PointLabel> = emptyMap(),
     /**
@@ -325,8 +330,45 @@ fun BoardView(
             )
         }
     }
-    if (onRightClick != null) {
+    if (onHover != null) {
+        val hover by rememberUpdatedState(onHover)
+        mod = mod.pointerInput(Unit) {
+            awaitPointerEventScope {
+                while (true) {
+                    val e = awaitPointerEvent(PointerEventPass.Initial)
+                    val g = geometry ?: continue
+                    val pos = e.changes.firstOrNull()?.position ?: continue
+                    when (e.type) {
+                        PointerEventType.Move, PointerEventType.Enter, PointerEventType.Release -> hover(g.hitTest(pos), g.barSlotAt(pos).first)
+                        PointerEventType.Exit -> hover(null, Player.HUMAN)
+                    }
+                }
+            }
+        }
+    }
+    if (onCtrlTap != null) {
+        val ctrlTap by rememberUpdatedState(onCtrlTap)
+        // Before the tap and drag detectors, which must not see this click.
+        mod = mod.pointerInput(Unit) {
+            awaitPointerEventScope {
+                var held = false
+                while (true) {
+                    val e = awaitPointerEvent(PointerEventPass.Initial)
+                    if (e.type == PointerEventType.Press && e.button == PointerButton.Primary && e.keyboardModifiers.isCtrlPressed) {
+                        held = true
+                        geometry?.hitTest(e.changes.first().position)?.let(ctrlTap)
+                    }
+                    if (held) {
+                        e.changes.forEach { it.consume() }
+                        if (e.type == PointerEventType.Release) held = false
+                    }
+                }
+            }
+        }
+    }
+    if (onRightClick != null || onEditRightTap != null) {
         val right by rememberUpdatedState(onRightClick)
+        val editRight by rememberUpdatedState(onEditRightTap)
         // The initial pass comes before the tap and drag detectors' main pass: everything while the right button is down
         // is consumed here, so they never see it.
         mod = mod.pointerInput(Unit) {
@@ -337,18 +379,39 @@ fun BoardView(
                     if (press || e.buttons.isSecondaryPressed || (e.type == PointerEventType.Release && e.button == PointerButton.Secondary)) {
                         e.changes.forEach { it.consume() }
                     }
-                    if (press && !e.buttons.isPrimaryPressed) right()
+                    if (press && !e.buttons.isPrimaryPressed) {
+                        val edit = editRight
+                        val g = geometry
+                        if (edit == null || g == null) right?.invoke()
+                        else {
+                            val pos = e.changes.first().position
+                            when (val t = g.hitTest(pos)) {
+                                null, OFF -> {}
+                                BAR -> g.barSlotAt(pos).let { (pl, k) -> edit(BAR, k, pl) }
+                                else -> edit(t, g.slotAt(t, pos), Player.HUMAN)
+                            }
+                        }
+                    }
                 }
             }
         }
     }
+    val cubeNow by rememberUpdatedState(cube)
+    val cubeShows by rememberUpdatedState((!crawford && !dmp) || cubeOffered)
+    val offeredNow by rememberUpdatedState(cubeOffered)
+    val asideNow by rememberUpdatedState(cubeAside)
+    val cubeTap by rememberUpdatedState(onCubeTap)
     if (onTap != null || onDiceTap != null) {
         mod = mod.pointerInput(onTap, onDiceTap, dragPlayer) {
             detectTapGestures(
                 onTap = { pos ->
                     val g = geometry
                     if (g != null) {
-                        if (onDiceTap != null && g.hitsHumanDice(pos, dragPlayer)) onDiceTap() else g.hitTest(pos)?.let { onTap?.invoke(it) }
+                        val onCube = cubeTap
+                        val board = androidx.compose.ui.geometry.Size(size.width.toFloat(), size.height.toFloat())
+                        if (onDiceTap != null && g.hitsHumanDice(pos, dragPlayer)) onDiceTap()
+                        else if (onCube != null && cubeShows && cubeRect(g, board, cubeNow, offeredNow, asideNow).contains(pos)) onCube()
+                        else g.hitTest(pos)?.let { onTap?.invoke(it) }
                     }
                 },
             )
@@ -397,8 +460,8 @@ fun BoardView(
         if (pointLabels.isNotEmpty()) drawPointLabels(g, colors, pointLabels, measurer)
         if ((!crawford && !dmp) || cubeOffered) drawCube(g, colors, cube, cubeOffered, cubeAside, measurer)
         pips?.let { drawPips(g, colors, it, measurer) }
+        cross?.let { drawCross(g, board, it, dragPlayer) }
         dice.forEach { drawDice(g, colors, it) }
-        if (onRoll != null && dice.none { it.owner == onRoll }) drawDice(g, colors, DiceView(onRoll, listOf(0, 0)))
         drawArrows(g, board, splitAtHits(arrows, if (arrowsAfter) { _, _ -> false } else hitsOn(board)), postMove = arrowsAfter)
         dragFrom?.let {
             if (dragPlayer == Player.HUMAN) checker(dragPos, g.radius * 1.08f, colors.human, colors.humanRim, colors.checkerStyle)
@@ -564,25 +627,19 @@ private fun DrawScope.drawHighlights(
             )
             continue
         }
-        val k = board.count(Player.HUMAN, d).coerceAtMost(4)
-        val opp = board.count(Player.CPU, 23 - d)
+        val here = board.count(Player.HUMAN, d)
+        val there = board.count(Player.CPU, 23 - d)
+        val k = (if (player == Player.HUMAN) here else there).coerceAtMost(4)
+        val opp = if (player == Player.HUMAN) there else here
         val center = g.checkerCenter(d, if (opp == 1) 0 else k)
         drawCircle(c.highlight, g.radius * 0.95f, center, alpha = 0.45f)
         drawCircle(c.highlight, g.radius * 0.95f, center, style = Stroke(width = g.radius * 0.1f))
     }
 }
 
-/** A board narrower than this is a list's thumbnail; its cube's side and number size. */
-private const val THUMBNAIL_WIDTH = 220
-private const val THUMBNAIL_CUBE = 13
-private const val THUMBNAIL_CUBE_TEXT = 8
-
-private fun DrawScope.drawCube(g: BoardGeometry, c: BoardColors, cube: CubeState, offered: Boolean, aside: Boolean, measurer: TextMeasurer) {
-    // A list's thumbnail has a small cube with small text, the one exception to the smallest text size: there is no room for more.
-    val thumbnail = size.width < THUMBNAIL_WIDTH.dp.toPx()
-    val s = if (thumbnail) (THUMBNAIL_CUBE).dp.toPx() else maxOf(g.cubeSize, 26.dp.toPx())
-    val value = if (offered) cube.value * 2 else cube.value
-    val label = if (value == 1) "64" else value.toString()
+/** Where the cube is drawn on a board of [size]. */
+private fun androidx.compose.ui.unit.Density.cubeRect(g: BoardGeometry, size: Size, cube: CubeState, offered: Boolean, aside: Boolean): Rect {
+    val s = if (size.width < THUMBNAIL_WIDTH.dp.toPx()) THUMBNAIL_CUBE.dp.toPx() else maxOf(g.cubeSize, 26.dp.toPx())
     val y = when {
         offered -> size.height / 2 - s / 2
         cube.owner == Player.HUMAN -> size.height - g.vMargin - s
@@ -596,6 +653,34 @@ private fun DrawScope.drawCube(g: BoardGeometry, c: BoardColors, cube: CubeState
         aside -> g.cubeAside().first
         else -> g.columnLeft(if (g.mirrored) 9 else 3) - s / 2
     }
+    return Rect(Offset(x, y), Size(s, s))
+}
+
+/** A cross over the top checker of [player]'s on [target]: it cannot move. */
+private fun DrawScope.drawCross(g: BoardGeometry, board: Board, target: Int, player: Int) {
+    if (target == OFF) return
+    val n = if (target == BAR) board.bar(player) else board.count(player, if (player == Player.HUMAN) target else 23 - target)
+    if (n == 0) return
+    val slot = (n - 1).coerceAtMost(if (target == BAR) 3 else 4)
+    val c = if (target == BAR) g.barCenter(player, slot) else g.checkerCenter(target, slot)
+    val d = g.radius * 0.55f
+    for (dir in listOf(1f, -1f)) drawLine(Color(0xFFD32F2F), c + Offset(-d, -d * dir), c + Offset(d, d * dir), g.radius * 0.22f)
+}
+
+/** A board narrower than this is a list's thumbnail; its cube's side and number size. */
+private const val THUMBNAIL_WIDTH = 220
+private const val THUMBNAIL_CUBE = 13
+private const val THUMBNAIL_CUBE_TEXT = 8
+
+private fun DrawScope.drawCube(g: BoardGeometry, c: BoardColors, cube: CubeState, offered: Boolean, aside: Boolean, measurer: TextMeasurer) {
+    // A list's thumbnail has a small cube with small text, the one exception to the smallest text size: there is no room for more.
+    val thumbnail = size.width < THUMBNAIL_WIDTH.dp.toPx()
+    val rect = cubeRect(g, size, cube, offered, aside)
+    val s = rect.width
+    val value = if (offered) cube.value * 2 else cube.value
+    val label = if (value == 1) "64" else value.toString()
+    val x = rect.left
+    val y = rect.top
     drawRoundRect(Color(0xFFF7F3EA), Offset(x, y), Size(s, s), CornerRadius(s * 0.15f, s * 0.15f))
     drawRoundRect(Color(0xFF555555), Offset(x, y), Size(s, s), CornerRadius(s * 0.15f, s * 0.15f), style = Stroke(2f))
     val t = measurer.measure(label, TextStyle(color = Color(0xFF222222), fontSize = if (thumbnail) THUMBNAIL_CUBE_TEXT.sp else (s / density * 0.42f).coerceAtLeast(14f).sp, fontWeight = FontWeight.Bold))
@@ -631,16 +716,13 @@ private fun DrawScope.drawDice(g: BoardGeometry, c: BoardColors, d: DiceView) {
         d.owner == Player.HUMAN -> c.humanPip
         else -> c.cpuPip
     }
-    val blank = d.values.all { it == 0 }
-    val baseAlpha = if (d.greyed) 0.6f else if (blank) 0.5f else 1f
+    val baseAlpha = if (d.greyed) 0.6f else 1f
     d.values.take(2).forEachIndexed { i, v ->
         val r = rects[i]
         val dim = d.dim.getOrElse(i) { 0f }
         val alpha = baseAlpha * if (dim >= 1f) 0.35f else 1f
         drawRoundRect(face.copy(alpha = alpha), r.topLeft, r.size, corner)
         drawPips(r, v, pip.copy(alpha = alpha))
-        // A blank die is outlined in its pip colour, so that it shows on a board of its own colour.
-        if (blank) drawRoundRect(pip.copy(alpha = 0.5f), r.topLeft, r.size, corner, style = Stroke(width = g.dieSize * 0.04f))
         if (dim in 0.25f..0.75f) {
             // One of the two moves of this die is used: shade its right half.
             clipRect(r.left + r.width / 2, r.top, r.right, r.bottom) {
@@ -854,9 +936,3 @@ private fun DrawScope.drawArrows(g: BoardGeometry, board: Board, arrows: List<Mo
         drawCircle(l.arrow.color, w * 0.9f, start)
     }
 }
-
-/** Who is on roll in saved position [this] (for BoardView's onRoll): X (the bottom player) decides; when O has doubled, O rolled. */
-val com.boldblot.backgammonplyground.core.StudyPosition.roller: Int get() = if (doubled) Player.CPU else Player.HUMAN
-
-/** Who is on roll at decision [this]: the decider, or the doubler at a take, pass or beaver. */
-val com.boldblot.backgammonplyground.core.DecisionRecord.roller: Int get() = if (kind.isResponse) Player.other(player) else player

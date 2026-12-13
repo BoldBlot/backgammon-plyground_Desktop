@@ -27,7 +27,7 @@ object MatFiles {
      * A match, or the games of it in [only], in the .mat format read by eXtreme Gammon and GNU
      * Backgammon: file name and content.
      */
-    /** [playerName]: the player's name in the file (Settings), cleaned by [fileName]. */
+    /** [playerName]: the player's name in the file (Settings), cleaned by [fileName]; an imported match keeps its own. */
     fun matchFile(
         match: MatchEntity, games: List<Pair<GameEntity, GameState>>, only: Pair<GameEntity, GameState>? = null,
         playerName: String = "Player", humanFirst: Boolean = false,
@@ -36,7 +36,7 @@ object MatFiles {
         val info = MatExport.Info(
             rules = MatchRules(match.length, match.useCube, match.jacoby, match.crawford),
             // By player index: human, computer. Short names, as XG and gnubg show them in narrow columns.
-            names = listOf(fileName(playerName), Opponent.name(match.cpuLevel)),
+            names = Opponent.watchedNames(match.cpuLevel)?.let { listOf(it.first, it.second) } ?: listOf(fileName(games.firstNotNullOfOrNull { it.second.importedPlayer } ?: playerName), Opponent.name(match.cpuLevel)),
             startedAt = match.startedAt, humanFirst = humanFirst,
         )
         val out = selected.map { (e, g) -> MatExport.Game(e.number, listOf(e.scoreBeforeHuman, e.scoreBeforeCpu), g) }

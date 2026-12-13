@@ -2,12 +2,71 @@
 
 The bracket is the Android version this one was last brought up to date with.
 
-## 0.5.1 (A0.10.9) — 2026-12-08, Windows
+## 0.5.2 (A0.10.13) — 2026-12-13
 
-The first Windows version (beta). Linux stays at 0.5.0; the Windows version follows Linux once it has been tested.
+Linux only for now; Windows stays at 0.5.1.
 
-- **Windows beta:** a portable .zip and an .msi installer.
+Brought up to date with Android 0.10.10 to 0.10.13 (builds 132 to 135).
+
+Desktop's own:
+
+- **File → Transcribe video**: enter a match turn by turn (dice, moves, cube, resignations), with **no video** or a
+  **basic video** player beside the board: play and pause, a second or a frame back and forth, speed, previous and next
+  move, several files played as one, and a window of its own if you undock it.
+- Ending a turn (click the dice) marks where it ends in the video. In review, picking a move shows that moment, and
+  **Follow video** moves the board as the video plays.
+- A transcribed match goes to the Match Library like an imported one. **Transcription view** opens it again with its
+  video and times; an imported match can get a video there too.
+- **Match the board's colours to the video**: click five spots in the picture.
+- **eXtreme Gammon's transcription keys**, all listed in a **Transcription** menu: double, take, drop, beaver, resign
+  (also the whole match), take back a turn (T), undo, enter an illegal move (I), set up the board by hand (E), the fan (F),
+  random dice (R), help with the decision (H), moving through the match, and more. Ctrl+click moves by both dice; right
+  click takes a checker back, or swaps the dice.
+- Its options too: play forced moves, end the turn without confirmation (after a wait, if wanted), click anywhere to end
+  it, show move help, a broadcast banner, change the score, beavers in money games.
+- Home, End, Page Up and Page Down also move through a match in review.
+- The video player is libmpv: the .deb installs it as a dependency; the AppImage carries it.
+- Fixed: after some dialogs closed, keys did nothing until a click in the window.
+
+From Android:
+
+- A match file with an **illegal play** now imports: the play is kept as written, marked as illegal, and not counted in PR
+  or errors. That includes Snowie's "Illegal play (…)" mark. A .mat file from eXtreme Gammon with a game resigned after a
+  roll ("???") imports too.
+- **Import** a match as **Neither** player: it is listed by both names, stays out of your statistics, and nothing in it
+  counts as yours. New errors gets both players' mistakes, or none.
+- **Imported matches get their dice luck**, worked out in the background; matches imported before get theirs too.
+- Importing: the players' names now come from the score line.
+- New under a cube analysis: **Cube points** and, in races, **Race counts** (Keith, Thorp, Trice).
+- New in the Edit menu: **Copy text diagram**, **Copy board picture** and **Copy board with top 5**; the Deep dive chart and
+  grid can be copied as well as saved.
+- New in the Analyze menu: **Analyze this decision**, what **Previous/Next** stop at, and the **match equity table**, in a
+  window of its own.
+- New: **Resign match** (Game menu; counts as a loss), and **automatic doubles** in unlimited games.
+- Game and match summaries and Statistics show the **luck-adjusted result**.
+- New label **Missed slot**; quiz statistics show answers per day, week or month.
+- With manual dice, the board now shows while the opening roll is asked for.
+- The board, game screen and summaries show **your name** (Preferences → Data and help) instead of "You", and the bot's
+  name ("PureTD World Class") instead of "Computer". An imported match shows both names from its file (matches imported
+  earlier: import them again for your side's).
+- Sync with the phone: needs the phone's 0.10.13 or newer to carry matches with illegal plays or imported as Neither
+  correctly.
+- Not brought over: the phone's QR scanner and its Sync with desktop screen (the desktop has its own).
+- Smaller download and installed app: only the icons the app uses are packaged.
+- Known: a .mat file cannot record an automatic double, so such a game exports with the cube starting at 1.
+
+Desktop only:
+
+- **Players' names** and scores now stand above and below the board, against its right edge. A die marks the player on roll;
+  with a double on offer, "Take/pass?" marks the player who has to answer. They replace the faded blank dice, and the
+  highlight on the game's player cards. Preferences → Display sets their size.
+
+## 0.5.1 (A0.10.9) — 2026-12-08
+
+- **Windows beta:** the first Windows version, as a portable .zip and an .msi installer. From here on it follows each Linux
+  version once that has been tested on Windows.
 - Fixed: starting the speed test from the Welcome screen showed "ComposeContainer is disposed".
+- After updating from 0.5.0, the GPU check has to be run again before the GPU games come back on.
 
 ## 0.5.0 (A0.10.9) — 2026-12-08
 

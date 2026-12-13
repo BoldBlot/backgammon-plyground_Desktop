@@ -1,5 +1,7 @@
 package com.boldblot.backgammonplyground.core
 
+import com.boldblot.backgammonplyground.ui.board.matchNames
+import com.boldblot.backgammonplyground.ui.review.MatFiles
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -39,6 +41,28 @@ class MatImportTest {
 
     private fun actions(g: GameState) = g.decisions.filter { it.kind != DecisionKind.NO_DOUBLE }.map {
         Triple(it.player, it.kind, if (it.move != null) it.board.applyMove(it.player, it.move!!) else it.board)
+    }
+
+    @Test
+    fun anImportedMatchKeepsTheFilesNames() = kotlinx.coroutines.runBlocking {
+        val text = MatExport.write(
+            MatExport.Info(rules, listOf("Ann", "Bob"), 0),
+            listOf(MatExport.Game(1, listOf(0, 0), randomGame(1))),
+        )
+        val dir = java.nio.file.Files.createTempDirectory("names").toFile()
+        val db = com.boldblot.backgammonplyground.data.AppDatabase.create(java.io.File(dir, "t.db").path)
+        try {
+            val repository = com.boldblot.backgammonplyground.data.Repository(db)
+            val id = repository.importMatch(MatImport.replay(MatImport.parse(text), you = 1), blundersBoth = false).first().matchId
+            val match = repository.match(id)!!
+            assertEquals("Ann", repository.importedPlayer(id))
+            assertEquals("Ann" to "Bob", matchNames(match.cpuLevel, repository.importedPlayer(id)!!))
+            val exported = MatImport.parse(MatFiles.matchFile(match, repository.games(id), playerName = "Somebody").second)
+            assertEquals(listOf("Ann", "Bob").sorted(), exported.names.sorted())
+        } finally {
+            db.close()
+            dir.deleteRecursively()
+        }
     }
 
     @Test

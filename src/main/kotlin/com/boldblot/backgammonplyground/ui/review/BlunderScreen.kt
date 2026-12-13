@@ -1,5 +1,7 @@
 package com.boldblot.backgammonplyground.ui.review
 
+import com.boldblot.backgammonplyground.LocalApp
+import com.boldblot.backgammonplyground.ui.components.CubeSituation
 import com.boldblot.backgammonplyground.engine.Waiting
 import com.boldblot.backgammonplyground.ui.components.ChipGapH
 import com.boldblot.backgammonplyground.ui.components.ChipGapV
@@ -99,7 +101,6 @@ import com.boldblot.backgammonplyground.data.BlunderEntity
 import com.boldblot.backgammonplyground.data.SavedBlunder
 import com.boldblot.backgammonplyground.data.Settings
 import com.boldblot.backgammonplyground.ui.board.BoardView
-import com.boldblot.backgammonplyground.ui.board.roller
 import com.boldblot.backgammonplyground.ui.board.DiceView
 import com.boldblot.backgammonplyground.ui.board.BoardColors
 import com.boldblot.backgammonplyground.ui.board.boardColorsFor
@@ -124,6 +125,10 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
+import com.boldblot.backgammonplyground.ui.board.BoardWithNames
+import com.boldblot.backgammonplyground.ui.board.TurnMark
+import com.boldblot.backgammonplyground.ui.board.LocalPlayerName
+import com.boldblot.backgammonplyground.ui.board.matchNames
 
 /**
  * "5-pt match vs World Class · [o] 2–1 [o] · 11 Oct 2026" for a saved blunder, with a checker in each
@@ -133,14 +138,16 @@ import java.util.Date
 private fun BlunderContext(b: SavedBlunder, colors: BoardColors, style: androidx.compose.ui.text.TextStyle, maxLines: Int = Int.MAX_VALUE, threeLines: Boolean = false) {
     val e = b.entity
     val d = b.decision
-    val level = Opponent.name(e.cpuLevel)
+    val versus = Opponent.versus(e.cpuLevel)
+    // Neither player of a watched match is "the opponent".
+    val theirs = e.opponent && !Opponent.isWatched(e.cpuLevel)
     if (threeLines) {
         // The lists: match and opponent; score and cube; date.
         val grey = MaterialTheme.colorScheme.onSurfaceVariant
         val isMatch = e.matchLength != 0
         Column {
             Text(
-                (if (e.opponent) "Opponent's · " else "") + (if (isMatch) "${e.matchLength}-pt match" else "Unlimited") + " vs $level",
+                (if (theirs) "Opponent's · " else "") + (if (isMatch) "${e.matchLength}-pt match" else "Unlimited") + " $versus",
                 style = style, color = grey, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             ScoreText(
@@ -151,14 +158,14 @@ private fun BlunderContext(b: SavedBlunder, colors: BoardColors, style: androidx
         }
         return
     }
-    val what = (if (e.opponent) "Opponent's · " else "") + if (e.matchLength == 0) "Unlimited" else "${e.matchLength}-pt match"
+    val what = (if (theirs) "Opponent's · " else "") + if (e.matchLength == 0) "Unlimited" else "${e.matchLength}-pt match"
     val match = e.matchLength != 0
     val cube = if (d.cube.value > 1) " · cube ${d.cube.value}" else ""
     val after = (if (match && d.crawford) " Crawford" else "") + "$cube · ${DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(e.playedAt))}"
     ScoreText(
-        "$what vs $level" + if (match) " · " else "", d.score.takeIf { match }, after, colors,
+        "$what $versus" + if (match) " · " else "", d.score.takeIf { match }, after, colors,
         style = style, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = maxLines, matchLength = e.matchLength,
-        awayBefore = (if (e.opponent) "Opponent's · " else "") + "vs $level · ",
+        awayBefore = (if (theirs) "Opponent's · " else "") + "$versus · ",
     )
 }
 
@@ -195,11 +202,11 @@ fun BlunderList(
                     if (sp != null) BoardView(
                         board = sp.board, modifier = m, colors = colors, mirrored = mirrored,
                         dice = listOfNotNull(sp.dice?.let { DiceView(Player.HUMAN, it.highFirst) }),
-                        onRoll = sp.roller, cube = sp.setup.cube, cubeOffered = sp.doubled, showNumbers = false,
+                        cube = sp.setup.cube, cubeOffered = sp.doubled, showNumbers = false,
                     ) else BoardView(
                         board = d.board, modifier = m, colors = colors, mirrored = mirrored,
                         dice = listOfNotNull(d.dice?.let { DiceView(d.player, it.highFirst) }),
-                        onRoll = d.roller, cube = decisionCube(d).first, cubeOffered = decisionCube(d).second, showNumbers = false,
+                        cube = decisionCube(d).first, cubeOffered = decisionCube(d).second, showNumbers = false,
                     )
                 },
                 title = (d.dice?.let { "$it  " } ?: "") + describeAction(d.kind, d.board, d.player, d.move),
@@ -426,24 +433,35 @@ private fun BlunderContent(st: BlunderState, b: SavedBlunder, vm: BlunderViewMod
     }
 }
 
+/** The names by the board: the entry's decision is turned so that its player is at the bottom. */
+@Composable
+private fun blunderNames(b: SavedBlunder?): Pair<String, String> {
+    val app = LocalApp.current
+    val matchId = b?.entity?.matchId
+    val imported by produceState<String?>(null, matchId) { value = matchId?.let { app?.repository?.importedPlayer(it) } }
+    val (first, second) = matchNames(b?.entity?.cpuLevel, imported ?: LocalPlayerName.current)
+    return if (b?.entity?.opponent == true) second to first else first to second
+}
+
 @Composable
 private fun Board(st: BlunderState, d: DecisionRecord, modifier: Modifier) {
     val (board, after) = reviewBoard(d, st.view, st.candidate)
     val dice = d.dice?.takeIf { !after }?.let { DiceView(d.player, it.highFirst) }
-    BoardView(
-        board = board, modifier = modifier,
-        colors = boardColorsFor(st.settings),
-        mirrored = st.settings.mirrorBoard,
-        dice = listOfNotNull(dice),
-        onRoll = d.roller.takeIf { !after },
-        cube = decisionCube(d).first,
-        cubeOffered = decisionCube(d).second,
-        crawford = d.crawford,
-        crawfordSign = st.settings.crawfordSign,
-        dmp = com.boldblot.backgammonplyground.core.Scoring.isDmp(st.current?.entity?.matchLength ?: 0, d.score, d.crawford),
-        pips = listOf(board.pipCount(Player.HUMAN), board.pipCount(Player.CPU)),
-        arrows = if (st.view.arrows) decisionArrows(d, st.candidate, st.factor) else emptyList(), arrowsAfter = after,
-    )
+    BoardWithNames(blunderNames(st.current), st.current?.entity?.matchLength ?: 0, d.score, boardColorsFor(st.settings), TurnMark.of(d).takeIf { !after }) {
+        BoardView(
+            board = board, modifier = modifier,
+            colors = boardColorsFor(st.settings),
+            mirrored = st.settings.mirrorBoard,
+            dice = listOfNotNull(dice),
+            cube = decisionCube(d).first,
+            cubeOffered = decisionCube(d).second,
+            crawford = d.crawford,
+            crawfordSign = st.settings.crawfordSign,
+            dmp = com.boldblot.backgammonplyground.core.Scoring.isDmp(st.current?.entity?.matchLength ?: 0, d.score, d.crawford),
+            pips = listOf(board.pipCount(Player.HUMAN), board.pipCount(Player.CPU)),
+            arrows = if (st.view.arrows) decisionArrows(d, st.candidate, st.factor) else emptyList(), arrowsAfter = after,
+        )
+    }
 }
 
 /** The played / best line (a cube error or one not analyzed keeps it too, so nothing jumps). */
@@ -502,6 +520,8 @@ private fun NavRow(st: BlunderState, vm: BlunderViewModel, onKeep: () -> Unit, o
 @Composable
 private fun Detail(st: BlunderState, b: SavedBlunder, vm: BlunderViewModel) {
     val d = b.decision
+    // The match's Jacoby rule, for the cube points of a money game.
+    val jacoby by androidx.compose.runtime.produceState(true, b.entity.matchId) { value = vm.app.repository.match(b.entity.matchId)?.jacoby ?: true }
     val colors = boardColorsFor(st.settings)
     Column(Modifier.padding(vertical = 4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -527,7 +547,8 @@ private fun Detail(st: BlunderState, b: SavedBlunder, vm: BlunderViewModel) {
                 moverColor = colors.human, opponentColor = colors.cpu, moverRim = colors.humanRim, opponentRim = colors.cpuRim,
                 onSelect = { i, _ -> vm.selectCandidate(if (st.candidate == i) null else i) },
             )
-            d.cubeEval != null -> CubeTable(d.cubeEval, d.kind, st.factor, d.beavers, colors = colors, rollerHuman = (d.player == Player.HUMAN) != d.kind.isResponse)
+            d.cubeEval != null -> CubeTable(d.cubeEval, d.kind, st.factor, d.beavers, colors = colors, rollerHuman = (d.player == Player.HUMAN) != d.kind.isResponse,
+                situation = CubeSituation.of(d, b.entity.matchLength, jacoby))
         }
     }
 }

@@ -291,6 +291,10 @@ interface MatchDao {
     @Query("SELECT matchId, number FROM games WHERE record LIKE '%\"pending\":true%' ORDER BY finishedAt")
     suspend fun gamesWithPending(): List<GameKey>
 
+    /** Games without a luck-adjusted result: those whose rolls may still need their luck (an imported match). */
+    @Query("SELECT matchId, number FROM games WHERE summary NOT LIKE '%\"luckAdjusted\":%' OR summary LIKE '%\"luckAdjusted\":null%' ORDER BY finishedAt")
+    suspend fun gamesWithoutLuckAdjusted(): List<GameKey>
+
     @Query("SELECT id, matchId, number, finishedAt, winner, winType, points, summary, '' AS record, scoreBeforeHuman, scoreBeforeCpu FROM games")
     suspend fun allGameSummaries(): List<GameEntity>
 
@@ -314,6 +318,13 @@ interface MatchDao {
 
     @Query("DELETE FROM games WHERE matchId = :id")
     suspend fun deleteGamesOf(id: Long)
+
+    /** A transcribed match saved again (desktop only). */
+    @Query("DELETE FROM games WHERE id = :id")
+    suspend fun deleteGame(id: Long)
+
+    @Query("DELETE FROM blunders WHERE matchId = :matchId AND gameNumber = :gameNumber AND marked = 0")
+    suspend fun deleteErrorsOfGame(matchId: Long, gameNumber: Int)
 
     @Transaction
     suspend fun deleteMatchWithGames(id: Long) {

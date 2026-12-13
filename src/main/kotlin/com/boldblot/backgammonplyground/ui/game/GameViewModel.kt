@@ -6,6 +6,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.boldblot.backgammonplyground.BuildConfig
 import com.boldblot.backgammonplyground.PlyGroundApp
+import com.boldblot.backgammonplyground.core.LuckFill
+import com.boldblot.backgammonplyground.core.Opponent
 import com.boldblot.backgammonplyground.core.AnalysisSettings
 import com.boldblot.backgammonplyground.core.WinningChances
 import com.boldblot.backgammonplyground.core.BAR
@@ -79,6 +81,8 @@ data class GameOverInfo(
     val gameNumber: Int,
     /** Match length (0 = money session). */
     val matchLength: Int,
+    /** This game's [com.boldblot.backgammonplyground.core.GameSummary.luckAdjusted]. */
+    val luckAdjusted: Double? = null,
     /** All games of the match or session so far, this one included. */
     val match: MatchReport?,
     /** The human's errors and blunders: of the whole match with [afterMatch], otherwise of this game. */
@@ -106,7 +110,11 @@ data class BoardNotice(val kind: Kind, val title: String, val detail: String? = 
 }
 
 /** A roll to enter (Preferences → Play → Manual dice): the opening roll (one die each, no tie) or [player]'s roll. */
-data class DiceRequest(val opening: Boolean, val player: Int)
+data class DiceRequest(
+    val opening: Boolean, val player: Int,
+    /** An opening tie may be entered: it doubles the stake (automatic doubles). */
+    val tieDoubles: Boolean = false,
+)
 
 data class GameUiState(
     val loading: Boolean = true,
@@ -286,6 +294,8 @@ class GameViewModel(val app: PlyGroundApp) : ViewModel() {
             if (current != null) resume(current)
             // Decisions left for the background analysis when the app was closed.
             enqueue(repo.gamesWithPending())
+            // Games imported without luck (before 0.10.12, or closed before it was worked out).
+            repo.gamesMissingLuck().forEach { luckGames.putIfAbsent(it, true) }
             startBackgroundAnalysis()
         }
     }
@@ -331,15 +341,47 @@ class GameViewModel(val app: PlyGroundApp) : ViewModel() {
     }
 
     /**
+     * Gives up the whole match: it counts as lost, in the statistics and the rating. The game in progress is dropped,
+     * unless it is the only one (a match with no games would not be kept): then it is stored as resigned.
+     */
+    fun resignMatch() {
+        cpuJob?.cancel()
+        stopAutoFinish()
+        val current = pendingNext ?: _state.value.match ?: return
+        if (current.rules.isMoney || current.isOver) return
+        viewModelScope.launch {
+            var lost = current.copy(winner = Player.CPU)
+            if (repo.games(current.id).isEmpty()) {
+                val m = withAnalyzed(current)
+                val game = m.game.copy(
+                    phase = Phase.OVER, dice = null, resignOffer = null,
+                    result = GameResult(Player.CPU, WinType.SINGLE, m.game.cube.value, resigned = true),
+                )
+                repo.saveFinishedGame(m.copy(game = game), Summaries.of(game, m.rules.length))
+                if (game.decisions.any { it.pending }) {
+                    pendingGames += GameKey(m.id, m.gameNumber)
+                    startBackgroundAnalysis()
+                }
+                lost = lost.copy(score = listOf(m.score[Player.HUMAN], m.score[Player.CPU] + game.cube.value))
+            }
+            AppLog.i("Match ${current.id} resigned at ${lost.score[Player.HUMAN]}-${lost.score[Player.CPU]} to ${current.rules.length}")
+            repo.finishMatch(lost)
+            repo.clearCurrent()
+            pendingNext = null
+            _state.update { GameUiState(loading = false, settings = it.settings) }
+        }
+    }
+
+    /**
      * Manual dice: asks the player for a roll and queues it for the controller. False if they
      * cancelled (only their own roll can be cancelled). With manual dice off, or a roll already
      * queued, nothing is asked.
      */
-    private suspend fun enterDice(opening: Boolean, player: Int): Boolean {
+    private suspend fun enterDice(opening: Boolean, player: Int, tieDoubles: Boolean = false): Boolean {
         if (!settings.manualDice || forcedDice.size >= 2) return true
         val answer = CompletableDeferred<Pair<Int, Int>?>()
         diceAnswer = answer
-        _state.update { it.copy(diceRequest = DiceRequest(opening, player)) }
+        _state.update { it.copy(diceRequest = DiceRequest(opening, player, tieDoubles)) }
         val dice = try { answer.await() } finally {
             diceAnswer = null
             _state.update { it.copy(diceRequest = null) }
@@ -361,15 +403,34 @@ class GameViewModel(val app: PlyGroundApp) : ViewModel() {
         diceAnswer?.complete(dice)
     }
 
-    private suspend fun startGame(m: MatchState) {
-        forcedDice.clear()
-        enterDice(opening = true, player = Player.HUMAN)
+    private suspend fun startGame(start: MatchState) {
+        var m = start
+        // Entering the dice: the board shows while they are asked for.
+        if (settings.manualDice) {
+            setMatch(m, message = null)
+            repo.saveCurrent(m)
+        }
+        while (true) {
+            forcedDice.clear()
+            enterDice(opening = true, player = Player.HUMAN, tieDoubles = controller.autoDoubleDue(m))
+            // A tie entered by hand with automatic doubles: the stake doubles, then the roll is asked for again.
+            if (forcedDice.size != 2 || forcedDice[0] != forcedDice[1] || !controller.autoDoubleDue(m)) break
+            m = controller.openingTie(m, forcedDice[0])
+            setMatch(m, message = "Automatic double (${forcedDice[0]}-${forcedDice[0]}): the cube is at ${m.game.cube.value}. Enter the roll again.")
+            repo.saveCurrent(m)
+        }
         val opened = engine { controller.openingRoll(m) }
         val g = opened.game
         val opening = g.rolls.last().dice
-        val starter = if (g.turn == Player.HUMAN) "You start" else "Computer starts"
+        val starter = if (g.turn == Player.HUMAN) "You start" else "${opened.opponentLabel} starts"
         _state.update { it.copy(keepRolling = false, maxBearOff = false) }
-        setMatch(opened, message = "Opening roll: you ${opening.d1}, computer ${opening.d2}. $starter.")
+        val ties = g.autoTies
+        val doubles = if (ties.isEmpty()) "" else {
+            val rolls = ties.joinToString { "$it-$it" }
+            AppLog.i("Automatic doubles (limit ${opened.rules.autoDoubles}): ties $rolls, cube ${g.cube.value}")
+            (if (ties.size == 1) "Automatic double" else "${ties.size} automatic doubles") + " ($rolls): the cube is at ${g.cube.value}. "
+        }
+        setMatch(opened, message = doubles + "Opening roll: you ${opening.d1}, computer ${opening.d2}. $starter.")
         continueFlow()
     }
 
@@ -539,7 +600,7 @@ class GameViewModel(val app: PlyGroundApp) : ViewModel() {
     private suspend fun aheadStep(m: MatchState): Pair<MatchState, MatchController.CpuAction>? {
         val jobs = cpuSteps
         for (job in jobs) {
-            if (!job.isCompleted) _state.update { it.copy(busy = true, busyText = "Computer is thinking…") }
+            if (!job.isCompleted) _state.update { it.copy(busy = true, busyText = "${m.opponentLabel} is thinking…") }
             val step = try { job.await() } catch (e: Exception) {
                 if (e !is kotlinx.coroutines.CancellationException) AppLog.error("Computer's steps ahead failed", e)
                 // Failed jobs are dropped, not awaited again at every later step.
@@ -562,28 +623,28 @@ class GameViewModel(val app: PlyGroundApp) : ViewModel() {
             delay(250)
             while (m.game.turn == Player.CPU && m.game.phase in setOf(Phase.PRE_ROLL, Phase.MOVING)) {
                 val before = m
-                val (next, action) = aheadStep(m) ?: engine("Computer is thinking…") { controller.cpuStep(m) }
+                val (next, action) = aheadStep(m) ?: engine("${m.opponentLabel} is thinking…") { controller.cpuStep(m) }
                 when (action) {
                     is MatchController.CpuAction.Doubled -> {
-                        setMatch(next, message = "Computer doubles to ${before.game.cube.value * 2}.")
+                        setMatch(next, message = "${m.opponentLabel} doubles to ${before.game.cube.value * 2}.")
                         // Autofinish (and debug auto-play) answer the double themselves.
                         if (autoMode != null) continueFlow()
                         return@launch
                     }
                     is MatchController.CpuAction.OffersResign -> {
-                        setMatch(next, message = "Computer offers to resign ${resignText(action.type, next)}.")
+                        setMatch(next, message = "${m.opponentLabel} offers to resign ${resignText(action.type, next)}.")
                         if (autoMode != null) continueFlow()
                         return@launch
                     }
                     is MatchController.CpuAction.Rolled -> {
-                        setMatch(next, message = "Computer rolls ${next.game.dice}.", keepCpuMarkers = false)
+                        setMatch(next, message = "${m.opponentLabel} rolls ${next.game.dice}.", keepCpuMarkers = false)
                         delay(settings.animation.stepMillis.coerceAtLeast(150) + 250)
                     }
                     is MatchController.CpuAction.NeedsDice -> {
                         // Manual dice: the computer has decided not to double; its roll is entered, then made.
                         enterDice(opening = false, player = Player.CPU)
                         val rolled = engine { controller.cpuRoll(next) }
-                        setMatch(rolled, message = "Computer rolls ${rolled.game.dice}.", keepCpuMarkers = false)
+                        setMatch(rolled, message = "${m.opponentLabel} rolls ${rolled.game.dice}.", keepCpuMarkers = false)
                         delay(settings.animation.stepMillis.coerceAtLeast(150) + 250)
                         m = rolled
                         continue
@@ -592,10 +653,10 @@ class GameViewModel(val app: PlyGroundApp) : ViewModel() {
                         // The player's cube decision is analyzed during the animation.
                         thinkAhead(next)
                         animateCpuMove(before.game.board, action.move)
-                        val text = if (action.move.isEmpty) "Computer cannot move." else
-                            "Computer plays ${MoveNotation.format(before.game.board, Player.CPU, action.move)}."
+                        val text = if (action.move.isEmpty) "${m.opponentLabel} cannot move." else
+                            "${m.opponentLabel} plays ${MoveNotation.format(before.game.board, Player.CPU, action.move)}."
                         if (action.move.isEmpty && autoMode == null) {
-                            showNotice(BoardNotice(BoardNotice.Kind.NO_MOVE, "Computer can't move", "Rolled ${before.game.dice}"))
+                            showNotice(BoardNotice(BoardNotice.Kind.NO_MOVE, "${m.opponentLabel} can't move", "Rolled ${before.game.dice}"))
                         }
                         setMatch(next, message = text)
                         _state.update { it.copy(cpuLastDice = before.game.dice) }
@@ -802,7 +863,7 @@ class GameViewModel(val app: PlyGroundApp) : ViewModel() {
                     result = m.game.result!!, gamePerformance = summary.performance[0],
                     cpuPerformance = summary.performance[1], score = next.score,
                     matchOver = next.isOver, matchWinner = next.winner, isMoney = m.rules.isMoney,
-                    matchId = m.id, gameNumber = m.gameNumber, matchLength = m.rules.length, match = report,
+                    matchId = m.id, gameNumber = m.gameNumber, matchLength = m.rules.length, match = report, luckAdjusted = summary.luckAdjusted,
                     mistakes = if (afterMatch) matchMistakes else mistakes, afterMatch = afterMatch,
                     reviewGame = firstMistake ?: m.gameNumber,
                     offerAnalysis = settings.quietPlay && settings.analysisTiming == AnalysisTiming.NONE,
@@ -983,7 +1044,7 @@ class GameViewModel(val app: PlyGroundApp) : ViewModel() {
     }
 
     private suspend fun doDouble(m: MatchState, hinted: Boolean, auto: Boolean) {
-        val result = engine("Computer is considering your double…") { controller.humanDouble(m, hinted, auto) }
+        val result = engine("${m.opponentLabel} is considering your double…") { controller.humanDouble(m, hinted, auto) }
         applyHuman(result, message = cpuCubeMessage(result.first), before = m)
     }
 
@@ -992,13 +1053,13 @@ class GameViewModel(val app: PlyGroundApp) : ViewModel() {
         val g = next.game
         val last = g.decisions.lastOrNull()?.takeIf { it.player == Player.CPU } ?: return null
         return when (last.kind) {
-            DecisionKind.TAKE -> "Computer takes."
-            DecisionKind.PASS -> "Computer passes."
+            DecisionKind.TAKE -> "${next.opponentLabel} takes."
+            DecisionKind.PASS -> "${next.opponentLabel} passes."
             DecisionKind.BEAVER ->
-                if (g.phase == Phase.BEAVERED) "Computer beavers to ${g.offeredCube}. Play on, or raccoon?"
-                else "Computer beavers: the cube is at ${g.cube.value}."
-            DecisionKind.RACCOON -> "Computer raccoons: the cube is at ${g.cube.value}."
-            DecisionKind.NO_RACCOON -> "Computer plays on at ${g.cube.value}."
+                if (g.phase == Phase.BEAVERED) "${next.opponentLabel} beavers to ${g.offeredCube}. Play on, or raccoon?"
+                else "${next.opponentLabel} beavers: the cube is at ${g.cube.value}."
+            DecisionKind.RACCOON -> "${next.opponentLabel} raccoons: the cube is at ${g.cube.value}."
+            DecisionKind.NO_RACCOON -> "${next.opponentLabel} plays on at ${g.cube.value}."
             else -> null
         }
     }
@@ -1035,13 +1096,13 @@ class GameViewModel(val app: PlyGroundApp) : ViewModel() {
             return
         }
         viewModelScope.launch {
-            val (next, accepted) = engine("Computer is considering your resignation…") { controller.humanResign(m, type) }
+            val (next, accepted) = engine("${m.opponentLabel} is considering your resignation…") { controller.humanResign(m, type) }
             if (accepted) {
-                setMatch(next, message = "Computer accepts your resignation.", keepCpuMarkers = false)
+                setMatch(next, message = "${m.opponentLabel} accepts your resignation.", keepCpuMarkers = false)
                 continueFlow()
             } else {
                 // Keep a partly entered move on the board.
-                _state.update { it.copy(match = next, message = "Computer rejects your resignation of ${resignText(type, next)}.") }
+                _state.update { it.copy(match = next, message = "${m.opponentLabel} rejects your resignation of ${resignText(type, next)}.") }
                 repo.saveCurrent(next)
                 continueFlow()
             }
@@ -1071,6 +1132,7 @@ class GameViewModel(val app: PlyGroundApp) : ViewModel() {
         val st = _state.value
         val opts = options ?: return
         if (st.busy || st.preview != null) return
+        if (st.moveComplete && settings.confirmClickAnywhere) { confirmMove(); return }
         if (target == OFF) { tapTray(); return }
         // A point with none of the player's checkers (empty, or an opponent's blot): make it.
         if (target != BAR && st.board.count(Player.HUMAN, target) == 0) { makePoint(target); return }
@@ -1169,7 +1231,17 @@ class GameViewModel(val app: PlyGroundApp) : ViewModel() {
                 diceDim = diceDim(opts, steps, it.diceOrder, complete), moveComplete = complete,
             )
         }
-        if (complete && settings.autoConfirm) confirmMove()
+        if (complete && settings.autoConfirm) submit(m, steps)
+    }
+
+    /** Confirmation off: the finished move is submitted, after [Settings.confirmDelayMs] unless it is taken back first. */
+    private fun submit(m: MatchState, steps: List<Step>) {
+        if (settings.confirmDelayMs <= 0) return confirmMove()
+        viewModelScope.launch {
+            delay(settings.confirmDelayMs.toLong())
+            val st = _state.value
+            if (st.match === m && st.steps === steps && st.moveComplete) confirmMove()
+        }
     }
 
     fun undo() {
@@ -1310,6 +1382,9 @@ class GameViewModel(val app: PlyGroundApp) : ViewModel() {
     /** Finished games with decisions waiting for the background analysis. */
     private val pendingGames = LinkedHashSet<GameKey>()
 
+    /** Games whose rolls have no luck yet (imported), for the background: game → whether it is saved quietly for sync. */
+    private val luckGames = LinkedHashMap<GameKey, Boolean>()
+
     private val _analysisProgress = MutableStateFlow<Map<Long, AnalysisProgress>>(emptyMap())
     /** Per match of the library whose saved games are in the background analysis: decisions left and in all (the library tile's bar). */
     val analysisProgress: StateFlow<Map<Long, AnalysisProgress>> = _analysisProgress
@@ -1370,11 +1445,40 @@ class GameViewModel(val app: PlyGroundApp) : ViewModel() {
             while (true) {
                 updateAnalysisLeft()
                 state.first { idleForAnalysis(it) }
-                val next = nextPending() ?: break
+                // Luck first: it takes a moment a game.
+                val luck = luckGames.entries.firstOrNull()?.toPair()
+                if (luck != null) {
+                    fillLuck(luck.first, luck.second)
+                    luckGames.remove(luck.first)
+                    continue
+                }
+                val next = nextPending()
+                if (next == null) { if (luckGames.isEmpty()) break else continue }
                 analyze(next)
             }
             _analysisProgress.value = emptyMap()
             updateAnalysisLeft()
+        }
+    }
+
+    /** Works out the luck of the rolls of game [key] (an imported one) and saves it with the game. */
+    private suspend fun fillLuck(key: GameKey, quiet: Boolean) {
+        try {
+            val game = repo.savedGame(key.matchId, key.number)?.second ?: return
+            val match = repo.match(key.matchId) ?: return
+            if (!LuckFill.missing(game)) return
+            val started = System.nanoTime() / 1_000_000
+            val work: com.boldblot.backgammonplyground.engine.SearchEngine.() -> com.boldblot.backgammonplyground.core.GameState = {
+                LuckFill.fill(this, game, match.length, match.jacoby)
+            }
+            val filled = kotlinx.coroutines.withContext(com.boldblot.backgammonplyground.engine.EngineLabel("Match analysis: luck of game ${key.number}", owned = true)) {
+                if (engineService.twoSlots) engineService.runBackground(work) else engineService.run(block = work)
+            }
+            repo.saveLuck(key, filled, match.length, quiet)
+            AppLog.i("Luck worked out for game ${key.number} of match ${key.matchId}: ${game.rolls.size} rolls in ${System.nanoTime() / 1_000_000 - started} ms")
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            AppLog.error("Luck of game ${key.number} of match ${key.matchId} failed", e)
         }
     }
 
@@ -1436,7 +1540,9 @@ class GameViewModel(val app: PlyGroundApp) : ViewModel() {
         }.copy(pending = false)
         if (p.saved) {
             val (e, g) = repo.savedGame(p.matchId, p.gameNumber) ?: return
-            if (g.decisions.getOrNull(p.index)?.pending != true) return
+            // Still the decision that was searched: a transcribed match may have been saved again meanwhile.
+            val there = g.decisions.getOrNull(p.index)
+            if (there?.pending != true || there.board != p.decision.board || there.kind != p.decision.kind || there.dice != p.decision.dice) return
             val game = g.copy(decisions = g.decisions.toMutableList().also { it[p.index] = done })
             repo.saveReanalyzedGame(e, game, p.matchLength)
             analysisDone(p.matchId)
@@ -1446,7 +1552,7 @@ class GameViewModel(val app: PlyGroundApp) : ViewModel() {
             analyzedNow[p.gameNumber to p.index] = done
             _state.value.match?.takeIf { it.id == p.matchId }?.let { repo.saveCurrent(withAnalyzed(it)) }
         }
-        if (done.player == Player.HUMAN || p.blundersBoth) {
+        if (p.blundersBoth || (done.player == Player.HUMAN && !Opponent.isWatched(p.opponentKey))) {
             repo.saveIfBlunder(
                 done, p.matchId, p.gameNumber, p.index, p.matchLength, p.opponentKey, Severity.ERROR,
                 opponent = done.player != Player.HUMAN, minError = s.newErrorsMin,
@@ -1567,10 +1673,24 @@ class GameViewModel(val app: PlyGroundApp) : ViewModel() {
         }
     }
 
+    /**
+     * A transcribed match saved again over match [matchId]: its analysis stops, [save] writes its games, and whatever has
+     * no analysis then is queued.
+     */
+    suspend fun resaveMatch(matchId: Long, save: suspend () -> Unit) {
+        engineService.stopBackground()
+        pendingGames.removeAll { it.matchId == matchId }
+        analysisDropped(matchId)
+        repo.dropPending(matchId)
+        save()
+        queueAnalysis(repo.markForAnalysis(matchId, cpu = true))
+    }
+
     /** Games of an imported match: their decisions go to the background analysis. */
     fun queueAnalysis(games: List<GameKey>) {
         viewModelScope.launch {
             if (games.any { it.matchId == stoppedLive }) stoppedLive = null
+            games.forEach { luckGames[it] = false }
             enqueue(games)
             startBackgroundAnalysis()
         }

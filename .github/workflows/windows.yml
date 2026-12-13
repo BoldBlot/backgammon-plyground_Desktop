@@ -35,16 +35,30 @@ jobs:
       - name: Put MinGW on the path
         run: echo "$(cygpath -u '${{ steps.msys2.outputs.msys2-location }}')/ucrt64/bin" >> "$GITHUB_PATH"
 
+      # The video player of File → Transcribe video. One dated build, checked against its hash; packaging/libmpv-NOTICE.txt
+      # names it too. SourceForge may drop old builds: then this step fails, and the three need moving to a newer one.
+      - name: Fetch libmpv
+        env:
+          LIBMPV: mpv-dev-x86_64-20261108-git-55d3feb45c.7z
+          LIBMPV_SHA256: 7c147cb7ceaba717414e782ef4398de728f679db6e86daaa8aeb175670cb7994
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -sSfL --retry 3 -o "$LIBMPV" "https://sourceforge.net/projects/mpv-player-windows/files/libmpv/$LIBMPV/download"
+          echo "$LIBMPV_SHA256  $LIBMPV" | sha256sum -c -
+          7z x -y -olibmpv "$LIBMPV" libmpv-2.dll > /dev/null
+          echo "LIBMPV_DLL=$(cygpath -m "$PWD/libmpv/libmpv-2.dll")" >> "$GITHUB_ENV"
+
       - name: Build
         run: |
           gcc --version | head -1
-          ./gradlew packageMsi createDistributable --console=plain
+          ./gradlew packageMsi createDistributable -PlibmpvDll="$LIBMPV_DLL" --console=plain
 
       # Both libraries at both CPU levels; they may import only Windows' own DLLs (and vulkan-1.dll, from the GPU driver).
       - name: Check the engine DLLs
         run: |
           d=build/compose/binaries/main/app/BackgammonPlyGround/app/resources/native
           ls -la "$d"
+          test -f "$d/libmpv-2.dll" || { echo "missing: libmpv-2.dll"; exit 1; }
           for f in bgjni-x86-64 bgjni-x86-64-v3 vkgames-x86-64 vkgames-x86-64-v3; do
             test -f "$d/$f.dll" || { echo "missing: $f.dll"; exit 1; }
             echo "$f imports: $(objdump -p "$d/$f.dll" | grep 'DLL Name' | awk '{print $3}' | tr '\n' ' ')"

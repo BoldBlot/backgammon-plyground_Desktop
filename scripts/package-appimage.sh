@@ -14,6 +14,8 @@ DIR=build/dist/AppDir
 rm -rf "$DIR"
 mkdir -p "$DIR"
 cp -a build/compose/binaries/main/app/BackgammonPlyGround "$DIR/BackgammonPlyGround"
+# The video player's libmpv, so that the AppImage needs no package installed.
+scripts/bundle-libmpv.sh "$DIR/BackgammonPlyGround/lib/app/resources/native/mpv"
 cp src/main/composeResources/drawable/plyground_logo.png "$DIR/backgammon-plyground.png"
 ln -s backgammon-plyground.png "$DIR/.DirIcon"
 cat > "$DIR/AppRun" <<'RUN'

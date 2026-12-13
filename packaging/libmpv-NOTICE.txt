@@ -1,0 +1,9 @@
+libmpv-2.dll plays the videos of File -> Transcribe video. It is a separate work from Backgammon PlyGround:
+mpv (https://mpv.io), with FFmpeg and other libraries built into it, under the GNU General Public License
+(libmpv-GPL-3.0.txt, beside this file).
+
+Build: mpv-dev-x86_64-20261108-git-55d3feb45c, by shinchiro
+  https://sourceforge.net/projects/mpv-player-windows/files/libmpv/
+Source:
+  https://github.com/mpv-player/mpv (commit 55d3feb45c)
+  https://github.com/shinchiro/mpv-winbuild-cmake (how it is built, and where each library's source comes from)

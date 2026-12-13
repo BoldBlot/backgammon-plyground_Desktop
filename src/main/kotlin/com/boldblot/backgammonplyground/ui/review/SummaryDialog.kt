@@ -43,6 +43,8 @@ import com.boldblot.backgammonplyground.core.GameResult
 import com.boldblot.backgammonplyground.core.GameSummary
 import com.boldblot.backgammonplyground.core.Opponent
 import com.boldblot.backgammonplyground.core.Player
+import com.boldblot.backgammonplyground.ui.board.LocalPlayerName
+import com.boldblot.backgammonplyground.ui.board.matchNames
 import com.boldblot.backgammonplyground.core.WinType
 import com.boldblot.backgammonplyground.data.GameEntity
 import com.boldblot.backgammonplyground.data.MatchEntity
@@ -70,7 +72,9 @@ fun SavedSummaryDialog(
     var match by remember { mutableStateOf<MatchEntity?>(null) }
     var games by remember { mutableStateOf<List<Pair<GameEntity, GameSummary>>>(emptyList()) }
     var report by remember { mutableStateOf<MatchReport?>(null) }
+    var imported by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(matchId) {
+        imported = app.repository.importedPlayer(matchId)
         match = app.repository.match(matchId)
         games = app.repository.gameSummaries(matchId)
         report = runCatching { app.repository.matchReport(matchId) }.getOrNull()
@@ -88,9 +92,12 @@ fun SavedSummaryDialog(
                     Text("No finished games yet.")
                     return@Column
                 }
+                val names = Opponent.watchedNames(m.cpuLevel)
+                val players = matchNames(m.cpuLevel, imported ?: LocalPlayerName.current)
                 Text(
-                    "vs ${Opponent.name(m.cpuLevel)} · " +
-                        (if (m.length == 0) "session" else "score") + ": you ${m.humanScore}, computer ${m.cpuScore} · ${m.games} game" +
+                    Opponent.versus(m.cpuLevel) + " · " + (if (m.length == 0) "session" else "score") +
+                        (if (names == null) ": ${players.first} ${m.humanScore}, ${players.second} ${m.cpuScore}" else " ${m.humanScore}-${m.cpuScore}") +
+                        " · ${m.games} game" +
                         if (m.games == 1) "" else "s",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -121,9 +128,9 @@ fun SavedSummaryDialog(
                 }
                 HorizontalDivider(Modifier.padding(vertical = 6.dp))
                 if (showMatch && r != null) {
-                    SummaryRow(if (m.length > 0) "${m.length}-point match" else "Unlimited session", "You", "Computer", header = true)
+                    SummaryRow(if (m.length > 0) "${m.length}-point match" else "Unlimited session", players.first, players.second, header = true)
                     SummaryRow("Games won", r.gamesWon[0].toString(), r.gamesWon[1].toString(), strong = true)
-                    PerformanceRows(r.human, r.cpu)
+                    PerformanceRows(r.human, r.cpu, r.luckAdjusted, money = m.length == 0)
                     val before = r.eloBefore
                     val after = r.eloAfter
                     if (before != null && after != null) {
@@ -134,7 +141,7 @@ fun SavedSummaryDialog(
                         )
                     }
                 } else {
-                    SavedGameRows(game.first, game.second)
+                    SavedGameRows(game.first, game.second, money = m.length == 0, names = players, byName = names != null || imported != null)
                 }
                 Text(
                     "Luck: each player's rolls compared with the average roll in the same position, so both " +
@@ -177,22 +184,23 @@ internal fun GameStepper(number: Int, index: Int, count: Int, onStep: (Int) -> U
 
 /** A saved game's result line and its rows (PR, rating, luck, errors). */
 @Composable
-internal fun SavedGameRows(e: GameEntity, s: GameSummary) {
+internal fun SavedGameRows(e: GameEntity, s: GameSummary, money: Boolean, names: Pair<String, String>, byName: Boolean = false) {
     Text(
-        "Game ${e.number} (${e.scoreBeforeHuman}-${e.scoreBeforeCpu}): " + resultText(s.result),
+        "Game ${e.number} (${e.scoreBeforeHuman}-${e.scoreBeforeCpu}): " + resultText(s.result, names, byName),
         style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(bottom = 4.dp),
     )
-    SummaryRow("Game ${e.number}", "You", "Computer", header = true)
-    PerformanceRows(s.performance[0], s.performance[1])
+    SummaryRow("Game ${e.number}", names.first, names.second, header = true)
+    PerformanceRows(s.performance[0], s.performance[1], s.luckAdjusted, money)
 }
 
-private fun resultText(res: GameResult): String {
+private fun resultText(res: GameResult, names: Pair<String, String>, byName: Boolean): String {
     val kind = when (res.type) {
         WinType.SINGLE -> if (res.byPass) "by a pass" else "a single game"
         WinType.GAMMON -> "a gammon"
         WinType.BACKGAMMON -> "a backgammon"
     }
-    return "${if (res.winner == Player.HUMAN) "you win" else "computer wins"} $kind, " +
+    val who = if (res.winner != Player.HUMAN) "${names.second} wins" else if (byName) "${names.first} wins" else "you win"
+    return "$who $kind, " +
         "+${res.points} point${if (res.points > 1) "s" else ""}" + if (res.resigned) " (resigned)" else ""
 }
 

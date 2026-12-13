@@ -17,6 +17,8 @@ fakeroot sh -c "
   DESKTOP='$WORK/opt/backgammon-plyground/lib/backgammon-plyground-BackgammonPlyGround.desktop'
   sed -i 's/^Name=.*/Name=Backgammon PlyGround/; s/^Categories=.*/Categories=Game;BoardGame;/; /^MimeType=/d' \"\$DESKTOP\"
   echo 'StartupWMClass=com-boldblot-backgammonplyground-MainKt' >> \"\$DESKTOP\"
+  # Loaded when the video is first used (Transcribe video), so jpackage does not see it.
+  sed -i 's/^Depends: .*/&, libmpv2 | libmpv1/' '$WORK/DEBIAN/control'
   dpkg-deb -b -Zxz '$WORK' '$OUT' > /dev/null
 "
 rm -rf "$WORK"

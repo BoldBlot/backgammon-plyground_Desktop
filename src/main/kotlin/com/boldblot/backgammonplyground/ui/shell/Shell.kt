@@ -66,6 +66,8 @@ class ShellState(val app: PlyGroundApp) {
     var welcome by mutableStateOf<Boolean?>(null)
     var preferencesOpen by mutableStateOf(false)
     var syncOpen by mutableStateOf(false)
+    /** The match equity table's window (null: closed). */
+    var met by mutableStateOf<com.boldblot.backgammonplyground.ui.components.MetRequest?>(null)
     var preferencesGroup by mutableStateOf(SettingsGroup.TRAINING)
     var quizSetup by mutableStateOf<QuizSetup?>(null)
 
@@ -75,6 +77,26 @@ class ShellState(val app: PlyGroundApp) {
     var exportPositions by mutableStateOf(false)
     /** File → Export matches asked for it: the Match Library says how. */
     var exportMatches by mutableStateOf(false)
+
+    /** File → Transcribe video: how to start. */
+    var transcribeAsk by mutableStateOf(false)
+    /** The files chosen for a new transcription, for the view about to open. */
+    var newTranscriptFiles: List<String>? = null
+
+    /** The video of the view on the main board, if it has one. */
+    var video by mutableStateOf<com.boldblot.backgammonplyground.ui.video.VideoSession?>(null)
+    var videoUndocked by mutableStateOf(false)
+    /** The video's part of the room it shares with the board. */
+    var videoShare by mutableStateOf(0.5f)
+
+    /**
+     * Opens the transcription view: a saved match ([matchId]), a new transcription of [files] (empty: without video), or
+     * with neither the unsaved one.
+     */
+    fun transcribe(matchId: Long? = null, files: List<String>? = null, withVideo: Boolean = false) {
+        newTranscriptFiles = files
+        open("transcribe?match=${matchId ?: -1L}&video=$withVideo&fresh=${files != null}&n=${System.nanoTime()}")
+    }
 
     private val view = ViewPrefs.load()
     var panelVisible by mutableStateOf(view.panel)

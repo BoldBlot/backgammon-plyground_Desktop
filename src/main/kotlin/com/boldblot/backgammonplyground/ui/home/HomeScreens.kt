@@ -207,6 +207,7 @@ fun androidx.compose.foundation.layout.ColumnScope.NewGamePanel(
     var crawford by remember(s) { mutableStateOf(s.crawford) }
     var beavers by remember(s) { mutableStateOf(s.beavers) }
     var raccoons by remember(s) { mutableStateOf(s.raccoons) }
+    var autoDoubles by remember(s) { mutableStateOf(s.autoDoubles) }
     var mistakes by remember(s) { mutableStateOf(s.mistakes) }
     var engine by remember(s) { mutableStateOf(s.opponentEngine) }
     var confirm by remember { mutableStateOf(false) }
@@ -217,10 +218,10 @@ fun androidx.compose.foundation.layout.ColumnScope.NewGamePanel(
             app.settings.update {
                 it.copy(
                     matchLength = length, cpuLevel = level, useCube = cube, jacoby = jacoby, crawford = crawford,
-                    beavers = beavers, raccoons = raccoons, mistakes = mistakes, opponentEngine = engine,
+                    beavers = beavers, raccoons = raccoons, autoDoubles = autoDoubles, mistakes = mistakes, opponentEngine = engine,
                 )
             }
-            onStart(MatchRules(length = length, useCube = cube, jacoby = jacoby, crawford = crawford, beavers = beavers, raccoons = raccoons), level, mistakes, engine)
+            onStart(MatchRules(length = length, useCube = cube, jacoby = jacoby, crawford = crawford, beavers = beavers, raccoons = raccoons, autoDoubles = autoDoubles), level, mistakes, engine)
         }
     }
     val red = androidx.compose.material3.ButtonDefaults.buttonColors(
@@ -257,6 +258,13 @@ fun androidx.compose.foundation.layout.ColumnScope.NewGamePanel(
             Toggle("Jacoby rule (gammons count only after a double)", jacoby, enabled = cube) { jacoby = it }
             Toggle("Beavers (take and redouble at once, keeping the cube)", beavers, enabled = cube) { beavers = it }
             Toggle("Raccoons (redouble a beaver once more)", raccoons, enabled = cube && beavers) { raccoons = it }
+            Text("Automatic doubles (a tied opening roll doubles the stake), most in a game", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(ChipGapH), verticalArrangement = Arrangement.spacedBy(ChipGapV)) {
+                for (n in listOf(0, 1, 2, 3, MatchRules.AUTO_DOUBLES_NO_LIMIT)) {
+                    val label = when (n) { 0 -> "Off"; MatchRules.AUTO_DOUBLES_NO_LIMIT -> "No limit"; else -> "$n" }
+                    FilterChip(selected = autoDoubles == n, onClick = { autoDoubles = n }, enabled = cube, label = { Text(label) })
+                }
+            }
         } else Toggle("Crawford rule", crawford, enabled = cube) { crawford = it }
         Text("Opponent", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 6.dp, bottom = 2.dp))
         if (engineChoice) EngineChips(engine, { engine = it }, Modifier.padding(bottom = 4.dp))
@@ -369,7 +377,11 @@ private fun libraryResult(m: MatchEntity): String = when {
     m.status == MatchStatus.IN_PROGRESS -> "in progress"
     m.status == MatchStatus.ABANDONED -> "abandoned"
     m.length == 0 -> "session ${if (m.humanScore >= m.cpuScore) "+" else ""}${m.humanScore - m.cpuScore}"
+    Opponent.isWatched(m.cpuLevel) && m.winner != null ->
+        Opponent.watchedNames(m.cpuLevel)!!.let { if (m.winner == 0) it.first else it.second } + " won"
     m.winner == 0 -> "won"
+    // Lost before the opponent reached the match length: the match was resigned.
+    m.winner == 1 && !m.imported && m.cpuScore < m.length -> "resigned"
     else -> "lost"
 }
 
@@ -565,6 +577,7 @@ fun HistoryScreen(
                         m, selected = m.id in selection.selected, progress = analysisProgress[m.id],
                         onPress = { ctrl, shift -> selection = selection.press(m.id, order, ctrl, shift) },
                         onOpen = { shell.open("review/${m.id}") },
+                        onTranscribe = { shell.transcribe(matchId = m.id) },
                         onDelete = { toDelete = m },
                         onSummary = { summaryOf = m },
                         onQuiz = { shell.open("gamequizmenu?match=${m.id}") },
@@ -580,12 +593,16 @@ fun HistoryScreen(
             }
         }
     }
-    /** Replays and stores [f] with [you] as the player; the games' keys go to the background analysis. */
+    /** Replays and stores [f] with [you] as the player (-1: neither); the games' keys go to the background analysis. */
     suspend fun importFile(f: MatchFileRead, you: Int, both: Boolean): MatImport.ImportedMatch {
+        // Neither: the first player takes the user's place on the board.
+        val watched = you < 0
+        val side = if (watched) 0 else you
         val im = withContext(Dispatchers.Default) {
-            MatImport.replay(f.match, you, skipBad = f.xg != null).let { im -> if (f.xg != null) XgImport.withAnalysis(im, f.xg, you) else im }
+            MatImport.replay(f.match, side, skipBad = f.xg != null).let { im -> if (f.xg != null) XgImport.withAnalysis(im, f.xg, side) else im }
         }
-        onImported(app.repository.importMatch(im, both, withAnalysis = f.xg != null, minError = settings?.newErrorsMin ?: 0f))
+        if (watched) AppLog.i("Import: neither player (watched) ${im.names[0]} vs ${im.names[1]}, both players' mistakes: $both")
+        onImported(app.repository.importMatch(im, both, withAnalysis = f.xg != null, minError = settings?.newErrorsMin ?: 0f, watched = watched))
         return im
     }
     if (importError == null) queue.firstOrNull()?.let { f ->
@@ -813,6 +830,8 @@ fun NewErrorsScreen(
 private fun HistoryRow(
     m: MatchEntity, selected: Boolean, onPress: (ctrl: Boolean, shift: Boolean) -> Unit, onOpen: () -> Unit, onDelete: () -> Unit,
     onToggleStats: () -> Unit, onSummary: () -> Unit, onQuiz: () -> Unit, onFavourite: () -> Unit,
+    /** "Transcription view", for a match from a file or a video. */
+    onTranscribe: () -> Unit,
     progress: com.boldblot.backgammonplyground.ui.game.AnalysisProgress? = null,
 ) {
     var menu by remember { mutableStateOf(false) }
@@ -854,6 +873,7 @@ private fun HistoryRow(
         }
         DropdownMenu(menu, onDismissRequest = { menu = false }) {
             DropdownMenuItem(text = { Text("Review") }, onClick = { menu = false; onOpen() })
+            if (m.imported) DropdownMenuItem(text = { Text("Transcription view") }, onClick = { menu = false; onTranscribe() })
             DropdownMenuItem(
                 text = { Text("Summary") }, leadingIcon = { Icon(Icons.Default.BarChart, null) },
                 onClick = { menu = false; onSummary() },
@@ -867,7 +887,8 @@ private fun HistoryRow(
                 leadingIcon = { Icon(if (m.favourite) Icons.Default.Star else Icons.Default.StarBorder, null) },
                 onClick = { menu = false; onFavourite() },
             )
-            DropdownMenuItem(
+            // A match between two others never counts in the user's statistics.
+            if (!Opponent.isWatched(m.cpuLevel)) DropdownMenuItem(
                 text = { Text(if (m.inStats) "Exclude from statistics" else "Count in statistics") },
                 onClick = { menu = false; onToggleStats() },
             )
@@ -941,7 +962,7 @@ private fun SettingsGroup.summary(s: Settings): String = when (this) {
     SettingsGroup.QUIZ -> "Right answers, cube questions, repeating, Learned"
     SettingsGroup.POSITIONS -> "New errors, labels (${s.labelKeys.size} in use), autofilters"
     SettingsGroup.DEEP_DIVE -> if (s.deepDiveAutoBest) "Best plays followed automatically" else "Best plays listed under the legend"
-    SettingsGroup.DATA -> "Your name in exported files, clearing data, error report"
+    SettingsGroup.DATA -> "Your name, clearing data, error report"
 }
 
 /** The Preferences dialog: the groups on the left, the group's page on the right. */
@@ -1789,6 +1810,8 @@ private fun PlaySettings(s: Settings, update: (f: (Settings) -> Settings) -> Uni
     Toggle("Roll automatically when I can't double", s.autoRoll) { v -> update { it.copy(autoRoll = v) } }
     Note("In a game, the \"Keep rolling\" button beside the board also rolls when you could double, until you turn it off, the cube changes hands or the game ends.")
     Toggle("Submit my move as soon as it is complete", s.autoConfirm) { v -> update { it.copy(autoConfirm = v) } }
+    if (s.autoConfirm) Chips("Wait before submitting", listOf(0, 500, 1000, 2000), s.confirmDelayMs, { if (it == 0) "No" else "${it / 1000.0} s" }) { v -> update { it.copy(confirmDelayMs = v) } }
+    Toggle("Click anywhere on the board to submit a finished move", s.confirmClickAnywhere) { v -> update { it.copy(confirmClickAnywhere = v) } }
     Toggle("Play forced moves automatically", s.autoForced) { v -> update { it.copy(autoForced = v) } }
     Toggle("Bear off automatically when contact is broken", s.autoBearOff) { v -> update { it.copy(autoBearOff = v) } }
     Note("Plays the analysis engine's best bear-off for you; these moves are not counted in your PR. Cube decisions stay yours.")
@@ -1815,7 +1838,9 @@ private fun DisplaySettings(s: Settings, update: (f: (Settings) -> Settings) -> 
     Toggle("Arrows to past positions", s.pastPositions) { v -> update { it.copy(pastPositions = v) } }
     Note("In a game, back and forward arrows beside the chips show the positions of your earlier turns, to mark one with the blot. Off: no arrows.")
     Toggle("Match score as away", s.scoreAway) { v -> update { it.copy(scoreAway = v) } }
-    Note("In My positions, the quiz and exports, a match position reads \"2-away, 3-away\" instead of the score and the length of the match.")
+    Note("By the board, in My positions, the quiz and exports, a match position reads \"2-away, 3-away\" instead of the score and the length of the match.")
+    Chips("Player names size (DPI)", listOf(100, 150, 200, 250), s.namesScale, { "$it%" }) { v -> update { it.copy(namesScale = v) } }
+    Note("The names and scores above and below the board. 100% is the size of the rest of the app's text.")
     Toggle("Show pip counts", s.showPips) { v -> update { it.copy(showPips = v) } }
     Chips("Shared pictures", listOf(false, true), s.shareDark, { if (it) "Dark" else "Light" }) { v -> update { it.copy(shareDark = v) } }
     Note("The background of the pictures you share: Light (white, dark text) or Dark (dark grey, light text). The board keeps its colours.")
@@ -1843,7 +1868,7 @@ private fun DataSettings(app: PlyGroundApp, s: Settings, update: (f: (Settings) 
     OutlinedTextField(
         value = name,
         onValueChange = { v -> name = v.take(30); update { it.copy(playerName = name) } },
-        label = { Text("Your name in exported files") },
+        label = { Text("Your name (on screen and in exported files)") },
         supportingText = { Text("Shown in .mat files for eXtreme Gammon and GNU Backgammon; the computer is named after its engine and PR, e.g. \"PureTD PR 4\" or \"PureTD PR <1\".") },
         singleLine = true,
         modifier = Modifier.fillMaxWidth(),
@@ -2096,7 +2121,8 @@ fun AboutScreen(
                     "by Bold Blot (boldblot.com)\" in their About screen or wherever their credits are shown. Source " +
                     "code at github.com/BoldBlot/backgammon-plyground_Desktop. Titles use the Archivo " +
                     "typeface, copyright The Archivo Project Authors, under the SIL Open Font License 1.1 (included " +
-                    "in the app as licenses/archivo-OFL.txt).",
+                    "in the app as licenses/archivo-OFL.txt). QR codes are read with ZXing and ZXing Android " +
+                    "Embedded (Apache License 2.0).",
                 style = MaterialTheme.typography.bodySmall,
             )
         }

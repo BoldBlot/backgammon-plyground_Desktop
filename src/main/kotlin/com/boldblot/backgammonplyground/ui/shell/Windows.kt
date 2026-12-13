@@ -53,7 +53,11 @@ private fun EscapeStack.handleKey(e: KeyEvent): Boolean = e.type == KeyEventType
 
 /** A window that stays open beside the board and remembers its size and place under [name]. */
 @Composable
-private fun SeparateWindow(name: String, title: String, width: Int, height: Int, onClose: () -> Unit, content: @Composable FrameWindowScope.() -> Unit) {
+private fun SeparateWindow(
+    name: String, title: String, width: Int, height: Int, onClose: () -> Unit,
+    /** Keys the window hands to the main board's view (the video's window). */
+    keys: (KeyEvent) -> Boolean = { false }, content: @Composable FrameWindowScope.() -> Unit,
+) {
     val saved = remember { WindowPrefs.load(name, 520, 400) }
     val state = rememberWindowState(
         size = DpSize((saved?.width ?: width).dp, (saved?.height ?: height).dp),
@@ -73,7 +77,9 @@ private fun SeparateWindow(name: String, title: String, width: Int, height: Int,
         }
     }
     val escape = remember { EscapeStack() }
-    Window(onCloseRequest = onClose, state = state, title = title, icon = painterResource(Res.drawable.plyground_logo), onKeyEvent = { e ->
+    Window(onCloseRequest = onClose, state = state, title = title, icon = painterResource(Res.drawable.plyground_logo), onPreviewKeyEvent = { e ->
+        e.type == KeyEventType.KeyDown && !e.isCtrlPressed && keys(e)
+    }, onKeyEvent = { e ->
         // Ctrl+W closes the window. Esc only clears a selection here: an open menu also takes Esc, and the window can't tell.
         if (e.type == KeyEventType.KeyDown && e.isCtrlPressed && e.key == Key.W) { onClose(); true } else escape.handleKey(e)
     }) {
@@ -157,6 +163,20 @@ fun ShellWindows(shell: ShellState, gameVm: GameViewModel) {
             )
         }
     }
+    val video = shell.video
+    if (video != null && shell.videoUndocked) {
+        SeparateWindow(
+            "video", "Video", 760, 560, onClose = { shell.videoUndocked = false },
+            keys = com.boldblot.backgammonplyground.KeyActions::handle,
+        ) {
+            com.boldblot.backgammonplyground.ui.video.VideoPanel(video, undocked = true, onUndock = { shell.videoUndocked = false })
+        }
+    }
+    if (shell.transcribeAsk) {
+        AppDialog("Transcribe video", 520, 460, onClose = { shell.transcribeAsk = false }) {
+            com.boldblot.backgammonplyground.ui.transcribe.TranscribeStart(shell)
+        }
+    }
     if (shell.preferencesOpen) {
         AppDialog("Preferences", 880, 660, onClose = { shell.preferencesOpen = false }) {
             PreferencesContent(app, shell)
@@ -165,6 +185,11 @@ fun ShellWindows(shell: ShellState, gameVm: GameViewModel) {
     if (shell.syncOpen) {
         AppDialog("Sync with phone", 520, 700, onClose = { shell.syncOpen = false }) {
             com.boldblot.backgammonplyground.ui.sync.SyncContent(app) { shell.syncOpen = false }
+        }
+    }
+    shell.met?.let { m ->
+        AppDialog("Match equity table", 1100, 760, onClose = { shell.met = null }) {
+            com.boldblot.backgammonplyground.ui.components.MetContent(m.away, m.postCrawford)
         }
     }
     shell.quizSetup?.let { setup ->

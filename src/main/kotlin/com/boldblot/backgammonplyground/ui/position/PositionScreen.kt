@@ -9,6 +9,7 @@ import com.boldblot.backgammonplyground.ui.shell.Cmd
 import com.boldblot.backgammonplyground.ui.shell.RegisterCommand
 
 import com.boldblot.backgammonplyground.ui.components.desktopVerticalScroll
+import com.boldblot.backgammonplyground.ui.components.CubeSituation
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -100,6 +101,10 @@ import com.boldblot.backgammonplyground.ui.board.boardColorsFor
 import com.boldblot.backgammonplyground.ui.components.AnalysisLevelPicker
 import com.boldblot.backgammonplyground.ui.components.CandidateList
 import com.boldblot.backgammonplyground.ui.components.CubeTable
+import com.boldblot.backgammonplyground.ui.board.BoardWithNames
+import com.boldblot.backgammonplyground.ui.board.TurnMark
+import com.boldblot.backgammonplyground.ui.board.LocalPlayerName
+import com.boldblot.backgammonplyground.ui.board.positionNames
 
 /**
  * Set up any position and analyze it: tap the board to place checkers, choose who is on
@@ -147,6 +152,12 @@ private fun PositionCommands(vm: PositionViewModel, st: PositionState, capture: 
     RegisterCommand(Cmd.UNDO, enabled = st.canUndo) { vm.undo() }
     RegisterCommand(Cmd.COPY_GNU_ID) { com.boldblot.backgammonplyground.ui.review.PositionShare.text(vm.exportId(xgid = false)) }
     RegisterCommand(Cmd.IMPORT_XGID) { importing = true }
+    val shell = com.boldblot.backgammonplyground.ui.shell.LocalShell.current
+    RegisterCommand(Cmd.MET_TABLE) {
+        val p = vm.state.value
+        val points = if (p.matchLength > 0) (p.matchLength - p.score[Player.HUMAN]) to (p.matchLength - p.score[Player.CPU]) else null
+        shell.met = com.boldblot.backgammonplyground.ui.components.MetRequest(points, postCrawford = p.crawfordPossible && !p.isCrawford)
+    }
     RegisterCommand(Cmd.SAVE_POSITION, enabled = st.problem == null) { saving = vm.study() }
     RegisterCommand(Cmd.DEEP_DIVE, enabled = st.problem == null) { vm.deepDive() }
     // Analyze now is the screen's Best moves (or Cube decision); Stop ends a long search, marked incomplete.
@@ -241,24 +252,25 @@ private fun EditorBoard(st: PositionState, vm: PositionViewModel, colors: BoardC
     val entering = st.playMode && st.hasDice && st.play == null
     val board = st.shownBoard
     // The cube decision is made on the board (chips over it); the panel only says so.
-    Box(modifier) {
-    BoardView(
-        board = board, modifier = Modifier.fillMaxSize(), colors = colors, mirrored = st.settings.mirrorBoard,
-        dice = if (st.hasDice) listOf(DiceView(st.onRoll, listOf(st.dice[0]!!, st.dice[1]!!).sortedDescending())) else emptyList(),
-        onRoll = st.onRoll,
-        cube = if (st.isCrawford) com.boldblot.backgammonplyground.core.CubeState() else st.cube,
-        cubeOffered = st.isOffered,
-        pips = listOf(board.pipCount(Player.HUMAN), board.pipCount(Player.CPU)),
-        arrows = if (entering) emptyList() else arrows,
-        movable = if (entering) st.entry?.movable(st.steps).orEmpty() else emptySet(),
-        onTap = if (entering) vm::tapPlay else null,
-        onDrag = if (entering) vm::dragPlay else null,
-        onRightClick = if (entering) vm::undoPlayStep else null,
-        dragPlayer = st.onRoll,
-        onEditTap = if (st.playMode) null else { target, slot, barPlayer -> if (target == BAR) vm.tapBar(barPlayer, slot) else vm.tapPoint(target, slot) },
-        onEditSwipe = if (st.playMode) null else { target, delta, barPlayer -> if (target == BAR) vm.swipeBar(barPlayer, delta) else vm.swipePoint(target, delta) },
-    )
-    if (st.playMode && st.entry == null) CubeChips(st, vm, Modifier.align(Alignment.Center))
+    BoardWithNames(positionNames(LocalPlayerName.current), st.matchLength, st.score, colors, if (st.isOffered) TurnMark(Player.other(st.onRoll), answer = true) else TurnMark(st.onRoll)) {
+        Box(modifier) {
+            BoardView(
+                board = board, modifier = Modifier.fillMaxSize(), colors = colors, mirrored = st.settings.mirrorBoard,
+                dice = if (st.hasDice) listOf(DiceView(st.onRoll, listOf(st.dice[0]!!, st.dice[1]!!).sortedDescending())) else emptyList(),
+                cube = if (st.isCrawford) com.boldblot.backgammonplyground.core.CubeState() else st.cube,
+                cubeOffered = st.isOffered,
+                pips = listOf(board.pipCount(Player.HUMAN), board.pipCount(Player.CPU)),
+                arrows = if (entering) emptyList() else arrows,
+                movable = if (entering) st.entry?.movable(st.steps).orEmpty() else emptySet(),
+                onTap = if (entering) vm::tapPlay else null,
+                onDrag = if (entering) vm::dragPlay else null,
+                onRightClick = if (entering) vm::undoPlayStep else null,
+                dragPlayer = st.onRoll,
+                onEditTap = if (st.playMode) null else { target, slot, barPlayer -> if (target == BAR) vm.tapBar(barPlayer, slot) else vm.tapPoint(target, slot) },
+                onEditSwipe = if (st.playMode) null else { target, delta, barPlayer -> if (target == BAR) vm.swipeBar(barPlayer, delta) else vm.swipePoint(target, delta) },
+            )
+            if (st.playMode && st.entry == null) CubeChips(st, vm, Modifier.align(Alignment.Center))
+        }
     }
 }
 
@@ -525,17 +537,18 @@ private fun Results(st: PositionState, vm: PositionViewModel, colors: BoardColor
     st.cubeEval?.let { e ->
         HorizontalDivider()
         val choice = st.cubeChoice
+        val situation = vm.study()?.let { CubeSituation(it.board, it.ctx()) }
         if (st.isOffered) {
             Text(if (st.onRoll == Player.CPU) "Your opponent doubles: take or pass?" else "You double: does your opponent take or pass?", style = MaterialTheme.typography.titleSmall)
             CubeTable(
                 e, DecisionKind.TAKE, factor, mine = choice?.takeIf { it.isResponse }?.kind, mineLabel = "decision",
-                colors = boardColorsFor(st.settings), rollerHuman = st.onRoll == Player.HUMAN,
+                colors = boardColorsFor(st.settings), rollerHuman = st.onRoll == Player.HUMAN, situation = situation,
             )
             return
         }
         if (st.onRoll == Player.CPU) {
             Text("If your opponent doubles: take or pass?", style = MaterialTheme.typography.titleSmall)
-            CubeTable(e, DecisionKind.TAKE, factor, colors = boardColorsFor(st.settings), rollerHuman = false)
+            CubeTable(e, DecisionKind.TAKE, factor, colors = boardColorsFor(st.settings), rollerHuman = false, situation = situation)
             Text("Your opponent's cube decision", style = MaterialTheme.typography.titleSmall)
         } else {
             Text("Your cube decision", style = MaterialTheme.typography.titleSmall)
@@ -543,6 +556,8 @@ private fun Results(st: PositionState, vm: PositionViewModel, colors: BoardColor
         CubeTable(
             e, null, factor, mine = choice?.takeIf { !it.isResponse }?.kind, mineAnswer = choice?.answer, mineLabel = "decision",
             colors = boardColorsFor(st.settings), rollerHuman = st.onRoll == Player.HUMAN,
+            // With the opponent on roll the two tables are the same position: one pair of buttons, on the first.
+            situation = situation.takeIf { st.onRoll != Player.CPU },
         )
     }
 }

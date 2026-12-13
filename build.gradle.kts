@@ -82,7 +82,8 @@ kotlin.sourceSets.main { kotlin.srcDir(generateBuildConfig) }
 dependencies {
     implementation(compose.desktop.currentOs)
     implementation("org.jetbrains.compose.material3:material3:1.9.0")
-    implementation("org.jetbrains.compose.material:material-icons-extended:1.7.3")
+    // The core icons only; the others the app uses are copied into the source (scripts/sync-icons.sh).
+    implementation("org.jetbrains.compose.material:material-icons-core:1.7.3")
     implementation("org.jetbrains.compose.components:components-resources:1.12.2")
     implementation("org.jetbrains.compose.ui:ui-backhandler:1.12.2")
     implementation("org.jetbrains.androidx.navigation:navigation-compose:2.10.0")
@@ -96,6 +97,8 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.11.0")
     // The QR code of Sync with phone (MIT).
     implementation("io.nayuki:qrcodegen:1.8.0")
+    // The video player of File → Transcribe video calls the system's libmpv through it (Apache-2.0 / LGPL).
+    implementation("net.java.dev.jna:jna:5.17.0")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
@@ -130,6 +133,12 @@ val stageAppResources = tasks.register<Sync>("stageAppResources") {
         from(layout.buildDirectory.file("engine/$level/${System.mapLibraryName("bgjni-$level")}")) { into("$nativeOsDir/native") }
         // The GPU games' library: only where libvulkan was found at build time (engine/CMakeLists.txt).
         from(layout.buildDirectory.file("engine/$level/${System.mapLibraryName("vkgames-$level")}")) { into("$nativeOsDir/native") }
+    }
+    // The video player's library for the Windows packages, given by the GitHub workflow (-PlibmpvDll=...), with its licence.
+    providers.gradleProperty("libmpvDll").orNull?.let { dll ->
+        require(file(dll).isFile) { "libmpvDll: no such file: $dll" }
+        from(dll) { into("$nativeOsDir/native") }
+        from("packaging") { include("libmpv-*.txt"); into("$nativeOsDir/native") }
     }
     dependsOn(engineBuildTasks)
 }

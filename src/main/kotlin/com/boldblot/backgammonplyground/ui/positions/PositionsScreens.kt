@@ -1,5 +1,6 @@
 package com.boldblot.backgammonplyground.ui.positions
 
+import com.boldblot.backgammonplyground.ui.components.CubeSituation
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.ui.graphics.Color
 import com.boldblot.backgammonplyground.data.QuizVerdict
@@ -161,7 +162,6 @@ import com.boldblot.backgammonplyground.data.Settings
 import com.boldblot.backgammonplyground.core.Depth
 import com.boldblot.backgammonplyground.ui.board.ArrowColors
 import com.boldblot.backgammonplyground.ui.board.BoardView
-import com.boldblot.backgammonplyground.ui.board.roller
 import com.boldblot.backgammonplyground.ui.board.DiceView
 import com.boldblot.backgammonplyground.ui.board.arrowsFor
 import com.boldblot.backgammonplyground.ui.board.boardColorsFor
@@ -173,6 +173,10 @@ import com.boldblot.backgammonplyground.ui.components.fmt
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.io.File
+import com.boldblot.backgammonplyground.ui.board.BoardWithNames
+import com.boldblot.backgammonplyground.ui.board.TurnMark
+import com.boldblot.backgammonplyground.ui.board.LocalPlayerName
+import com.boldblot.backgammonplyground.ui.board.positionNames
 
 /** A My positions screen title (one line). */
 @Composable
@@ -710,7 +714,7 @@ internal fun PositionRow(
             BoardView(
                 board = sp.board, modifier = m, colors = colors,
                 mirrored = settings.mirrorBoard, dice = listOfNotNull(sp.dice?.let { DiceView(Player.HUMAN, it.highFirst) }),
-                onRoll = sp.roller, cube = s.cube, cubeOffered = sp.doubled, showNumbers = false,
+                cube = s.cube, cubeOffered = sp.doubled, showNumbers = false,
             )
         },
         title = title,
@@ -737,6 +741,7 @@ internal fun PositionRow(
         )
         val cube = when {
             s.cube.value == 1 -> "cube 1"
+            s.cube.centred -> "cube ${s.cube.value} in the middle"
             s.cube.owner == Player.HUMAN -> "you own the cube at ${s.cube.value}"
             else -> "the opponent owns the cube at ${s.cube.value}"
         }
@@ -863,14 +868,15 @@ fun PositionDetailScreen(
             }
         }.orEmpty()
             val board: @Composable (Modifier) -> Unit = { m ->
-                BoardView(
-                    board = shown, modifier = m.then(capture.modifier), colors = colors, mirrored = settings.mirrorBoard,
-                    dice = listOfNotNull(sp.dice?.takeIf { !after }?.let { DiceView(Player.HUMAN, it.highFirst) }),
-                    onRoll = sp.roller.takeIf { !after },
-                    cube = sp.setup.cube, cubeOffered = sp.doubled,
-                    pips = listOf(shown.pipCount(Player.HUMAN), shown.pipCount(Player.CPU)),
-                    arrows = if (view.arrows) arrows else emptyList(), arrowsAfter = after,
-                )
+                BoardWithNames(positionNames(LocalPlayerName.current), sp.setup.matchLength, sp.setup.score, colors, TurnMark(Player.HUMAN, sp.doubled).takeIf { !after }) {
+                    BoardView(
+                        board = shown, modifier = m.then(capture.modifier), colors = colors, mirrored = settings.mirrorBoard,
+                        dice = listOfNotNull(sp.dice?.takeIf { !after }?.let { DiceView(Player.HUMAN, it.highFirst) }),
+                        cube = sp.setup.cube, cubeOffered = sp.doubled,
+                        pips = listOf(shown.pipCount(Player.HUMAN), shown.pipCount(Player.CPU)),
+                        arrows = if (view.arrows) arrows else emptyList(), arrowsAfter = after,
+                    )
+                }
             }
             val favourite by produceState(false, cur.id, refresh) { value = if (inSet) false else app.positions.isFavourite(cur.id) }
             val learned = cur.entity.learnedAt != null
@@ -1029,7 +1035,7 @@ fun PositionDetailScreen(
                             },
                         )
                     }
-                    a?.cube != null -> CubeTable(a.cube, if (sp.doubled) DecisionKind.TAKE else null, factorOf(sp), sp.beavers, mine = cur.answer?.cube, played = cur.played?.cube, colors = colors, rollerHuman = !sp.doubled, mineAnswer = cur.answer?.expect, playedAnswer = cur.played?.expect)
+                    a?.cube != null -> CubeTable(a.cube, if (sp.doubled) DecisionKind.TAKE else null, factorOf(sp), sp.beavers, mine = cur.answer?.cube, played = cur.played?.cube, colors = colors, rollerHuman = !sp.doubled, mineAnswer = cur.answer?.expect, playedAnswer = cur.played?.expect, situation = CubeSituation(sp.board, sp.ctx()))
                 }
                 Spacer(Modifier.height(6.dp))
                 // What was played in the game (set by hand when the position came without it).
@@ -1461,21 +1467,22 @@ private fun QuizContent(st: QuizState, vm: QuizViewModel) {
         // From the top: the sides change places, and the decider's points count from the other end.
         val shown = if (top) com.boldblot.backgammonplyground.core.Board.fromSides(IntArray(25) { decider.count(Player.CPU, it) }, IntArray(25) { decider.count(Player.HUMAN, it) }) else decider
         val cube = p.setup.cube.let { c -> if (top && c.owner != -1) c.copy(owner = Player.other(c.owner)) else c }
-        BoardView(
-            board = shown, modifier = m.then(capture.modifier), colors = colors, mirrored = st.settings.mirrorBoard,
-            dice = listOfNotNull(p.dice?.takeIf { afterMove == null }?.let { DiceView(side, diceOrder, if (r != null) diceOrder.map { 0f } else st.diceDim, error = st.diceError) }),
-            onRoll = (if (p.doubled) Player.other(side) else side).takeIf { afterMove == null },
-            cube = cube, cubeOffered = p.doubled,
-            crawford = p.setup.crawford, crawfordSign = st.settings.crawfordSign,
-            dmp = com.boldblot.backgammonplyground.core.Scoring.isDmp(p.setup.matchLength, p.setup.score, p.setup.crawford),
-            movable = if (interactive) st.movable.mapTo(LinkedHashSet()) { turn(it) } else emptySet(),
-            pips = listOf(shown.pipCount(Player.HUMAN), shown.pipCount(Player.CPU)),
-            arrows = arrows, arrowsAfter = afterMove != null, dragPlayer = side,
-            onTap = if (interactive) { t -> vm.tap(turn(t)) } else null, onDrag = if (interactive) { f, t -> vm.drag(turn(f), turn(t)) } else null,
-            onRightClick = if (interactive) vm::undo else null,
-            // Once answered, a tap on the dice (or where they would be) goes to the next card.
-            onDiceTap = if (interactive || (r != null && !st.busy)) vm::tapDice else null,
-        )
+        BoardWithNames(positionNames(LocalPlayerName.current).let { if (top) it.second to it.first else it }, p.setup.matchLength, if (top) p.setup.score.reversed() else p.setup.score, colors, TurnMark(side, p.doubled).takeIf { afterMove == null }) {
+            BoardView(
+                board = shown, modifier = m.then(capture.modifier), colors = colors, mirrored = st.settings.mirrorBoard,
+                dice = listOfNotNull(p.dice?.takeIf { afterMove == null }?.let { DiceView(side, diceOrder, if (r != null) diceOrder.map { 0f } else st.diceDim, error = st.diceError) }),
+                cube = cube, cubeOffered = p.doubled,
+                crawford = p.setup.crawford, crawfordSign = st.settings.crawfordSign,
+                dmp = com.boldblot.backgammonplyground.core.Scoring.isDmp(p.setup.matchLength, p.setup.score, p.setup.crawford),
+                movable = if (interactive) st.movable.mapTo(LinkedHashSet()) { turn(it) } else emptySet(),
+                pips = listOf(shown.pipCount(Player.HUMAN), shown.pipCount(Player.CPU)),
+                arrows = arrows, arrowsAfter = afterMove != null, dragPlayer = side,
+                onTap = if (interactive) { t -> vm.tap(turn(t)) } else null, onDrag = if (interactive) { f, t -> vm.drag(turn(f), turn(t)) } else null,
+                onRightClick = if (interactive) vm::undo else null,
+                // Once answered, a tap on the dice (or where they would be) goes to the next card.
+                onDiceTap = if (interactive || (r != null && !st.busy)) vm::tapDice else null,
+            )
+        }
     }
     // [wide]: landscape, beside the board (Undo and Done as chips there, as in a game).
     val panel: @Composable (wide: Boolean) -> Unit = { wide ->
@@ -1756,7 +1763,7 @@ private fun QuizResultCard(
                 }
             }
             if (asking) ReanalyzeDialog(st.settings, gameNumber = null, onDismiss = { asking = false }, match = p.ctx().matchLength > 0, onStart = { asking = false; vm.reanalyze(it) })
-            r.analysis.cube?.let { CubeTable(it, if (p.doubled) DecisionKind.TAKE else null, factorOf(p), p.beavers, colors = colors, rollerHuman = !p.doubled) }
+            r.analysis.cube?.let { CubeTable(it, if (p.doubled) DecisionKind.TAKE else null, factorOf(p), p.beavers, colors = colors, rollerHuman = !p.doubled, situation = CubeSituation(p.board, p.ctx())) }
             r.analysis.checker?.let { c ->
                 ReviewViewChips(st.view, true, vm::setView, null, Modifier.fillMaxWidth())
                 CandidateList(

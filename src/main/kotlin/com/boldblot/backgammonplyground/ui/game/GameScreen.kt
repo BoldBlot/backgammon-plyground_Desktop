@@ -8,6 +8,7 @@ import com.boldblot.backgammonplyground.ui.shell.Cmd
 import com.boldblot.backgammonplyground.ui.shell.RegisterCommand
 import com.boldblot.backgammonplyground.ui.components.desktopVerticalScroll
 import com.boldblot.backgammonplyground.showMessage
+import com.boldblot.backgammonplyground.ui.components.CubeSituation
 import androidx.compose.material.icons.filled.Share
 import com.boldblot.backgammonplyground.core.PositionIds
 import com.boldblot.backgammonplyground.core.StudyPosition
@@ -155,6 +156,10 @@ import com.boldblot.backgammonplyground.ui.review.SavedGameRows
 import com.boldblot.backgammonplyground.ui.review.SavedSummaryDialog
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
+import com.boldblot.backgammonplyground.ui.board.BoardWithNames
+import com.boldblot.backgammonplyground.ui.board.LocalPlayerName
+import com.boldblot.backgammonplyground.ui.board.TurnMark
+import com.boldblot.backgammonplyground.ui.board.scoreText
 
 @Composable
 fun GameScreen(
@@ -184,10 +189,10 @@ fun GameScreen(
         when {
             st.loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
             m == null -> NoMatch(onBack)
-            else -> GameContent(st, m, vm, onAbandon = { confirmAbandon = true }, onResign = { chooseResign = true }, onReview, onReviewMistakes, onReviewMarked)
+            else -> GameContent(st, m, vm, onAbandon = { confirmAbandon = true }, onResign = { chooseResign = true }, onReview, onReviewMistakes, onReviewMarked, onLeave = onBack)
         }
         if (st.autoFinishing) AutoFinishOverlay(vm::stopAutoFinishAndPlay)
-        st.diceRequest?.let { r -> ManualDicePicker(r, vm::answerDice, Modifier.align(Alignment.Center)) }
+        st.diceRequest?.let { r -> ManualDicePicker(r, m?.opponentLabel ?: "Computer", vm::answerDice, Modifier.align(Alignment.Center)) }
         // Under the end-of-game summary: if its dialog window is ever lost, this brings it back.
         if (st.gameOver != null) {
             Button(onClick = { summaryKey++ }, Modifier.align(Alignment.Center)) { Text("Show game summary") }
@@ -202,8 +207,8 @@ fun GameScreen(
     if (m != null && offer != null && m.game.turn == Player.CPU && !st.busy && !st.autoFinishing) {
         AlertDialog(
             onDismissRequest = {},
-            title = { Text("Computer resigns") },
-            text = { Text("The computer offers to resign ${GameViewModel.resignText(offer, m)}.") },
+            title = { Text("${m.opponentLabel} resigns") },
+            text = { Text("${m.opponentLabel} offers to resign ${GameViewModel.resignText(offer, m)}.") },
             confirmButton = { TextButton(onClick = { vm.answerResign(true) }) { Text("Accept") } },
             dismissButton = { TextButton(onClick = { vm.answerResign(false) }) { Text("Reject") } },
         )
@@ -230,7 +235,7 @@ fun GameScreen(
     }
 
     st.gameOver?.let { info ->
-        key(summaryKey) { GameOverDialog(info, st.inStats, st.settings.gameSummary, st.analysisLeft, st.analysisEta, vm, onReview, onReviewMistakes, onReviewMarked, onBack, onQuiz) {
+        key(summaryKey) { GameOverDialog(info, m?.opponentLabel ?: "Computer", st.inStats, st.settings.gameSummary, st.analysisLeft, st.analysisEta, vm, onReview, onReviewMistakes, onReviewMarked, onBack, onQuiz) {
             endSession(info.matchId, true, vm::endSession)
         } }
     }
@@ -249,24 +254,24 @@ fun GameScreen(
  * and ✓ to roll them. The player's own roll can be cancelled (to double instead).
  */
 @Composable
-private fun ManualDicePicker(r: DiceRequest, onDone: (Pair<Int, Int>?) -> Unit, modifier: Modifier) {
+private fun ManualDicePicker(r: DiceRequest, opponent: String, onDone: (Pair<Int, Int>?) -> Unit, modifier: Modifier) {
     var first by remember(r) { mutableStateOf<Int?>(null) }
     var second by remember(r) { mutableStateOf<Int?>(null) }
-    val ok = first != null && second != null && !(r.opening && first == second)
+    val ok = first != null && second != null && !(r.opening && first == second && !r.tieDoubles)
     Surface(modifier, shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 8.dp) {
         Column(Modifier.padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
                 when {
                     r.opening -> "Opening roll"
                     r.player == Player.HUMAN -> "Your roll"
-                    else -> "Computer's roll"
+                    else -> "$opponent's roll"
                 },
                 style = MaterialTheme.typography.titleSmall,
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 listOf(first to { v: Int -> first = v }, second to { v: Int -> second = v }).forEachIndexed { i, (picked, pick) ->
                     Column(Modifier.padding(horizontal = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        if (r.opening) Text(if (i == 0) "You" else "Computer", style = MaterialTheme.typography.labelSmall)
+                        if (r.opening) Text(if (i == 0) LocalPlayerName.current else opponent, style = MaterialTheme.typography.labelSmall)
                         (1..6).forEach { v -> PickDie(v, picked == v) { pick(v) } }
                     }
                 }
@@ -280,7 +285,10 @@ private fun ManualDicePicker(r: DiceRequest, onDone: (Pair<Int, Int>?) -> Unit, 
                 }
             }
             if (r.opening && first != null && first == second) {
-                Text("A tie is rolled again", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                Text(
+                    if (r.tieDoubles) "A tie doubles the stake" else "A tie is rolled again", style = MaterialTheme.typography.labelSmall,
+                    color = if (r.tieDoubles) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                )
             }
         }
     }
@@ -398,7 +406,7 @@ private fun blocksPlay(st: GameUiState) = st.feedback != null
 @Composable
 private fun GameContent(
     st: GameUiState, m: MatchState, vm: GameViewModel, onAbandon: () -> Unit, onResign: () -> Unit,
-    onReview: (Long) -> Unit, onReviewMistakes: (Long, Int) -> Unit, onReviewMarked: (Long, Int) -> Unit,
+    onReview: (Long) -> Unit, onReviewMistakes: (Long, Int) -> Unit, onReviewMarked: (Long, Int) -> Unit, onLeave: () -> Unit,
 ) {
     val capture = rememberBoardCapture()
     // Double asked for (Preferences → Play: confirm), from the board button or the Double chip.
@@ -430,6 +438,22 @@ private fun GameContent(
     }
     GameCommands(st, m, vm, preRoll, moving, ::double, onAbandon, onResign, onSummary = { summary = true }, onReview, onReviewMistakes, onReviewMarked)
     GameShareCommands(st, m, capture)
+    val shell = com.boldblot.backgammonplyground.ui.shell.LocalShell.current
+    RegisterCommand(Cmd.MET_TABLE) {
+        val away = if (m.rules.isMoney) null else (m.rules.length - m.score[Player.HUMAN]) to (m.rules.length - m.score[Player.CPU])
+        shell.met = com.boldblot.backgammonplyground.ui.components.MetRequest(
+            away, postCrawford = away != null && !m.game.crawford && minOf(away.first, away.second) == 1,
+        )
+    }
+    var confirmResignMatch by remember { mutableStateOf(false) }
+    RegisterCommand(Cmd.RESIGN_MATCH, enabled = !m.rules.isMoney && !m.isOver) { confirmResignMatch = true }
+    if (confirmResignMatch) AlertDialog(
+        onDismissRequest = { confirmResignMatch = false },
+        title = { Text("Resign match?") },
+        text = { Text("You lose the match. It counts in your statistics and rating.") },
+        confirmButton = { TextButton(onClick = { confirmResignMatch = false; vm.resignMatch(); onLeave() }) { Text("Resign match") } },
+        dismissButton = { TextButton(onClick = { confirmResignMatch = false }) { Text("Cancel") } },
+    )
     BoardAndPanel(
         panelRight = st.settings.railRight,
         board = { mod -> BoardArea(st, m, vm, mod, capture, askState, onBoardMoveButtons = st.settings.onBoardMoveButtons) },
@@ -525,32 +549,18 @@ private fun StatusText(st: GameUiState) {
 @Composable
 private fun PlayerCard(st: GameUiState, m: MatchState, player: Int) {
     val colors = boardColorsFor(st.settings)
-    val toAct = toAct(m, player)
-    val name = if (player == Player.HUMAN) "You" else "Computer"
-    val bg = if (toAct) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer
+    val name = if (player == Player.HUMAN) LocalPlayerName.current else m.opponentLabel
     Column(
-        Modifier.fillMaxWidth().background(bg, RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 6.dp),
+        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 6.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(14.dp).background(if (player == Player.HUMAN) colors.human else colors.cpu, RoundedCornerShape(7.dp)))
             Spacer(Modifier.width(6.dp))
-            Text(name, style = MaterialTheme.typography.titleSmall, fontWeight = if (toAct) FontWeight.Bold else FontWeight.Normal, modifier = Modifier.weight(1f))
-            Text(scoreText(m, player, st.settings.scoreAway), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(name, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+            Text(scoreText(m.rules.length, m.score, player, st.settings.scoreAway), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         }
     }
 }
-
-private fun toAct(m: MatchState, player: Int): Boolean = when (m.game.phase) {
-    Phase.DOUBLED -> m.game.responder == player
-    Phase.BEAVERED -> m.game.turn == player
-    Phase.OVER, Phase.OPENING -> false
-    else -> m.game.turn == player
-}
-
-private fun scoreText(m: MatchState, player: Int, away: Boolean = false): String = if (m.rules.isMoney) {
-    val net = m.score[player] - m.score[Player.other(player)]
-    "${if (net > 0) "+" else ""}$net"
-} else if (away) "${m.rules.length - m.score[player]}-away" else "${m.score[player]}/${m.rules.length}"
 
 @Composable
 private fun BoardArea(
@@ -581,117 +591,119 @@ private fun BoardArea(
         }
     }
     val interactive = !previewing && g.phase == Phase.MOVING && g.turn == Player.HUMAN && !st.busy
-    Column(modifier) {
-        BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
-            BoardView(
-                board = showBoard,
-                modifier = Modifier.fillMaxSize().then(capture.modifier),
-                colors = boardColorsFor(st.settings),
-                mirrored = st.settings.mirrorBoard,
-                dice = dice,
-                cube = if (viewed != null) viewed.cube else offeredCube(g),
-                cubeOffered = viewed == null && g.offeredCube != null,
-                cubeAside = viewed == null && passShown(st, m),
-                crawford = viewed?.crawford ?: g.crawford,
-                crawfordSign = st.settings.crawfordSign,
-                dmp = com.boldblot.backgammonplyground.core.Scoring.isDmp(m.rules.length, viewed?.score ?: m.score, viewed?.crawford ?: g.crawford),
-                movable = if (interactive) st.movable else emptySet(),
-                lastCpuSteps = if (previewing) emptyList() else st.lastCpuSteps,
-                lastCpuHits = st.lastCpuHits,
-                pips = if (st.settings.showPips) listOf(showBoard.pipCount(Player.HUMAN), showBoard.pipCount(Player.CPU)) else null,
-                // A hint play's arrows go on the live board (the dice stay, and the player can move).
-                arrows = if (previewing || st.hint != null) st.previewArrows else emptyList(),
-                onTap = if (interactive) vm::tap else null,
-                onDrag = if (interactive) vm::drag else null,
-                onRightClick = if (interactive) vm::undo else null,
-                onDiceTap = if (interactive) vm::tapDice else null,
-            )
-            // On-board buttons in the human's half of the board.
-            val w = maxWidth
-            val margin = w * 0.018f
-            val tray = w * 0.075f
-            val bar = w * 0.065f
-            val pointW = (w - tray - margin * 2 - bar) / 12
-            val mirrored = st.settings.mirrorBoard
-            val halfLeft = if (mirrored) margin + tray else margin + pointW * 6 + bar
-            val buttonH = buttonHeight(w, maxHeight)
-            // Double or Pass waiting for the confirmation bar's answer (Preferences → Play).
-            var asking by askState
-            if (asking == null) {
-                Box(
-                    Modifier.offset(x = halfLeft).width(pointW * 6).fillMaxHeight(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (viewed == null) OnBoardButtons(st, m, vm, pointW, buttonH, onDouble = {
-                        if (st.settings.confirmDouble) asking = CubeAsk.DOUBLE else vm.double()
-                    })
-                }
-            }
-            // Looking at an earlier position: Back to game goes in the half without the dice (the dice are in the player's half).
-            if (viewed != null) {
-                val otherLeft = if (mirrored) margin + tray + pointW * 6 + bar else margin
-                Box(Modifier.offset(x = otherLeft).width(pointW * 6).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                    Button(
-                        onClick = vm::backToGame, modifier = Modifier.widthIn(min = pointW * 3).height(buttonH),
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                    ) { Text("Back to game", style = buttonLabel(pointW), maxLines = 1, softWrap = false) }
-                }
-            }
-            if (onBoardMoveButtons) MoveButtonsOnBoard(st, vm, w, maxHeight, mirrored, pointW, buttonH, interactive)
-            // Pass to a double goes in the computer's half, next to the offered cube.
-            if (viewed == null && passShown(st, m) && asking == null) {
-                val geo = BoardGeometry(w.value, maxHeight.value, mirrored)
-                Box(Modifier.offset(x = geo.cubeAside().second.dp).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                    FilledTonalButton(
-                        onClick = { if (st.settings.confirmPass) asking = CubeAsk.PASS else vm.respond(false) },
-                        modifier = Modifier.width(geo.passW.dp).height(buttonH),
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 2.dp, vertical = 0.dp),
-                    ) { Text("Pass", style = buttonLabel(pointW), maxLines = 1) }
-                }
-            }
-            // Signs in the middle of the board, centred on the bar: a cube mistake, or a turn without
-            // a choice. They go just below the centre line, or to the nearest free spot so that they
-            // cover neither the Roll / Double buttons nor checkers, dice or the cube.
-            val buttonsShown = viewed != null || !st.busy && st.preview == null && !blocksPlay(st) && !st.autoFinishing &&
-                ((g.phase == Phase.PRE_ROLL && g.turn == Player.HUMAN) || (g.phase == Phase.DOUBLED && g.responder == Player.HUMAN) ||
-                    (g.phase == Phase.BEAVERED && g.turn == Player.HUMAN))
-            val boardW = maxWidth
-            val boardH = maxHeight
-            Box(Modifier.width(barCenterXOf(boardW, mirrored) * 2).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                Column(
-                    Modifier
-                        .wrapContentWidth(unbounded = true)
-                        .layout { measurable, constraints ->
-                            val p = measurable.measure(constraints)
-                            val geo = BoardGeometry(boardW.toPx(), boardH.toPx(), mirrored)
-                            val top = signTop(
-                                geo, showBoard, dice, offeredCube(g), g.offeredCube != null, buttonsShown,
-                                p.width.toFloat(), p.height.toFloat(),
-                                buttonH.toPx() / 2, 4.dp.toPx(),
-                            )
-                            layout(p.width, p.height) { p.place(0, (top - (geo.height - p.height) / 2).roundToInt()) }
-                        },
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    CubeMistakeSign(st, m)
-                    BoardNoticeSign(st)
-                }
-            }
-            // Above everything on the board, signs included.
-            asking?.let { ask ->
-                CubeConfirmBar(
-                    ask, g, buttonH,
-                    onCancel = { asking = null },
-                    onConfirm = { stopAsking ->
-                        asking = null
-                        if (stopAsking) vm.stopConfirming(double = ask == CubeAsk.DOUBLE)
-                        if (ask == CubeAsk.DOUBLE) vm.double() else vm.respond(false)
-                    },
+    BoardWithNames(LocalPlayerName.current to m.opponentLabel, m.rules.length, m.score, boardColorsFor(st.settings), TurnMark.of(g, viewed)) {
+        Column(modifier) {
+            BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
+                BoardView(
+                    board = showBoard,
+                    modifier = Modifier.fillMaxSize().then(capture.modifier),
+                    colors = boardColorsFor(st.settings),
+                    mirrored = st.settings.mirrorBoard,
+                    dice = dice,
+                    cube = if (viewed != null) viewed.cube else offeredCube(g),
+                    cubeOffered = viewed == null && g.offeredCube != null,
+                    cubeAside = viewed == null && passShown(st, m),
+                    crawford = viewed?.crawford ?: g.crawford,
+                    crawfordSign = st.settings.crawfordSign,
+                    dmp = com.boldblot.backgammonplyground.core.Scoring.isDmp(m.rules.length, viewed?.score ?: m.score, viewed?.crawford ?: g.crawford),
+                    movable = if (interactive) st.movable else emptySet(),
+                    lastCpuSteps = if (previewing) emptyList() else st.lastCpuSteps,
+                    lastCpuHits = st.lastCpuHits,
+                    pips = if (st.settings.showPips) listOf(showBoard.pipCount(Player.HUMAN), showBoard.pipCount(Player.CPU)) else null,
+                    // A hint play's arrows go on the live board (the dice stay, and the player can move).
+                    arrows = if (previewing || st.hint != null) st.previewArrows else emptyList(),
+                    onTap = if (interactive) vm::tap else null,
+                    onDrag = if (interactive) vm::drag else null,
+                    onRightClick = if (interactive) vm::undo else null,
+                    onDiceTap = if (interactive) vm::tapDice else null,
                 )
+                // On-board buttons in the human's half of the board.
+                val w = maxWidth
+                val margin = w * 0.018f
+                val tray = w * 0.075f
+                val bar = w * 0.065f
+                val pointW = (w - tray - margin * 2 - bar) / 12
+                val mirrored = st.settings.mirrorBoard
+                val halfLeft = if (mirrored) margin + tray else margin + pointW * 6 + bar
+                val buttonH = buttonHeight(w, maxHeight)
+                // Double or Pass waiting for the confirmation bar's answer (Preferences → Play).
+                var asking by askState
+                if (asking == null) {
+                    Box(
+                        Modifier.offset(x = halfLeft).width(pointW * 6).fillMaxHeight(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (viewed == null) OnBoardButtons(st, m, vm, pointW, buttonH, onDouble = {
+                            if (st.settings.confirmDouble) asking = CubeAsk.DOUBLE else vm.double()
+                        })
+                    }
+                }
+                // Looking at an earlier position: Back to game goes in the half without the dice (the dice are in the player's half).
+                if (viewed != null) {
+                    val otherLeft = if (mirrored) margin + tray + pointW * 6 + bar else margin
+                    Box(Modifier.offset(x = otherLeft).width(pointW * 6).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                        Button(
+                            onClick = vm::backToGame, modifier = Modifier.widthIn(min = pointW * 3).height(buttonH),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        ) { Text("Back to game", style = buttonLabel(pointW), maxLines = 1, softWrap = false) }
+                    }
+                }
+                if (onBoardMoveButtons) MoveButtonsOnBoard(st, vm, w, maxHeight, mirrored, pointW, buttonH, interactive)
+                // Pass to a double goes in the computer's half, next to the offered cube.
+                if (viewed == null && passShown(st, m) && asking == null) {
+                    val geo = BoardGeometry(w.value, maxHeight.value, mirrored)
+                    Box(Modifier.offset(x = geo.cubeAside().second.dp).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                        FilledTonalButton(
+                            onClick = { if (st.settings.confirmPass) asking = CubeAsk.PASS else vm.respond(false) },
+                            modifier = Modifier.width(geo.passW.dp).height(buttonH),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 2.dp, vertical = 0.dp),
+                        ) { Text("Pass", style = buttonLabel(pointW), maxLines = 1) }
+                    }
+                }
+                // Signs in the middle of the board, centred on the bar: a cube mistake, or a turn without
+                // a choice. They go just below the centre line, or to the nearest free spot so that they
+                // cover neither the Roll / Double buttons nor checkers, dice or the cube.
+                val buttonsShown = viewed != null || !st.busy && st.preview == null && !blocksPlay(st) && !st.autoFinishing &&
+                    ((g.phase == Phase.PRE_ROLL && g.turn == Player.HUMAN) || (g.phase == Phase.DOUBLED && g.responder == Player.HUMAN) ||
+                        (g.phase == Phase.BEAVERED && g.turn == Player.HUMAN))
+                val boardW = maxWidth
+                val boardH = maxHeight
+                Box(Modifier.width(barCenterXOf(boardW, mirrored) * 2).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                    Column(
+                        Modifier
+                            .wrapContentWidth(unbounded = true)
+                            .layout { measurable, constraints ->
+                                val p = measurable.measure(constraints)
+                                val geo = BoardGeometry(boardW.toPx(), boardH.toPx(), mirrored)
+                                val top = signTop(
+                                    geo, showBoard, dice, offeredCube(g), g.offeredCube != null, buttonsShown,
+                                    p.width.toFloat(), p.height.toFloat(),
+                                    buttonH.toPx() / 2, 4.dp.toPx(),
+                                )
+                                layout(p.width, p.height) { p.place(0, (top - (geo.height - p.height) / 2).roundToInt()) }
+                            },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        CubeMistakeSign(st, m)
+                        BoardNoticeSign(st)
+                    }
+                }
+                // Above everything on the board, signs included.
+                asking?.let { ask ->
+                    CubeConfirmBar(
+                        ask, g, buttonH,
+                        onCancel = { asking = null },
+                        onConfirm = { stopAsking ->
+                            asking = null
+                            if (stopAsking) vm.stopConfirming(double = ask == CubeAsk.DOUBLE)
+                            if (ask == CubeAsk.DOUBLE) vm.double() else vm.respond(false)
+                        },
+                    )
+                }
             }
+            if (st.busy) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp)) else Spacer(Modifier.height(2.dp))
         }
-        if (st.busy) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp)) else Spacer(Modifier.height(2.dp))
     }
 }
 
@@ -980,7 +992,8 @@ private fun CubeMistakeSign(st: GameUiState, m: MatchState) {
                 Column(Modifier.desktopVerticalScroll()) {
                     SeverityBadge(fb.severity, fb.weightedError, factor = XgRules.errorFactor(m.rules.length))
                     Spacer(Modifier.height(8.dp))
-                    CubeTable(eval, d.kind, XgRules.errorFactor(m.rules.length), d.beavers, colors = boardColorsFor(st.settings), rollerHuman = !d.kind.isResponse)
+                    CubeTable(eval, d.kind, XgRules.errorFactor(m.rules.length), d.beavers, colors = boardColorsFor(st.settings), rollerHuman = !d.kind.isResponse,
+                        situation = CubeSituation.of(d, m.rules.length, m.rules.jacoby), race = false)
                 }
             },
             confirmButton = { TextButton(onClick = { open = false }) { Text("Close") } },
@@ -1061,7 +1074,9 @@ private fun Panels(st: GameUiState, m: MatchState, vm: GameViewModel) {
                     Phase.BEAVERED -> DecisionKind.RACCOON
                     else -> null
                 }
-                CubeTable(c, kind, XgRules.errorFactor(m.rules.length), m.rules.beaversAllowed, colors = boardColorsFor(st.settings), rollerHuman = kind != DecisionKind.TAKE)
+                CubeTable(c, kind, XgRules.errorFactor(m.rules.length), m.rules.beaversAllowed, colors = boardColorsFor(st.settings), rollerHuman = kind != DecisionKind.TAKE,
+                    // The doubler's view: with a double on offer (or a beaver) the doubler is the player of the turn.
+                    situation = CubeSituation(g.board, m.ctx(g.turn)), race = false)
             }
         }
     }
@@ -1246,8 +1261,8 @@ private fun Meter(st: GameUiState, vm: GameViewModel, twoLines: Boolean) {
     ) {
         com.boldblot.backgammonplyground.ui.components.ChancesBar(p, colors.human, colors.cpu)
         if (mode == MeterMode.BAR_AND_NUMBERS || st.meterNumbers) {
-            val you = "You ${pct(win)} (G ${pct(p[1])}, B ${pct(p[2])})"
-            val cpu = "Computer ${pct(lose)} (G ${pct(p[3])}, B ${pct(p[4])})"
+            val you = "${LocalPlayerName.current} ${pct(win)} (G ${pct(p[1])}, B ${pct(p[2])})"
+            val cpu = "${st.match?.opponentLabel ?: "Computer"} ${pct(lose)} (G ${pct(p[3])}, B ${pct(p[4])})"
             val style = MaterialTheme.typography.labelSmall
             if (twoLines) {
                 Text(you, style = style, modifier = Modifier.padding(top = 2.dp))
@@ -1323,7 +1338,8 @@ private fun FeedbackCard(st: GameUiState, m: MatchState, vm: GameViewModel) {
                     OutlinedButton(onClick = { showBoth() }) { Text("Played vs best") }
                 }
                 d.cubeEval != null -> {
-                    CubeTable(d.cubeEval, d.kind, factor, d.beavers, colors = boardColorsFor(st.settings), rollerHuman = !d.kind.isResponse)
+                    CubeTable(d.cubeEval, d.kind, factor, d.beavers, colors = boardColorsFor(st.settings), rollerHuman = !d.kind.isResponse,
+                        situation = st.match?.let { CubeSituation.of(d, it.rules.length, it.rules.jacoby) }, race = false)
                 }
                 else -> Unit
             }
@@ -1378,20 +1394,21 @@ private fun TryAgainCard(fb: Feedback, vm: GameViewModel) {
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun GameOverDialog(
-    info: GameOverInfo, inStats: Boolean, gameSummary: Boolean, analysisLeft: Int, analysisEta: Long?, vm: GameViewModel, onReview: (Long) -> Unit,
+    info: GameOverInfo, opponent: String, inStats: Boolean, gameSummary: Boolean, analysisLeft: Int, analysisEta: Long?, vm: GameViewModel, onReview: (Long) -> Unit,
     onReviewMistakes: (matchId: Long, gameNumber: Int) -> Unit, onReviewMarked: (matchId: Long, gameNumber: Int) -> Unit,
     onBack: () -> Unit, onQuiz: ((Long) -> Unit)?, onEndSession: () -> Unit,
 ) {
     val won = info.result.winner == Player.HUMAN
+    val you = LocalPlayerName.current
     val kind = when (info.result.type) {
         WinType.SINGLE -> if (info.result.byPass) "by a pass" else "a single game"
         WinType.GAMMON -> "a gammon"
         WinType.BACKGAMMON -> "a backgammon"
     }
     val title = when {
-        info.matchOver -> if (info.matchWinner == Player.HUMAN) "You win the match!" else "Computer wins the match"
+        info.matchOver -> if (info.matchWinner == Player.HUMAN) "You win the match!" else "$opponent wins the match"
         won -> "You win $kind"
-        else -> "Computer wins $kind"
+        else -> "$opponent wins $kind"
     }
     val report = info.match?.takeIf { it.games > 1 }
     val matchName = if (info.isMoney) "Session" else "Match"
@@ -1416,10 +1433,10 @@ private fun GameOverDialog(
                 ) {
                     Text(title, style = MaterialTheme.typography.titleLarge)
                     Text(
-                        (if (info.matchOver) "Last game: ${if (won) "you" else "computer"}" else if (won) "You" else "Computer") +
+                        (if (info.matchOver) "Last game: ${if (won) you else opponent}" else if (won) you else opponent) +
                             " +${info.result.points} point${if (info.result.points > 1) "s" else ""}" +
-                            (if (info.result.resigned) "  (${if (won) "computer" else "you"} resigned)" else "") +
-                            " · " + (if (info.isMoney) "session" else "score") + ": you ${info.score[0]}, computer ${info.score[1]}",
+                            (if (info.result.resigned) "  (${if (won) opponent else you} resigned)" else "") +
+                            " · " + (if (info.isMoney) "session" else "score") + ": $you ${info.score[0]}, $opponent ${info.score[1]}",
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 2.dp),
                     )
@@ -1492,15 +1509,15 @@ private fun GameOverDialog(
                     if (report != null && showMatch) {
                         SummaryRow(
                             if (info.matchLength > 0) "${info.matchLength}-point match" else "Unlimited session",
-                            "You", "Computer", header = true,
+                            you, opponent, header = true,
                         )
                         SummaryRow("Games won", report.gamesWon[0].toString(), report.gamesWon[1].toString(), strong = true)
-                        PerformanceRows(report.human, report.cpu)
+                        PerformanceRows(report.human, report.cpu, report.luckAdjusted, money = info.matchLength == 0)
                     } else if (shown != info.gameNumber && index >= 0) {
-                        SavedGameRows(saved[index].first, saved[index].second)
+                        SavedGameRows(saved[index].first, saved[index].second, money = info.matchLength == 0, names = you to opponent)
                     } else {
-                        SummaryRow(if (report != null) "Game ${info.gameNumber}" else "This game", "You", "Computer", header = true)
-                        PerformanceRows(info.gamePerformance, info.cpuPerformance)
+                        SummaryRow(if (report != null) "Game ${info.gameNumber}" else "This game", you, opponent, header = true)
+                        PerformanceRows(info.gamePerformance, info.cpuPerformance, info.luckAdjusted, money = info.matchLength == 0)
                     }
                     val before = info.match?.eloBefore
                     val after = info.match?.eloAfter
@@ -1579,7 +1596,7 @@ private fun GameOverDialog(
 
 /** PR, rating, luck and error counts of both players. */
 @Composable
-internal fun PerformanceRows(you: PerformanceTotals, cpu: PerformanceTotals) {
+internal fun PerformanceRows(you: PerformanceTotals, cpu: PerformanceTotals, luckAdjusted: Double?, money: Boolean) {
     SummaryRow("PR", you.pr?.let { fmt(it) } ?: "–", cpu.pr?.let { fmt(it) } ?: "–", strong = true)
     SummaryRow("Rating", you.pr?.let { XgRules.ratingName(it) } ?: "–", cpu.pr?.let { XgRules.ratingName(it) } ?: "–")
     SummaryRow("Luck", eq(you.luck), eq(cpu.luck), strong = true)
@@ -1593,12 +1610,25 @@ internal fun PerformanceRows(you: PerformanceTotals, cpu: PerformanceTotals) {
         if (even) "even" else if (net < 0) eq(-net) else "",
         strong = true,
     )
+    // What each side won less the net luck of the dice; a dash when the game kept no luck.
+    SummaryRow(
+        if (money) "Luck-adjusted result" else "Luck-adjusted (MWC)",
+        luckAdjusted?.let { luckAdjustedText(it, money) } ?: "–", luckAdjusted?.let { luckAdjustedText(-it, money) } ?: "–", strong = true,
+    )
     SummaryRow("Checker errors / blunders", "${you.checkerErrors} / ${you.checkerBlunders}", "${cpu.checkerErrors} / ${cpu.checkerBlunders}")
     SummaryRow(
         "Cube errors / blunders",
         "${you.doubleErrors + you.takeErrors} / ${you.doubleBlunders + you.takeBlunders}",
         "${cpu.doubleErrors + cpu.takeErrors} / ${cpu.doubleBlunders + cpu.takeBlunders}",
     )
+}
+
+/** A luck-adjusted result: points in a money game, match-winning chance in a match. */
+internal fun luckAdjustedText(v: Double, money: Boolean): String {
+    val n = if (money) v else 100 * v
+    val s = String.format(java.util.Locale.US, if (money) "%.2f" else "%.1f", kotlin.math.abs(n))
+    val sign = if (s.all { it == '0' || it == '.' }) "" else if (n > 0) "+" else "−"
+    return sign + s + if (money) " pts" else "%"
 }
 
 /** A row of the game summary: label, the human's value, the computer's value. */

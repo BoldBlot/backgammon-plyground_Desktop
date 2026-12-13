@@ -13,15 +13,19 @@ import java.time.ZoneId
  * and the second player's on the right: "52: 13/8 24/22" (dice, then the steps from the player's
  * own side, 25 or "bar" for the bar, 0 or "off" for off, '*' for a hit, "(2)" for a step made
  * twice, "24/18/13" for one checker moving on), "Doubles => 2", "Takes", "Drops" (or "Passes"),
- * "Beavers => 4", and "Wins 2 points". An entry is in the right column when it starts past
+ * "Beavers => 4", and "Wins 2 points". An illegal play may be written as moved, or as
+ * [SnowieIllegalPlay]'s "Illegal play (…)". An entry is in the right column when it starts past
  * the twentieth character of its line.
  */
 object MatImport {
 
     /** An entry of a game: [column] 0 = the first player (left), 1 = the second (right). */
     sealed class Entry(val column: Int) {
-        /** [steps] as written (from, to) in the mover's points: 25 = bar, 0 = off; empty when no move was written. */
-        class Roll(column: Int, val dice: Dice, val steps: List<Pair<Int, Int>>) : Entry(column)
+        /**
+         * [steps] as written (from, to) in the mover's points: 25 = bar, 0 = off; empty when no move was written.
+         * [illegal]: the board after, when the file marks an illegal play instead of writing the move.
+         */
+        class Roll(column: Int, val dice: Dice, val steps: List<Pair<Int, Int>>, val illegal: SnowieIllegalPlay.Position? = null) : Entry(column)
         class Double(column: Int) : Entry(column)
         class Take(column: Int) : Entry(column)
         class Drop(column: Int) : Entry(column)
@@ -125,7 +129,8 @@ object MatImport {
             raccoons = money && games.any { g -> g.entries.any { it is Entry.Beaver } },
         )
         val players = listOf(tags["player 1"], tags["player 2"])
-        val finalNames = (names ?: listOf("Player 1", "Player 2")).mapIndexed { i, n -> players[i]?.takeIf { it.isNotBlank() } ?: n }
+        // The score line says which column is whose; some XG files tag the right column's player as Player 1.
+        val finalNames = List(2) { i -> names?.get(i)?.takeIf { it.isNotBlank() } ?: players[i]?.takeIf { it.isNotBlank() } ?: "Player ${i + 1}" }
         return ParsedMatch(rules, finalNames, startedAt(tags), games)
     }
 
@@ -139,17 +144,23 @@ object MatImport {
 
     /** The entries of one line; [from] is where its row number ends. */
     private fun entriesOf(line: String, from: Int): List<Entry> {
-        val starts = entryStart.findAll(line, from).toList()
+        // Snowie's illegal plays first, blanked where they were: nothing in their position (names, numbers) is an entry.
+        val marks = SnowieIllegalPlay.mark.findAll(line).mapNotNull { m -> SnowieIllegalPlay.position(m.groupValues[1])?.let { m.range to it } }.toList()
+        val text = marks.fold(line) { t, (range, _) -> t.replaceRange(range, " ".repeat(range.last - range.first + 1)) }
+        val starts = entryStart.findAll(text, from).toList()
         return starts.mapIndexed { i, m ->
             val column = if (m.range.first >= RIGHT_COLUMN) 1 else 0
-            val end = if (i + 1 < starts.size) starts[i + 1].range.first else line.length
+            val end = if (i + 1 < starts.size) starts[i + 1].range.first else text.length
             val word = m.value.lowercase()
             when {
                 m.groupValues[1].isNotEmpty() -> {
                     val d1 = m.groupValues[1].toInt()
                     val d2 = m.groupValues[2].toInt()
                     if (d1 !in 1..6 || d2 !in 1..6) throw FormatException("Unreadable dice \"${m.value}\".")
-                    Entry.Roll(column, Dice(d1, d2), steps(line.substring(m.range.last + 1, end)))
+                    val rest = text.substring(m.range.last + 1, end)
+                    val illegal = marks.firstOrNull { it.first.first in m.range.last + 1 until end }?.second
+                    if (illegal == null && rest.contains("illegal play", ignoreCase = true)) throw FormatException("an illegal play without a readable board.")
+                    Entry.Roll(column, Dice(d1, d2), if (illegal != null) emptyList() else steps(rest), illegal)
                 }
                 word.startsWith("doubles") -> Entry.Double(column)
                 word.startsWith("takes") || word.startsWith("accepts") -> Entry.Take(column)
@@ -171,7 +182,8 @@ object MatImport {
         val text = noMove.replace(losses.replace(raw, ""), " ")
         val out = mutableListOf<Pair<Int, Int>>()
         for (token in text.trim().split(Regex("\\s+"))) {
-            if (token.isEmpty() || token == "????") continue
+            // "???": XG's and others' mark for a roll the player resigned after.
+            if (token.all { it == '?' }) continue
             val times = Regex("""\((\d)\)$""").find(token)?.groupValues?.get(1)?.toInt() ?: 1
             val points = token.replace(Regex("""\(\d\)$"""), "").split('/').map { p ->
                 when (val s = p.trim('*').lowercase()) {
@@ -234,11 +246,12 @@ object MatImport {
     /** One game replayed; null if it was not finished. */
     private fun replayGame(pg: ParsedGame, rules: MatchRules, score: List<Int>, crawford: Boolean, player: (Int) -> Int): GameState? {
         var g = GameState(crawford = crawford)
-        fun record(who: Int, kind: DecisionKind, dice: Dice? = null, move: Move? = null) {
+        fun record(who: Int, kind: DecisionKind, dice: Dice? = null, move: Move? = null, illegal: IllegalPlay? = null) {
             g = g.record(
                 DecisionRecord(
                     player = who, kind = kind, board = g.board, cube = g.cube, score = score, crawford = crawford,
                     dice = dice, move = move, beavers = kind != DecisionKind.CHECKER && rules.beaversAllowed, pending = true,
+                    illegal = illegal,
                 ),
             )
         }
@@ -263,20 +276,33 @@ object MatImport {
                         else -> throw FormatException("a roll where a cube action was expected.")
                     }
                     val legal = MoveGenerator.legalMoves(g.board, who, e.dice.d1, e.dice.d2).filter { !it.isEmpty }
+                    if (e.illegal != null) {
+                        // The file gives the board, not the move.
+                        val after = SnowieIllegalPlay.board(e.illegal, g.board, who, player(e.illegal.column))
+                        val move = legal.firstOrNull { g.board.applyMove(who, it) == after } ?: Move.NONE.takeIf { legal.isEmpty() && after == g.board }
+                        val illegal = if (move == null) IllegalPlay(SnowieIllegalPlay.steps(g.board, after, who), after) else null
+                        record(who, DecisionKind.CHECKER, e.dice, move, illegal)
+                        g = g.moveTo(after, rules)
+                        continue
+                    }
                     if (e.steps.isEmpty() && legal.isNotEmpty()) {
                         // Rolled, then resigned: the game ends with the next entry ("Wins").
                         if (pg.entries.drop(i + 1).any { it !is Entry.Wins }) throw FormatException("a roll of ${e.dice} without a move.")
                         continue
                     }
-                    val move = if (legal.isEmpty()) Move.NONE else {
-                        val target = runCatching {
-                            e.steps.fold(g.board) { b, (from, to) -> b.applyStep(who, Step(from - 1, if (to == 0) OFF else to - 1)) }
-                        }.getOrNull()
-                        legal.firstOrNull { g.board.applyMove(who, it) == target }
-                            ?: throw FormatException("the move ${e.dice}: ${e.steps.joinToString(" ") { "${it.first}/${it.second}" }} is not legal.")
+                    if (e.steps.isEmpty()) {
+                        record(who, DecisionKind.CHECKER, e.dice, Move.NONE)
+                        g = g.move(Move.NONE, rules)
+                        continue
                     }
-                    record(who, DecisionKind.CHECKER, e.dice, move)
-                    g = g.move(move, rules)
+                    // The play as written. One that is not legal for the dice is kept as an illegal play.
+                    val steps = e.steps.map { (from, to) -> LooseStep(from - 1, if (to == 0) OFF else to - 1) }
+                    val after = runCatching { steps.fold(g.board) { b, s -> b.applyLooseStep(who, s) } }.getOrElse {
+                        throw FormatException("the move ${e.dice}: ${e.steps.joinToString(" ") { "${it.first}/${it.second}" }} is not legal.")
+                    }
+                    val move = legal.firstOrNull { g.board.applyMove(who, it) == after }
+                    record(who, DecisionKind.CHECKER, e.dice, move, if (move == null) IllegalPlay(steps, after) else null)
+                    g = g.moveTo(after, rules)
                 }
                 is Entry.Double -> {
                     if (g.phase == Phase.BEAVERED) g = g.acceptBeaver()
