@@ -441,3 +441,21 @@ suspend fun deepenMove(
     )
     return out
 }
+
+/**
+ * The plays [moves] of [a], each searched alone at [depth] (no new ranking, no pruning among them); the other plays keep
+ * their values. Null when the search was stopped before all of them were valued.
+ */
+suspend fun evaluateMoves(
+    app: com.boldblot.backgammonplyground.PlyGroundApp, engine: com.boldblot.backgammonplyground.core.EngineKind,
+    board: com.boldblot.backgammonplyground.core.Board, player: Int, ctx: com.boldblot.backgammonplyground.core.CubeContext,
+    a: CheckerAnalysis, moves: List<Move>, depth: Depth,
+): CheckerAnalysis? {
+    val t0 = System.nanoTime()
+    val values = app.engine.run(engine, Waiting.ANALYSIS) { moves.mapNotNull { valuePlay(board, ctx, it, depth.code) } }
+    com.boldblot.backgammonplyground.AppLog.i(
+        "Evaluate ${moves.size} plays (${moves.joinToString { MoveNotation.format(board, player, it) }}) with $engine at ${depth.label()}: " +
+            "${values.size} valued in ${(System.nanoTime() - t0) / 1_000_000} ms",
+    )
+    return if (values.size == moves.size) a.withValues(board, player, values) else null
+}

@@ -53,7 +53,15 @@ import com.boldblot.backgammonplyground.ui.board.boardColorsFor
 import com.boldblot.backgammonplyground.ui.components.eq
 
 /** What the Transcription menu does while the transcription view is open. */
-class TranscriptionMenu(val enabled: Boolean, val run: (TAction) -> Unit)
+class TranscriptionMenu(
+    enabled: Boolean,
+    mirrored: Boolean = false,
+    val setMirrored: (Boolean) -> Unit = {},
+    val run: (TAction) -> Unit,
+) {
+    var enabled by mutableStateOf(enabled)
+    var mirrored by mutableStateOf(mirrored)
+}
 
 /** The dialog the state asks for, if any. */
 @Composable

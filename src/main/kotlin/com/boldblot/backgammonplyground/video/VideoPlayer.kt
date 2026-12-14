@@ -15,6 +15,7 @@ import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.ImageInfo
 import java.io.File
 import java.util.concurrent.ConcurrentLinkedQueue
+import kotlin.math.log2
 
 data class PlayerState(
     /** The file playing, as a place in the list; -1 with no files. */
@@ -26,6 +27,9 @@ data class PlayerState(
     val length: Long = 0,
     val paused: Boolean = true,
     val speed: Double = 1.0,
+    /** Display dimensions of the current video (0 until loaded). */
+    val videoWidth: Int = 0,
+    val videoHeight: Int = 0,
     /** Why the current file does not play. */
     val error: String? = null,
 )
@@ -66,6 +70,9 @@ class VideoPlayer(private val silent: Boolean = false) : AutoCloseable {
     /** Where to go once the file is loaded, in seconds; negative: from the end. */
     private var startAt = 0.0
     private var playing = false
+    private var zoom = 1.0
+    private var panX = 0.0
+    private var panY = 0.0
     /**
      * Where the last seek is going, in ms (negative: from the end, the length not being known yet), until mpv gets there.
      * Meanwhile it still reports where it was, which the next jump must not start from.
@@ -133,6 +140,14 @@ class VideoPlayer(private val silent: Boolean = false) : AutoCloseable {
         _state.update { it.copy(speed = speed) }
     }
 
+    /** Sets [zoom] (clamped to 1.0..8.0) and pan offsets in fractions of the scaled video size. */
+    fun setView(zoom: Double, panX: Double, panY: Double) = ask {
+        this.zoom = zoom.coerceIn(1.0, 8.0)
+        this.panX = panX
+        this.panY = panY
+        applyView()
+    }
+
     /** [ms] forwards or back, into the file next door when it goes past this one's end. */
     fun jump(ms: Long) = ask {
         if (file < 0) return@ask
@@ -191,10 +206,10 @@ class VideoPlayer(private val silent: Boolean = false) : AutoCloseable {
             target = null
             command("stop")
             _frame.value = null
-            _state.update { it.copy(error = "The file is not there: $path", length = 0, ms = 0) }
+            _state.update { it.copy(error = "The file is not there: $path", length = 0, ms = 0, videoWidth = 0, videoHeight = 0) }
             return
         }
-        _state.update { it.copy(error = null, ms = (seconds * 1000).toLong().coerceAtLeast(0), length = 0) }
+        _state.update { it.copy(error = null, ms = (seconds * 1000).toLong().coerceAtLeast(0), length = 0, videoWidth = 0, videoHeight = 0) }
         going((seconds * 1000).toLong())
         command("loadfile", path, "replace")
     }
@@ -215,6 +230,12 @@ class VideoPlayer(private val silent: Boolean = false) : AutoCloseable {
             going((seconds * 1000).toLong().coerceAtLeast(0))
             _state.update { it.copy(ms = (seconds * 1000).toLong().coerceAtLeast(0)) }
         }
+    }
+
+    private fun applyView() {
+        set("video-zoom", log2(zoom).toString())
+        set("video-pan-x", panX.toString())
+        set("video-pan-y", panY.toString())
     }
 
     private fun command(vararg args: String) {
@@ -289,7 +310,11 @@ class VideoPlayer(private val silent: Boolean = false) : AutoCloseable {
                     MpvConst.EVENT_SHUTDOWN -> return
                     MpvConst.EVENT_START_FILE -> loaded = false
                     // Said again here: with keep-open, a file played to its end pauses the player until the next one is in.
-                    MpvConst.EVENT_FILE_LOADED -> { loaded = true; set("pause", if (playing) "no" else "yes") }
+                    MpvConst.EVENT_FILE_LOADED -> {
+                        loaded = true
+                        set("pause", if (playing) "no" else "yes")
+                        applyView()
+                    }
                     MpvConst.EVENT_END_FILE -> {}
                 }
                 event = lib.mpv_wait_event(m, 0.0)
@@ -318,7 +343,11 @@ class VideoPlayer(private val silent: Boolean = false) : AutoCloseable {
             if (there || System.nanoTime() / 1_000_000 - targetSince > 2000) target = null
         }
         val shown = if (target == null) ms else goal?.takeIf { it >= 0 }
-        _state.update { it.copy(ms = shown ?: it.ms, length = length ?: it.length, paused = !playing) }
+        val vw = property("video-out-params/dw")?.toIntOrNull() ?: property("dwidth")?.toIntOrNull() ?: 0
+        val vh = property("video-out-params/dh")?.toIntOrNull() ?: property("dheight")?.toIntOrNull() ?: 0
+        _state.update {
+            it.copy(ms = shown ?: it.ms, length = length ?: it.length, paused = !playing, videoWidth = vw, videoHeight = vh)
+        }
         if (playing && target == null && property("eof-reached") == "yes") {
             if (file < files.lastIndex) open(file + 1, 0.0) else {
                 playing = false

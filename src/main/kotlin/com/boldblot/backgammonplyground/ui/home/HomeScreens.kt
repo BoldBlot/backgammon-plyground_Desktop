@@ -389,7 +389,7 @@ private fun librarySorted(list: List<MatchEntity>, column: LibraryColumn, ascend
     val sorted = when (column) {
         LibraryColumn.DATE -> list.sortedBy { it.startedAt }
         LibraryColumn.MATCH -> list.sortedBy { it.length }
-        LibraryColumn.OPPONENT -> list.sortedBy { Opponent.name(it.cpuLevel) }
+        LibraryColumn.OPPONENT -> list.sortedBy { Opponent.displayName(it.cpuLevel) }
         LibraryColumn.RESULT -> list.sortedBy { libraryResult(it) }
         LibraryColumn.SCORE -> list.sortedBy { it.humanScore - it.cpuScore }
         LibraryColumn.GAMES -> list.sortedBy { it.games }
@@ -415,8 +415,9 @@ fun HistoryScreen(
     LaunchedEffect(pendingSet != null) { if (pendingSet != null) setsShown = true }
     var matches by remember { mutableStateOf<List<MatchEntity>?>(null) }
     var filtering by remember { mutableStateOf(false) }
-    var toDelete by remember { mutableStateOf<MatchEntity?>(null) }
+    var toDelete by remember { mutableStateOf<List<MatchEntity>>(emptyList()) }
     var summaryOf by remember { mutableStateOf<MatchEntity?>(null) }
+    var summaryRaise by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     var clear by remember { mutableStateOf<ClearKind?>(null) }
     var selection by remember { mutableStateOf(com.boldblot.backgammonplyground.ui.components.RowSelection<Long>()) }
     var exporting by remember { mutableStateOf(false) }
@@ -578,16 +579,13 @@ fun HistoryScreen(
                         onPress = { ctrl, shift -> selection = selection.press(m.id, order, ctrl, shift) },
                         onOpen = { shell.open("review/${m.id}") },
                         onTranscribe = { shell.transcribe(matchId = m.id) },
-                        onDelete = { toDelete = m },
-                        onSummary = { summaryOf = m },
+                        // Only rows on show: one the filter hides is not acted on unseen.
+                        targets = { selection.targets(m.id).let { ids -> list.filter { it.id in ids } } },
+                        onDelete = { toDelete = it },
+                        onSummary = { com.boldblot.backgammonplyground.AppLog.i("Match library summary opened: match=${m.id}"); summaryOf = m; summaryRaise++ },
                         onQuiz = { shell.open("gamequizmenu?match=${m.id}") },
-                        onFavourite = { scope.launch { app.repository.setFavourite(m.id, !m.favourite); reload() } },
-                        onToggleStats = {
-                            scope.launch {
-                                app.repository.setInStats(m.id, !m.inStats)
-                                reload()
-                            }
-                        },
+                        onFavourite = { rows, on -> scope.launch { rows.forEach { app.repository.setFavourite(it.id, on) }; reload() } },
+                        onSetStats = { rows, on -> scope.launch { rows.forEach { app.repository.setInStats(it.id, on) }; reload() } },
                     )
                 }
             }
@@ -600,6 +598,10 @@ fun HistoryScreen(
         val side = if (watched) 0 else you
         val im = withContext(Dispatchers.Default) {
             MatImport.replay(f.match, side, skipBad = f.xg != null).let { im -> if (f.xg != null) XgImport.withAnalysis(im, f.xg, side) else im }
+        }
+        f.xg?.let {
+            val rollers = im.games.sumOf { g -> g.state.decisions.sumOf { d -> d.checker?.candidates?.count { c -> c.xgLevel != null } ?: 0 } }
+            com.boldblot.backgammonplyground.AppLog.i("Import: .xg analysis, $rollers plays evaluated by XG's Rollers")
         }
         if (watched) AppLog.i("Import: neither player (watched) ${im.names[0]} vs ${im.names[1]}, both players' mistakes: $both")
         onImported(app.repository.importMatch(im, both, withAnalysis = f.xg != null, minError = settings?.newErrorsMin ?: 0f, watched = watched))
@@ -688,13 +690,20 @@ fun HistoryScreen(
             app, m.id, gameNumber = null, startWithMatch = true, onDismiss = { summaryOf = null },
             onDeleted = { summaryOf = null; scope.launch { matches = app.repository.history() } },
             onQuiz = { summaryOf = null; shell.open("gamequizmenu?match=${m.id}") },
+            raise = summaryRaise,
         )
     }
-    toDelete?.let { m ->
-        com.boldblot.backgammonplyground.ui.review.DeleteMatchDialog(app, m.id, onDismiss = { toDelete = null }) {
-            toDelete = null
-            scope.launch { matches = app.repository.history() }
-        }
+    toDelete.takeIf { it.isNotEmpty() }?.let { rows ->
+        com.boldblot.backgammonplyground.ui.review.DeleteMatchDialog(
+            app, rows.first().id, count = rows.size, onDismiss = { toDelete = emptyList() },
+            onConfirm = { errors ->
+                toDelete = emptyList()
+                scope.launch {
+                    rows.forEach { com.boldblot.backgammonplyground.ui.review.deleteMatchEverywhere(app, it.id, errors) }
+                    reload()
+                }
+            },
+        ) {}
     }
 }
 
@@ -828,8 +837,10 @@ fun NewErrorsScreen(
 /** A row of the Match Library's table: the right button gives its menu. */
 @Composable
 private fun HistoryRow(
-    m: MatchEntity, selected: Boolean, onPress: (ctrl: Boolean, shift: Boolean) -> Unit, onOpen: () -> Unit, onDelete: () -> Unit,
-    onToggleStats: () -> Unit, onSummary: () -> Unit, onQuiz: () -> Unit, onFavourite: () -> Unit,
+    m: MatchEntity, selected: Boolean, onPress: (ctrl: Boolean, shift: Boolean) -> Unit, onOpen: () -> Unit,
+    /** The matches Delete, the star and the statistics apply to from this row's menu. */
+    targets: () -> List<MatchEntity>, onDelete: (List<MatchEntity>) -> Unit,
+    onSetStats: (List<MatchEntity>, Boolean) -> Unit, onSummary: () -> Unit, onQuiz: () -> Unit, onFavourite: (List<MatchEntity>, Boolean) -> Unit,
     /** "Transcription view", for a match from a file or a video. */
     onTranscribe: () -> Unit,
     progress: com.boldblot.backgammonplyground.ui.game.AnalysisProgress? = null,
@@ -849,7 +860,7 @@ private fun HistoryRow(
                 val text = when (c) {
                     LibraryColumn.DATE -> (if (m.favourite) "★ " else "") + DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(m.startedAt))
                     LibraryColumn.MATCH -> (if (m.length == 0) "Money" else "${m.length}-pt match") + if (m.imported) " · imported" else ""
-                    LibraryColumn.OPPONENT -> Opponent.name(m.cpuLevel)
+                    LibraryColumn.OPPONENT -> Opponent.displayName(m.cpuLevel)
                     LibraryColumn.RESULT -> libraryResult(m)
                     LibraryColumn.SCORE -> "${m.humanScore}-${m.cpuScore}"
                     LibraryColumn.GAMES -> "${m.games}"
@@ -882,19 +893,27 @@ private fun HistoryRow(
                 text = { Text("Quiz this match…") }, leadingIcon = { Icon(Icons.Default.School, null) },
                 onClick = { menu = false; onQuiz() },
             )
+            // The rest applies to the whole selection when this row is part of it.
+            val rows = if (menu) targets() else emptyList()
+            val many = if (rows.size > 1) " (${rows.size})" else ""
+            val starred = rows.isNotEmpty() && rows.all { it.favourite }
             DropdownMenuItem(
-                text = { Text(if (m.favourite) "Remove the star" else "Favourite") },
-                leadingIcon = { Icon(if (m.favourite) Icons.Default.Star else Icons.Default.StarBorder, null) },
-                onClick = { menu = false; onFavourite() },
+                text = { Text((if (starred) "Remove the star" else "Favourite") + many) },
+                leadingIcon = { Icon(if (starred) Icons.Default.Star else Icons.Default.StarBorder, null) },
+                onClick = { menu = false; onFavourite(rows, !starred) },
             )
             // A match between two others never counts in the user's statistics.
-            if (!Opponent.isWatched(m.cpuLevel)) DropdownMenuItem(
-                text = { Text(if (m.inStats) "Exclude from statistics" else "Count in statistics") },
-                onClick = { menu = false; onToggleStats() },
-            )
+            val countable = rows.filterNot { Opponent.isWatched(it.cpuLevel) }
+            if (countable.isNotEmpty()) {
+                val counted = countable.all { it.inStats }
+                DropdownMenuItem(
+                    text = { Text((if (counted) "Exclude from statistics" else "Count in statistics") + if (countable.size > 1) " (${countable.size})" else "") },
+                    onClick = { menu = false; onSetStats(countable, !counted) },
+                )
+            }
             DropdownMenuItem(
-                text = { Text("Delete") }, leadingIcon = { Icon(Icons.Default.Delete, null) },
-                onClick = { menu = false; onDelete() },
+                text = { Text("Delete$many") }, leadingIcon = { Icon(Icons.Default.Delete, null) },
+                onClick = { menu = false; onDelete(rows) },
             )
         }
     }
@@ -1863,13 +1882,13 @@ private fun DisplaySettings(s: Settings, update: (f: (Settings) -> Settings) -> 
 
 @Composable
 private fun DataSettings(app: PlyGroundApp, s: Settings, update: (f: (Settings) -> Settings) -> Unit, onClear: (ClearKind) -> Unit) {
-    Header("Exported files")
+    Header("Name and exported files")
     var name by remember { mutableStateOf(s.playerName) }
     OutlinedTextField(
         value = name,
         onValueChange = { v -> name = v.take(30); update { it.copy(playerName = name) } },
-        label = { Text("Your name (on screen and in exported files)") },
-        supportingText = { Text("Shown in .mat files for eXtreme Gammon and GNU Backgammon; the computer is named after its engine and PR, e.g. \"PureTD PR 4\" or \"PureTD PR <1\".") },
+        label = { Text("Your name") },
+        supportingText = { Text("Shown on screen, in summaries, shared pictures and .mat files for eXtreme Gammon and GNU Backgammon. In .mat files the computer is named after its engine and PR, e.g. \"PureTD PR 4\" or \"PureTD PR <1\".") },
         singleLine = true,
         modifier = Modifier.fillMaxWidth(),
     )

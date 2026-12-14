@@ -56,7 +56,7 @@ data class TurnMark(val player: Int, val answer: Boolean = false) {
  * a match the user only watched, else [you] and the imported opponent or the computer ("PureTD PR 4").
  */
 fun matchNames(opponentKey: String?, you: String): Pair<String, String> =
-    opponentKey?.let { Opponent.watchedNames(it) } ?: (you to (opponentKey?.let { Opponent.name(it) } ?: "Computer"))
+    opponentKey?.let { Opponent.watchedNames(it) } ?: (you to (opponentKey?.let { Opponent.displayName(it) } ?: "Computer"))
 
 /** The names where there is no match to take them from (positions, the Deep dive). */
 fun positionNames(you: String): Pair<String, String> = you to "Opponent"

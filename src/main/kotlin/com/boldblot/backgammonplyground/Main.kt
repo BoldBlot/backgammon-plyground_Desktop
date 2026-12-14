@@ -420,9 +420,9 @@ fun AppNav(app: PlyGroundApp, shell: ShellState, gameVm: GameViewModel, newInsta
             QuizScreen(vm, onBack = { nav.popBackStack() }, onOpen = { p -> nav.navigate("positions/item/$p") })
         }
     }
-    // Esc in a game stays in the game: it cancels what is pending there, and the match isn't left by accident.
+    // Esc in a game or a match review stays there: it cancels what is pending, and the match isn't left by accident.
     val entry by nav.currentBackStackEntryAsState()
-    com.boldblot.backgammonplyground.BackHandler(enabled = entry?.destination?.route == "game") {}
+    com.boldblot.backgammonplyground.BackHandler(enabled = entry?.destination?.route.let { it == "game" || it?.startsWith("review/") == true }) {}
     // Every view opened over another one has a button back to it, in the side panel and on the toolbar.
     val route = entry?.destination?.route
     if (route != null && route != START_ROUTE && route != "game") {

@@ -250,6 +250,9 @@ fun FrameWindowScope.AppMenuBar(shell: ShellState, gameVm: GameViewModel, onFull
             CheckboxItem("Match score as away", s.scoreAway) { v -> update { it.copy(scoreAway = v) } }
             CheckboxItem("Crawford and DMP sign", s.crawfordSign) { v -> update { it.copy(crawfordSign = v) } }
             CheckboxItem("Arrows to past positions", s.pastPositions) { v -> update { it.copy(pastPositions = v) } }
+            CheckboxItem("Home boards on the left", cmds.transcription?.mirrored ?: s.mirrorBoard) { v ->
+                cmds.transcription?.setMirrored?.invoke(v) ?: update { it.copy(mirrorBoard = v) }
+            }
             Separator()
             Menu("Theme") {
                 com.boldblot.backgammonplyground.data.AppTheme.entries.forEach { t ->
@@ -294,7 +297,6 @@ fun FrameWindowScope.AppMenuBar(shell: ShellState, gameVm: GameViewModel, onFull
             CmdItem(cmds, Cmd.REVIEW_MARKED, "Review marked")
             CmdItem(cmds, Cmd.PREVIOUS, "Previous decision", KeyShortcut(Key.DirectionLeft))
             CmdItem(cmds, Cmd.NEXT, "Next decision", KeyShortcut(Key.DirectionRight))
-            CmdItem(cmds, Cmd.SUMMARY, "Summary")
             CmdItem(cmds, Cmd.REVIEW_STOPS, "Previous/Next stop at…")
             Item("Match equity table…") {
                 // The view on the board knows the score; without one the table is shown as it is.
@@ -305,16 +307,18 @@ fun FrameWindowScope.AppMenuBar(shell: ShellState, gameVm: GameViewModel, onFull
             Item("Engine speed test…") { shell.speedTestOpen = true }
         }
         Menu("Study", mnemonic = 'S') {
-            Item("Match Library", shortcut = KeyShortcut(Key.One, ctrl = true)) { shell.libraryOpen = true }
-            Item("My positions", shortcut = KeyShortcut(Key.Two, ctrl = true)) { shell.openPositions() }
-            Item("Statistics", shortcut = KeyShortcut(Key.Three, ctrl = true)) { shell.statisticsOpen = true }
-            Separator()
             Item("New errors") { shell.openPositions(PositionsPane.Errors) }
             Item("New Marked") { shell.openPositions(PositionsPane.Marked) }
             Item("Learned") { shell.openPositions(PositionsPane.Learned) }
             Separator()
             Item("Quiz…") { shell.quizSetup = QuizSetup() }
             Item("Quick quiz") { shell.quickQuiz() }
+        }
+        Menu("Windows", mnemonic = 'W') {
+            CmdItem(cmds, Cmd.SUMMARY, "Summary")
+            Item("Match Library", shortcut = KeyShortcut(Key.One, ctrl = true)) { shell.libraryOpen = true }
+            Item("My positions", shortcut = KeyShortcut(Key.Two, ctrl = true)) { shell.openPositions() }
+            Item("Statistics", shortcut = KeyShortcut(Key.Three, ctrl = true)) { shell.statisticsOpen = true }
         }
         Menu("Help", mnemonic = 'H') {
             Item("Manual (boldblot.com)", shortcut = KeyShortcut(Key.F1)) { uri.openUri(MANUAL_URL) }

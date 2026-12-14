@@ -470,6 +470,27 @@ class PositionViewModel(val app: PlyGroundApp) : ViewModel() {
         }
     }
 
+    /** The plays [moves] of the analysis searched as [r] asks, the others kept. */
+    fun evaluateMoves(r: com.boldblot.backgammonplyground.ui.review.ReanalyzeRequest, moves: List<Move>) {
+        val st = _state.value
+        val ch = st.checker ?: return
+        if (st.analyzing || moves.isEmpty()) return
+        _state.update { it.copy(analyzing = true, message = null) }
+        viewModelScope.launch {
+            val result = runCatching {
+                com.boldblot.backgammonplyground.ui.positions.evaluateMoves(app, r.engine, st.board, st.onRoll, st.ctx(), ch, moves, r.checker)
+            }
+            _state.update { s ->
+                // An edit meanwhile has cleared the analysis: the values are for a position that is gone.
+                if (s.checker !== ch) s.copy(analyzing = false)
+                else result.fold(
+                    { a -> s.copy(analyzing = false, checker = a ?: ch, selected = -1, message = if (a == null) "Stopped." else null) },
+                    { e -> s.copy(analyzing = false, message = "Analysis failed: ${e.message}") },
+                )
+            }
+        }
+    }
+
     fun analyze(): Job? {
         val st = _state.value
         if (st.analyzing) return null

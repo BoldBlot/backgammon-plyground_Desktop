@@ -1006,6 +1006,25 @@ fun PositionDetailScreen(
                 }
                 if (!inSet) LabelTags(settings.visible(cur.labels), Modifier.padding(bottom = 4.dp)) { labelling = true }
             }
+            // Plays picked together for Evaluate; Esc drops them.
+            val picked = remember(cur.id) { com.boldblot.backgammonplyground.ui.components.PickedPlays() }
+            com.boldblot.backgammonplyground.BackHandler(enabled = picked.rows.selected.isNotEmpty()) { picked.clear() }
+            fun evaluate(r: ReanalyzeRequest, moves: List<Move>) {
+                val pa = a ?: return
+                val ch = pa.checker ?: return
+                if (analyzing || moves.isEmpty()) return
+                analyzing = true
+                scope.launch {
+                    runCatching {
+                        val new = evaluateMoves(app, r.engine, sp.board, Player.HUMAN, sp.ctx(), ch, moves, r.checker)
+                        if (new == null) com.boldblot.backgammonplyground.showMessage("Stopped.")
+                        else if (setId != null) app.sets.setAnalysis(cur.id, pa.copy(checker = new)) else app.positions.setAnalysis(cur.id, pa.copy(checker = new))
+                    }.onFailure { com.boldblot.backgammonplyground.showMessage("Evaluation failed: ${it.message}") }
+                    analyzing = false
+                    selected = null
+                    refresh++
+                }
+            }
             val analysisTab: @Composable () -> Unit = {
                 when {
                     a?.checker != null -> {
@@ -1013,10 +1032,17 @@ fun PositionDetailScreen(
                         fun indexOf(m: Move) = a.checker.candidates.indexOfFirst { sp.board.applyMove(Player.HUMAN, it.move) == sp.board.applyMove(Player.HUMAN, m) }
                         val mine = cur.answer?.move?.let(::indexOf)
                         val played = cur.played?.move?.let(::indexOf)
+                        val several = picked.moves(a.checker)
+                        com.boldblot.backgammonplyground.ui.components.EvaluateLine(several.size, !analyzing, settings, sp.setup.matchLength > 0) { evaluate(it, several) }
                         CandidateList(
                             board = sp.board, player = Player.HUMAN, analysis = a.checker, factor = factorOf(sp),
                             highlightIndex = played?.takeIf { it >= 0 }, maxRows = 10, selectedIndex = selected, detailed = true,
-                            moverColor = colors.human, opponentColor = colors.cpu, moverRim = colors.humanRim, opponentRim = colors.cpuRim, onSelect = { i, _ -> selected = if (selected == i) null else i },
+                            moverColor = colors.human, opponentColor = colors.cpu, moverRim = colors.humanRim, opponentRim = colors.cpuRim,
+                            onSelect = { i, _ -> picked.click(a.checker, i, selected); selected = if (selected == i) null else i },
+                            marked = picked.indices(a.checker),
+                            onMultiSelect = { i, ctrl, shift, listed -> selected = if (picked.press(a.checker, i, ctrl, shift, listed, selected)) i else null },
+                            onLevel = { i, level -> evaluate(com.boldblot.backgammonplyground.ui.components.levelRequest(settings, sp.setup.matchLength > 0, level), picked.targets(a.checker, i)) },
+                            levels = com.boldblot.backgammonplyground.ui.components.evaluationLevels(sp.setup.matchLength > 0 && settings.analysisEngine.current == com.boldblot.backgammonplyground.core.EngineKind.PURETD),
                             checkIndex = mine?.takeIf { it >= 0 }, playedLabel = "played",
                             onDeepen = { _, c ->
                                 if (c.plies == a.checker.candidates.first().plies) com.boldblot.backgammonplyground.showMessage("That play is already searched to full depth.")
@@ -1439,7 +1465,8 @@ private fun QuizContent(st: QuizState, vm: QuizViewModel) {
     val deciderColors = if (their == TheirView.COLOUR || top) theirColors else own
     fun turn(i: Int) = if (top && i in 0..23) 23 - i else i
     val capture = rememberBoardCapture()
-    val checker = r?.analysis?.checker
+    // The list holds every legal play.
+    val checker = com.boldblot.backgammonplyground.ui.components.rememberAllMoves(vm.app, p.board, Player.HUMAN, p.ctx(), p.dice, r?.analysis?.checker)
     val picked = st.candidate?.let { checker?.candidates?.getOrNull(it) }
     // After an answer: the position after the play picked in the list (or the answer), or the position itself.
     val afterMove = if (r != null && st.view.after) (picked?.move ?: r.move) else null
@@ -1521,7 +1548,7 @@ private fun QuizContent(st: QuizState, vm: QuizViewModel) {
                 Text("  Analyzing…")
                 if (st.slow) TextButton(onClick = vm::stopWaiting) { Text("Stop") }
             }
-            r != null -> QuizResultCard(st, sp, r, vm, capture, readOnly = past != null, colors = deciderColors)
+            r != null -> QuizResultCard(st, sp, r, vm, capture, readOnly = past != null, colors = deciderColors, allMoves = checker)
             // Undo and Done as chips in both orientations, as in a game, centred in the panel.
             p.dice != null -> Box(Modifier.fillMaxWidth().padding(vertical = if (wide) 2.dp else 6.dp), contentAlignment = Alignment.Center) {
                 com.boldblot.backgammonplyground.ui.components.MoveChips(
@@ -1588,6 +1615,8 @@ private fun QuizResultCard(
     st: QuizState, sp: SavedPosition, r: QuizResult, vm: QuizViewModel, capture: BoardCapture, readOnly: Boolean = false,
     /** The colours as the decider sees them (a game quiz may show the opponent's decision in the game's colours). */
     colors: com.boldblot.backgammonplyground.ui.board.BoardColors = boardColorsFor(st.settings),
+    /** The analysis with every legal play in it: what the list and the board's picks go by. */
+    allMoves: com.boldblot.backgammonplyground.core.CheckerAnalysis? = r.analysis.checker,
 ) {
     val p = sp.position
     var filing by remember { mutableStateOf(false) }
@@ -1605,7 +1634,9 @@ private fun QuizResultCard(
         }
     }
     val answerIndex = r.move?.let { m -> r.analysis.checker?.candidates?.indexOfFirst { p.board.applyMove(Player.HUMAN, it.move) == p.board.applyMove(Player.HUMAN, m) }?.takeIf { it >= 0 } }
-    ShareCommands(p, r.analysis, answerIndex, r.cube, capture)
+    ShareCommands(p, r.analysis, answerIndex, r.cube, capture, friend = st.friend)
+    /** The row of [move] in the list. */
+    fun listed(move: Move): Int? = allMoves?.candidates?.indexOfFirst { p.board.applyMove(Player.HUMAN, it.move) == p.board.applyMove(Player.HUMAN, move) }?.takeIf { it >= 0 }
     Card(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             // The verdict, then the actions and Next. The verdict takes what is left after them, so it never squeezes Next.
@@ -1671,7 +1702,7 @@ private fun QuizResultCard(
                     for ((text, list) in groups.entries.sortedByDescending { it.value.size }) {
                         val a = list.first().second
                         val v = runCatching { QuizVerdict.valueOf(list.last().first.verdict) }.getOrDefault(QuizVerdict.NEUTRAL)
-                        val idx = a?.move?.let { m -> r.analysis.checker?.candidates?.indexOfFirst { p.board.applyMove(Player.HUMAN, it.move) == p.board.applyMove(Player.HUMAN, m) }?.takeIf { it >= 0 } }
+                        val idx = a?.move?.let(::listed)
                         androidx.compose.material3.AssistChip(
                             onClick = { idx?.let { vm.selectCandidate(it) } }, enabled = text != null,
                             label = { Text((text ?: "earlier (not recorded)") + " ×${list.size}", style = MaterialTheme.typography.labelMedium, color = if (text != null) verdictColor(v) else MaterialTheme.colorScheme.onSurfaceVariant) },
@@ -1710,7 +1741,7 @@ private fun QuizResultCard(
             }
             // What was played in the game, as a chip: a tap shows that play on the board and in the list.
             if (r.played != null) {
-                val gameIndex = sp.played?.move?.let { m -> r.analysis.checker?.candidates?.indexOfFirst { p.board.applyMove(Player.HUMAN, it.move) == p.board.applyMove(Player.HUMAN, m) }?.takeIf { it >= 0 } }
+                val gameIndex = sp.played?.move?.let(::listed)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("In the game: ", style = MaterialTheme.typography.bodyMedium)
                     androidx.compose.material3.AssistChip(
@@ -1730,8 +1761,8 @@ private fun QuizResultCard(
                     playedError = r.error / r.factor, playedSeverity = r.severity,
                     bestText = com.boldblot.backgammonplyground.core.MoveNotation.format(p.board, Player.HUMAN, checker.candidates.first().move),
                     bestEquity = checker.candidates.first().equity,
-                    onPlayed = { answerIndex?.let { vm.selectCandidate(it) } },
-                    onBest = { vm.selectCandidate(0) },
+                    onPlayed = { listed(playedMove)?.let { vm.selectCandidate(it) } },
+                    onBest = { listed(checker.candidates.first().move)?.let { vm.selectCandidate(it) } },
                 )
             } else if ((r.cubeAnswer ?: r.cube) != null) {
                 com.boldblot.backgammonplyground.ui.components.PlayedBestBar(
@@ -1764,15 +1795,25 @@ private fun QuizResultCard(
             }
             if (asking) ReanalyzeDialog(st.settings, gameNumber = null, onDismiss = { asking = false }, match = p.ctx().matchLength > 0, onStart = { asking = false; vm.reanalyze(it) })
             r.analysis.cube?.let { CubeTable(it, if (p.doubled) DecisionKind.TAKE else null, factorOf(p), p.beavers, colors = colors, rollerHuman = !p.doubled, situation = CubeSituation(p.board, p.ctx())) }
-            r.analysis.checker?.let { c ->
+            allMoves?.let { c ->
+                // Plays picked together for Evaluate; Esc drops them.
+                val picked = remember(sp.id) { com.boldblot.backgammonplyground.ui.components.PickedPlays() }
+                com.boldblot.backgammonplyground.BackHandler(enabled = !readOnly && picked.rows.selected.isNotEmpty()) { picked.clear() }
+                fun evaluate(request: ReanalyzeRequest, moves: List<Move>) = vm.evaluateCandidates(request, moves, c.candidates.filter { it.move in moves })
+                val several = picked.moves(c)
+                if (!readOnly) com.boldblot.backgammonplyground.ui.components.EvaluateLine(several.size, !st.reanalyzing, st.settings, p.ctx().matchLength > 0) { evaluate(it, several) }
                 ReviewViewChips(st.view, true, vm::setView, null, Modifier.fillMaxWidth())
                 CandidateList(
                     board = p.board, player = Player.HUMAN, analysis = c, factor = factorOf(p),
-                    highlightIndex = answerIndex, maxRows = 5, selectedIndex = st.candidate,
+                    highlightIndex = r.move?.let(::listed), maxRows = Int.MAX_VALUE, selectedIndex = st.candidate,
                     detailed = true,
                     moverColor = colors.human, opponentColor = colors.cpu, moverRim = colors.humanRim, opponentRim = colors.cpuRim,
-                    onSelect = { i, _ -> vm.selectCandidate(if (st.candidate == i) null else i) },
-                    onDeepen = { i, _ -> vm.deepenCandidate(i) },
+                    onSelect = { i, _ -> picked.click(c, i, st.candidate); vm.selectCandidate(if (st.candidate == i) null else i) },
+                    onDeepen = { _, candidate -> vm.deepenCandidate(candidate) },
+                    marked = picked.indices(c),
+                    onMultiSelect = if (readOnly) null else { i, ctrl, shift, shownRows -> vm.selectCandidate(if (picked.press(c, i, ctrl, shift, shownRows, st.candidate)) i else null) },
+                    onLevel = if (readOnly) null else { i, level -> evaluate(com.boldblot.backgammonplyground.ui.components.levelRequest(st.settings, p.ctx().matchLength > 0, level), picked.targets(c, i)) },
+                    levels = com.boldblot.backgammonplyground.ui.components.evaluationLevels(p.ctx().matchLength > 0 && st.settings.analysisEngine.current == com.boldblot.backgammonplyground.core.EngineKind.PURETD),
                 )
             }
         }

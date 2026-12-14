@@ -1,5 +1,6 @@
 package com.boldblot.backgammonplyground.ui.review
 
+import androidx.compose.foundation.layout.ColumnScope
 import com.boldblot.backgammonplyground.ui.video.VideoSession
 import com.boldblot.backgammonplyground.data.TranscriptStore
 import com.boldblot.backgammonplyground.core.Transcript
@@ -573,6 +574,45 @@ class ReviewViewModel(
         }
     }
 
+    /** The plays [moves] of the decision shown searched as [r] asks, the others kept, and saved with the game. */
+    fun evaluateMoves(r: ReanalyzeRequest, moves: List<com.boldblot.backgammonplyground.core.Move>) {
+        val s = _state.value
+        val match = s.match ?: return
+        val (index, d) = s.decisions.getOrNull(s.position) ?: return
+        val ch = d.checker ?: return
+        if (reanalysis?.isActive == true || moves.isEmpty()) return
+        val gi = s.gameIndex
+        reanalysis = viewModelScope.launch {
+            _state.update { it.copy(progress = 0 to 1, message = null) }
+            try {
+                val ctx = CubeContext(match.length, d.score, d.crawford, match.jacoby, d.cube, d.player)
+                val new = com.boldblot.backgammonplyground.ui.positions.evaluateMoves(app, r.engine, d.board, d.player, ctx, ch, moves, r.checker)
+                if (new == null) {
+                    _state.update { it.copy(progress = null, message = "Stopped.") }
+                    return@launch
+                }
+                // The error of the play made, by the analysis as it is now (the best may have changed).
+                val played = d.move?.let { m -> d.board.applyMove(d.player, m) }?.let { t -> new.candidates.firstOrNull { d.board.applyMove(d.player, it.move) == t } }
+                val d2 = d.copy(checker = new, error = played?.let { (new.candidates.first().equity - it.equity).coerceAtLeast(0f) } ?: d.error)
+                val (e, g) = _state.value.games[gi]
+                val g2 = g.copy(decisions = g.decisions.toMutableList().also { it[index] = d2 })
+                val e2 = app.repository.saveReanalyzedGame(e, g2, match.length)
+                _state.update { st ->
+                    st.copy(
+                        games = st.games.toMutableList().also { it[gi] = e2 to g2 }, candidate = null, progress = null,
+                        message = "Evaluated ${moves.size} moves: ${r.engine.label} ${r.checker.label()}.",
+                    )
+                }
+            } catch (c: kotlinx.coroutines.CancellationException) {
+                _state.update { it.copy(progress = null, message = "Stopped.") }
+                throw c
+            } catch (t: Throwable) {
+                com.boldblot.backgammonplyground.AppLog.error("Review: evaluating several plays failed", t)
+                _state.update { it.copy(progress = null, message = "Evaluation failed: ${t.message}") }
+            }
+        }
+    }
+
     fun stopReanalysis() { reanalysis?.cancel() }
 
     /** Analyzes the decision shown again (with the Cube chip on, that turn's recorded cube decision) and keeps it with the game. */
@@ -776,8 +816,8 @@ private fun ReviewContent(st: ReviewState, vm: ReviewViewModel, onBack: () -> Un
         DecisionList(st, vm, Modifier.weight(1f))
         HorizontalDivider()
         // The analysis of the decision on the board, under the list, so both can be seen at once.
-        Column(Modifier.weight(1f).desktopVerticalScroll().padding(top = 6.dp)) {
-            st.current?.let { DecisionAnalysis(st, vm, it, Modifier.padding(end = 10.dp)) }
+        Column(Modifier.weight(1f).fillMaxWidth().padding(top = 6.dp)) {
+            st.current?.let { DecisionAnalysis(st, vm, it) }
         }
     }
 }
@@ -787,6 +827,7 @@ private fun ReviewContent(st: ReviewState, vm: ReviewViewModel, onBack: () -> Un
 private fun ReviewCommands(st: ReviewState, vm: ReviewViewModel, capture: BoardCapture, onBack: () -> Unit) {
     var ask by remember { mutableStateOf(false) }
     var summary by remember { mutableStateOf(false) }
+    var summaryRaise by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     val n = st.decisions.size
     val game = st.games.getOrNull(st.gameIndex)?.first?.number
     RegisterCommand(Cmd.ANALYZE_AGAIN, enabled = st.progress == null) { ask = true }
@@ -821,7 +862,7 @@ private fun ReviewCommands(st: ReviewState, vm: ReviewViewModel, capture: BoardC
     RegisterCommand(Cmd.STOP_ANALYSIS, enabled = st.progress != null) { vm.stopReanalysis() }
     RegisterCommand(Cmd.PREVIOUS, enabled = st.position > 0 || st.gameIndex > 0) { vm.previous() }
     RegisterCommand(Cmd.NEXT, enabled = st.position < n - 1 || st.gameIndex < st.games.size - 1) { vm.next() }
-    RegisterCommand(Cmd.SUMMARY) { summary = true }
+    RegisterCommand(Cmd.SUMMARY) { com.boldblot.backgammonplyground.AppLog.i("Review summary opened: match=${st.match?.id}"); summary = true; summaryRaise++ }
     fun saveMat(whole: Boolean) {
         val (name, text) = vm.exportMat(whole) ?: return
         com.boldblot.backgammonplyground.FileDialogs.save("Save .mat file", name)?.let { MatFiles.save(it, text) }
@@ -832,7 +873,7 @@ private fun ReviewCommands(st: ReviewState, vm: ReviewViewModel, capture: BoardC
     val d = st.current
     val m = st.match
     if (d != null && m != null) {
-        ShareCommands(d, m.length, m.jacoby, PositionShare.title(d, m.length, com.boldblot.backgammonplyground.ui.components.LocalScoreAway.current), capture)
+        ShareCommands(d, m.length, m.jacoby, PositionShare.title(d, m.length, com.boldblot.backgammonplyground.ui.components.LocalScoreAway.current), capture, m.cpuLevel)
     }
     st.progress?.let { (done, total) ->
         RegisterStatus("Analyzing… $done / $total decisions", if (total == 0) 0f else done / total.toFloat(), vm::stopReanalysis)
@@ -850,6 +891,7 @@ private fun ReviewCommands(st: ReviewState, vm: ReviewViewModel, capture: BoardC
         vm.app, m.id, gameNumber = game, startWithMatch = false,
         onDismiss = { summary = false },
         onDeleted = { summary = false; onBack() },
+        raise = summaryRaise,
     )
 }
 
@@ -884,6 +926,11 @@ private fun ReviewStopsDialog(s: Settings, onChange: (ReviewStopLevel, ReviewSto
 private fun Filters(st: ReviewState, vm: ReviewViewModel) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(ChipGapH), verticalArrangement = Arrangement.spacedBy(ChipGapV)) {
         if (st.games.size > 1) GamePicker(st, vm)
+        val summary = com.boldblot.backgammonplyground.ui.shell.LocalCommands.current[Cmd.SUMMARY]
+        AssistChip(
+            onClick = { summary?.run() }, enabled = summary?.enabled == true, label = { Text("Summary") },
+            leadingIcon = { Icon(Icons.Default.BarChart, null, Modifier.size(18.dp)) },
+        )
         if (st.hasMarks) FilterChip(
             selected = st.marked, onClick = vm::toggleMarked, label = { Text("Marked") },
             leadingIcon = { Icon(com.boldblot.backgammonplyground.ui.components.BlotIcon, null, Modifier.size(18.dp)) },
@@ -1109,11 +1156,46 @@ private fun DecisionList(st: ReviewState, vm: ReviewViewModel, modifier: Modifie
     }
 }
 
-/** The selected decision's analysis, shown in the side panel under [DecisionList]. */
+/**
+ * The selected decision's analysis, shown in the side panel under [DecisionList]: the Checker / Cube / Evaluate row stays
+ * put, and what is under it scrolls.
+ */
 @Composable
-private fun DecisionAnalysis(st: ReviewState, vm: ReviewViewModel, d: DecisionRecord, modifier: Modifier) {
+private fun ColumnScope.DecisionAnalysis(st: ReviewState, vm: ReviewViewModel, d: DecisionRecord) {
     val colors = boardColorsFor(st.settings)
-    Column(modifier) {
+    // Plays picked together for Evaluate; Esc drops them.
+    val picked = remember(st.gameIndex, st.position) { com.boldblot.backgammonplyground.ui.components.PickedPlays() }
+    val several = d.checker?.takeIf { d.kind == DecisionKind.CHECKER && !st.cubeShown }?.let { picked.moves(it) }.orEmpty().takeIf { it.size >= 2 }
+    com.boldblot.backgammonplyground.BackHandler(enabled = picked.rows.selected.isNotEmpty()) {
+        picked.clear()
+        vm.selectCandidate(null)
+    }
+    // A checker play's Cube chip shows the cube decision of the same turn (no doubles are often left out of the list).
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(ChipGapH), verticalArrangement = Arrangement.spacedBy(ChipGapV)) {
+        if (d.kind == DecisionKind.CHECKER) {
+            FilterChip(selected = !st.cubeShown, onClick = { if (st.cubeShown) vm.toggleCube() }, label = { Text("Checker") })
+            FilterChip(selected = st.cubeShown, onClick = { if (!st.cubeShown) vm.toggleCube() }, label = { Text("Cube") })
+        }
+        var evaluating by remember { mutableStateOf(false) }
+        AssistChip(
+            onClick = { evaluating = true }, enabled = !d.auto && st.progress == null,
+            label = { Text(several?.let { "Evaluate ${it.size} moves" } ?: "Evaluate") },
+            leadingIcon = { Icon(Icons.Default.Calculate, null, Modifier.size(18.dp)) },
+        )
+        if (evaluating) {
+            val cube = st.cubeShown || d.kind != DecisionKind.CHECKER
+            ReanalyzeDialog(
+                st.settings, gameNumber = null, onDismiss = { evaluating = false },
+                title = if (cube) "Evaluate this cube decision" else several?.let { "Evaluate ${it.size} moves" } ?: "Evaluate this move", confirm = "Evaluate",
+                note = if (st.cubeShown && st.turnCube?.record == null) "This cube decision wasn't recorded, so the result is only shown."
+                else if (several != null) "Only the picked moves are searched; the others keep their values. Saved with the game."
+                else "The new evaluation replaces the old one, in the review and in your statistics.",
+                match = (st.match?.length ?: 0) > 0,
+                onStart = { evaluating = false; several?.let { m -> vm.evaluateMoves(it, m) } ?: vm.evaluate(it) },
+            )
+        }
+    }
+    Column(Modifier.weight(1f).fillMaxWidth().desktopVerticalScroll().padding(end = 10.dp)) {
         val notes = buildList {
             if (d.hinted) add("hint used, not counted")
             if (d.auto) add("played by autofinish, not counted")
@@ -1132,29 +1214,6 @@ private fun DecisionAnalysis(st: ReviewState, vm: ReviewViewModel, d: DecisionRe
             Text(notes.joinToString(" · "), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Spacer(Modifier.height(4.dp))
-        // A checker play's Cube chip shows the cube decision of the same turn (no doubles are often left out of the list).
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(ChipGapH), verticalArrangement = Arrangement.spacedBy(ChipGapV)) {
-            if (d.kind == DecisionKind.CHECKER) {
-                FilterChip(selected = !st.cubeShown, onClick = { if (st.cubeShown) vm.toggleCube() }, label = { Text("Checker") })
-                FilterChip(selected = st.cubeShown, onClick = { if (!st.cubeShown) vm.toggleCube() }, label = { Text("Cube") })
-            }
-            var evaluating by remember { mutableStateOf(false) }
-            AssistChip(
-                onClick = { evaluating = true }, enabled = !d.auto && st.progress == null, label = { Text("Evaluate") },
-                leadingIcon = { Icon(Icons.Default.Calculate, null, Modifier.size(18.dp)) },
-            )
-            if (evaluating) {
-                val cube = st.cubeShown || d.kind != DecisionKind.CHECKER
-                ReanalyzeDialog(
-                    st.settings, gameNumber = null, onDismiss = { evaluating = false },
-                    title = if (cube) "Evaluate this cube decision" else "Evaluate this move", confirm = "Evaluate",
-                    note = if (st.cubeShown && st.turnCube?.record == null) "This cube decision wasn't recorded, so the result is only shown."
-                    else "The new evaluation replaces the old one, in the review and in your statistics.",
-                    match = (st.match?.length ?: 0) > 0,
-                    onStart = { evaluating = false; vm.evaluate(it) },
-                )
-            }
-        }
         val tc = st.turnCube
         if (st.cubeShown && tc != null) {
             val played = tc.record?.let { describeAction(it.kind, it.board, it.player, null) }
@@ -1187,7 +1246,12 @@ private fun DecisionAnalysis(st: ReviewState, vm: ReviewViewModel, d: DecisionRe
                 moverRim = if (d.player == Player.HUMAN) colors.humanRim else colors.cpuRim,
                 opponentRim = if (d.player == Player.HUMAN) colors.cpuRim else colors.humanRim,
                 opponentColor = if (d.player == Player.HUMAN) colors.cpu else colors.human,
-                onSelect = { i, _ -> vm.selectCandidate(if (st.candidate == i) null else i) },
+                onSelect = { i, _ -> picked.click(d.checker, i, st.candidate); vm.selectCandidate(if (st.candidate == i) null else i) },
+                marked = picked.indices(d.checker),
+                // The board shows the row clicked last.
+                onMultiSelect = { i, ctrl, shift, listed -> vm.selectCandidate(if (picked.press(d.checker, i, ctrl, shift, listed, st.candidate)) i else null) },
+                onLevel = { i, level -> vm.evaluateMoves(com.boldblot.backgammonplyground.ui.components.levelRequest(st.settings, (st.match?.length ?: 0) > 0, level), picked.targets(d.checker, i)) },
+                levels = com.boldblot.backgammonplyground.ui.components.evaluationLevels((st.match?.length ?: 0) > 0 && st.settings.analysisEngine.current == com.boldblot.backgammonplyground.core.EngineKind.PURETD),
                 playedLabel = if (st.watched != null) "played" else matchNames(st.match?.cpuLevel, st.game?.importedPlayer ?: LocalPlayerName.current).let { if (d.player == Player.HUMAN) it.first else it.second },
             )
             d.cubeEval != null -> CubeTable(d.cubeEval, d.kind, st.factor, d.beavers, colors = colors, rollerHuman = (d.player == Player.HUMAN) != d.kind.isResponse,

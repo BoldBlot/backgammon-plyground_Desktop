@@ -161,6 +161,51 @@ data class CheckerAnalysis(
         )
     }
 
+    /** The order of a list searched to different depths: deeper searches first, then by equity. */
+    private fun ranked(a: Candidate, b: Candidate): Int {
+        val aFirst = Depth.of(a.plies).atLeast(Depth.of(b.plies))
+        val bFirst = Depth.of(b.plies).atLeast(Depth.of(a.plies))
+        return if (aFirst != bFirst) { if (aFirst) -1 else 1 } else b.equity.compareTo(a.equity)
+    }
+
+    /** This analysis with those of [more] it does not hold added at the end, before they are searched again. */
+    fun holding(board: Board, player: Int, more: List<Candidate>): CheckerAnalysis {
+        val have = candidates.mapTo(HashSet()) { board.applyMove(player, it.move) }
+        val new = more.filter { have.add(board.applyMove(player, it.move)) }
+        return if (new.isEmpty()) this else copy(candidates = candidates + new)
+    }
+
+    /**
+     * This analysis with every play of [all] in it: the plays it already holds keep their values, the others join with theirs,
+     * deeper searches first and then by equity. For showing the whole list; the analysis kept stays as it is.
+     */
+    fun listing(board: Board, player: Int, all: List<Candidate>): CheckerAnalysis {
+        val have = candidates.mapTo(HashSet()) { board.applyMove(player, it.move) }
+        val more = all.filter { have.add(board.applyMove(player, it.move)) }
+        if (more.isEmpty()) return this
+        val played = candidates.getOrNull(playedIndex)
+        val list = (candidates + more).sortedWith(::ranked)
+        return copy(candidates = list, playedIndex = if (played == null) -1 else list.indexOf(played))
+    }
+
+    /**
+     * This analysis with [values] (plays of [player] on [board], searched apart at a chosen depth) in place of the same plays,
+     * ordered as a ranking is: deeper searches first, each depth by equity. [playedIndex] follows its play.
+     */
+    fun withValues(board: Board, player: Int, values: List<Candidate>): CheckerAnalysis {
+        fun pos(m: Move) = board.applyMove(player, m)
+        val fresh = values.associateBy { pos(it.move) }
+        val played = candidates.getOrNull(playedIndex)?.let { pos(it.move) }
+        val merged = candidates.map { fresh[pos(it.move)] ?: it }
+        val list = merged.sortedWith(::ranked)
+        return copy(
+            candidates = list,
+            playedIndex = played?.let { p -> list.indexOfFirst { pos(it.move) == p } } ?: playedIndex,
+            bestEquity = list.first().equity,
+            worstEquity = list.minOf { it.equity },
+        )
+    }
+
     /** XG: forced moves and plays with a best/worst spread under 0.001 are obvious. */
     val isDecision: Boolean get() = legalMoves > 1 && bestEquity - worstEquity >= XgRules.OBVIOUS_CHECKER_SPREAD
 }

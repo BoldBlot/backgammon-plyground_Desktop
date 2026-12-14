@@ -49,4 +49,12 @@ class RowSelectionTest {
         assertEquals(setOf(1), s.selected)
         assertEquals(null, s.anchor)
     }
+
+    @Test
+    fun aRowMenuActsOnTheSelectionOnlyWhenItsRowIsInIt() {
+        val s = RowSelection(setOf(2, 3), 2)
+        assertEquals(setOf(2, 3), s.targets(3))
+        assertEquals(setOf(5), s.targets(5))
+        assertEquals(setOf(1), RowSelection<Int>().targets(1))
+    }
 }

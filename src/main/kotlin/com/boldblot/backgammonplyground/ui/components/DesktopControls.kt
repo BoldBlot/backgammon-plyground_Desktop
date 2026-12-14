@@ -156,6 +156,9 @@ data class RowSelection<T>(val selected: Set<T> = emptySet(), val anchor: T? = n
         }
     }
 
+    /** The rows an action from [clicked]'s menu applies to: the selection when it is part of it, else that row alone. */
+    fun targets(clicked: T): Set<T> = if (clicked in selected) selected else setOf(clicked)
+
     /** Selected rows that no longer exist are dropped. */
     fun keepOnly(rows: Collection<T>): RowSelection<T> =
         RowSelection(selected.intersect(rows.toSet()), anchor?.takeIf { it in rows })

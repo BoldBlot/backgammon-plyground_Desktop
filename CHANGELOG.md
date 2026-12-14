@@ -2,6 +2,42 @@
 
 The bracket is the Android version this one was last brought up to date with.
 
+## 0.5.3 (A0.10.16) — 2026-12-14
+
+Linux and Windows. On Windows this follows 0.5.1, so it also brings what 0.5.2 added.
+
+Brought up to date with Android 0.10.14 to 0.10.16 (builds 136 to 138):
+
+- A new **summary**: a Game and a Match side, with tables and charts for winning chances, equity, errors, luck and dice.
+- **Analysis level icons** beside each candidate move and on shared pictures, and XG icons for imported XG Roller
+  analyses.
+- **Your name** replaces "You" in summaries, shared pictures and chart legends; the computer is named by engine and
+  level (for example PureTD Advanced). Shared pictures of game decisions name the engine and depth. .mat files are as
+  before.
+
+Not taken: what concerns turning a phone and portrait layout.
+
+Desktop's own:
+
+- Ctrl- or Shift-click several moves in the candidate list, then **Evaluate N moves** searches only those; or
+  right-click and pick a level (review, Analyze Position, My positions and the quiz).
+- The quiz lists **every legal move**; those the saved analysis doesn't keep are searched at 1-ply for the list.
+- The **summary opens in its own window**, with the board usable beside it, also at the end of a game. After a game the
+  board shows **Next game** (or New match), so closing the summary leaves you the way on.
+- A **Windows** menu (Summary, Match Library, My positions, Statistics) and a **Summary** button in review.
+- In the Match Library, the right-click menu of a selected row acts on the whole selection (delete, favourite,
+  statistics).
+- Opening the Match Library, My positions or Statistics again brings that window to the front; **Esc** closes it.
+- Esc no longer leaves a match review. In review the Checker, Cube and Evaluate buttons stay put while the analysis
+  scrolls.
+- Summary charts and wide tables scroll with the mouse.
+- Pictures copied or saved on Linux have their text again (title, moves and equities could be missing).
+- Video (File → Transcribe video): a seek bar to click or drag to any point of the current file; a button turns the
+  picture 90° at a time; the mouse wheel or a zoom bar (1× to 8×) zooms in, a drag moves the zoomed picture and a
+  double-click shows the whole frame again. Rotation and zoom are remembered for each video.
+- "Home boards on the left" is in the View menu instead of the transcription panel; outside a transcription it turns
+  the board for the whole app.
+
 ## 0.5.2 (A0.10.13) — 2026-12-13
 
 Linux only for now; Windows stays at 0.5.1.

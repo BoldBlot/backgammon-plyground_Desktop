@@ -39,9 +39,26 @@ class ShellState(val app: PlyGroundApp) {
     /** Brings the main window forward (a view was opened from another window). */
     fun bringMainForward() = raiseMain()
 
-    var libraryOpen by mutableStateOf(false)
-    var positionsOpen by mutableStateOf(false)
-    var statisticsOpen by mutableStateOf(false)
+    /** A separate window. Every "open" counts, so one that is already open comes to the front. */
+    class WindowFlag {
+        var open by mutableStateOf(false)
+            private set
+        var requests by androidx.compose.runtime.mutableIntStateOf(0)
+            private set
+
+        operator fun getValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>) = open
+        operator fun setValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>, value: Boolean) {
+            open = value
+            if (value) requests++
+        }
+    }
+
+    val libraryWindow = WindowFlag()
+    val positionsWindow = WindowFlag()
+    val statisticsWindow = WindowFlag()
+    var libraryOpen by libraryWindow
+    var positionsOpen by positionsWindow
+    var statisticsOpen by statisticsWindow
     /** The Statistics window opens on the quiz statistics (the quiz menu's chart icon). */
     var statisticsQuiz by mutableStateOf(false)
     var aboutOpen by mutableStateOf(false)

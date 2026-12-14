@@ -1,5 +1,16 @@
 package com.boldblot.backgammonplyground.ui.game
 
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import com.boldblot.backgammonplyground.ui.review.SummaryViewKind
+import com.boldblot.backgammonplyground.ui.review.SummarySheet
+import com.boldblot.backgammonplyground.ui.review.SummaryActions
+import com.boldblot.backgammonplyground.ui.board.BoardColors
+import com.boldblot.backgammonplyground.core.SummaryAnalytics
+import com.boldblot.backgammonplyground.core.MatchAnalytics
+import com.boldblot.backgammonplyground.core.GameRecordInput
+import com.boldblot.backgammonplyground.AppLog
+import androidx.compose.runtime.saveable.rememberSaveable
 import com.boldblot.backgammonplyground.ui.components.ChipGapH
 import com.boldblot.backgammonplyground.ui.components.ChipGapV
 import com.boldblot.backgammonplyground.ui.review.ShareCommands
@@ -81,9 +92,6 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -94,7 +102,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -114,24 +121,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.boldblot.backgammonplyground.core.Board
 import com.boldblot.backgammonplyground.core.CubeState
 import com.boldblot.backgammonplyground.core.DecisionKind
 import com.boldblot.backgammonplyground.core.Feedback
 import com.boldblot.backgammonplyground.core.GameState
-import com.boldblot.backgammonplyground.core.GameSummary
 import com.boldblot.backgammonplyground.core.MatchState
 import com.boldblot.backgammonplyground.core.MoveNotation
-import com.boldblot.backgammonplyground.core.PerformanceTotals
 import com.boldblot.backgammonplyground.core.Phase
 import com.boldblot.backgammonplyground.core.Scoring
 import com.boldblot.backgammonplyground.core.Player
 import com.boldblot.backgammonplyground.core.Severity
 import com.boldblot.backgammonplyground.core.WinType
 import com.boldblot.backgammonplyground.core.XgRules
-import com.boldblot.backgammonplyground.data.GameEntity
 import com.boldblot.backgammonplyground.data.MeterMode
 import com.boldblot.backgammonplyground.data.TrainingMode
 import com.boldblot.backgammonplyground.ui.board.ArrowColors
@@ -151,8 +153,6 @@ import com.boldblot.backgammonplyground.ui.components.errText
 import com.boldblot.backgammonplyground.ui.components.fmt
 import com.boldblot.backgammonplyground.ui.components.pct
 import com.boldblot.backgammonplyground.ui.components.scrollIndicator
-import com.boldblot.backgammonplyground.ui.review.GameStepper
-import com.boldblot.backgammonplyground.ui.review.SavedGameRows
 import com.boldblot.backgammonplyground.ui.review.SavedSummaryDialog
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -178,8 +178,9 @@ fun GameScreen(
     var chooseResign by remember { mutableStateOf(false) }
     // A money session just ended with its mistakes held back ("after the match" training): its summary.
     var endedSession by remember { mutableStateOf<Long?>(null) }
-    // Bumped to open the end-of-game summary again.
-    var summaryKey by remember { mutableIntStateOf(0) }
+    // The end-of-game summary's window: closed by the user, the board keeps the way on; bumped to bring it to the front.
+    var summaryClosed by rememberSaveable(st.gameOver?.matchId, st.gameOver?.gameNumber) { mutableStateOf(false) }
+    var summaryRaise by remember { mutableIntStateOf(0) }
     fun endSession(id: Long, finishedGames: Boolean, end: () -> Unit) {
         end()
         if (finishedGames && st.settings.trainingMode == TrainingMode.AFTER_GAME) endedSession = id else onBack()
@@ -193,9 +194,15 @@ fun GameScreen(
         }
         if (st.autoFinishing) AutoFinishOverlay(vm::stopAutoFinishAndPlay)
         st.diceRequest?.let { r -> ManualDicePicker(r, m?.opponentLabel ?: "Computer", vm::answerDice, Modifier.align(Alignment.Center)) }
-        // Under the end-of-game summary: if its dialog window is ever lost, this brings it back.
-        if (st.gameOver != null) {
-            Button(onClick = { summaryKey++ }, Modifier.align(Alignment.Center)) { Text("Show game summary") }
+        // The game is over: the way on is on the board, whether the summary's window is open, behind it or closed.
+        st.gameOver?.let { info ->
+            GameOverPrompt(
+                info, m?.opponentLabel ?: "Computer",
+                onNext = if (info.matchOver) { { vm.endSession(); onBack() } } else vm::nextGame,
+                onEndSession = if (info.isMoney && !info.matchOver) { { endSession(info.matchId, true, vm::endSession) } } else null,
+                onSummary = { summaryClosed = false; summaryRaise++ },
+                Modifier.align(Alignment.Center),
+            )
         }
     }
 
@@ -234,10 +241,13 @@ fun GameScreen(
         )
     }
 
-    st.gameOver?.let { info ->
-        key(summaryKey) { GameOverDialog(info, m?.opponentLabel ?: "Computer", st.inStats, st.settings.gameSummary, st.analysisLeft, st.analysisEta, vm, onReview, onReviewMistakes, onReviewMarked, onBack, onQuiz) {
+    st.gameOver?.takeIf { !summaryClosed }?.let { info ->
+        GameOverDialog(
+            info, m?.opponentLabel ?: "Computer", st.inStats, st.settings.gameSummary, st.analysisLeft, st.analysisEta, vm,
+            onReview, onReviewMistakes, onReviewMarked, onBack, onQuiz, raise = summaryRaise, onClose = { summaryClosed = true },
+        ) {
             endSession(info.matchId, true, vm::endSession)
-        } }
+        }
     }
     endedSession?.let { id ->
         SavedSummaryDialog(
@@ -414,7 +424,8 @@ private fun GameContent(
     // Esc cancels a pending double.
     com.boldblot.backgammonplyground.BackHandler(enabled = askState.value != null) { askState.value = null }
     var summary by remember { mutableStateOf(false) }
-    if (summary) SavedSummaryDialog(vm.app, m.id, gameNumber = null, startWithMatch = false, onDismiss = { summary = false })
+    var summaryRaise by remember { mutableIntStateOf(0) }
+    if (summary) SavedSummaryDialog(vm.app, m.id, gameNumber = null, startWithMatch = false, onDismiss = { summary = false }, raise = summaryRaise)
     val g = m.game
     val humanTurn = g.turn == Player.HUMAN
     val humanActs = st.viewing == null && !st.busy && st.feedback == null && !st.autoFinishing && (humanTurn || g.phase == Phase.DOUBLED)
@@ -436,7 +447,7 @@ private fun GameContent(
             else -> false
         }
     }
-    GameCommands(st, m, vm, preRoll, moving, ::double, onAbandon, onResign, onSummary = { summary = true }, onReview, onReviewMistakes, onReviewMarked)
+    GameCommands(st, m, vm, preRoll, moving, ::double, onAbandon, onResign, onSummary = { summary = true; summaryRaise++ }, onReview, onReviewMistakes, onReviewMarked)
     GameShareCommands(st, m, capture)
     val shell = com.boldblot.backgammonplyground.ui.shell.LocalShell.current
     RegisterCommand(Cmd.MET_TABLE) {
@@ -1385,21 +1396,9 @@ private fun TryAgainCard(fb: Feedback, vm: GameViewModel) {
     }
 }
 
-/**
- * End-of-game summary: result, score and both players' PR (with XG's rating), errors and
- * blunders, luck (with gnubg's luck rating), for this game or for the whole match / session
- * so far (a switch at the top; the match is shown first once it is over). The body scrolls,
- * so nothing is cut off in landscape or with a large font; the buttons always stay visible.
- */
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-@Composable
-private fun GameOverDialog(
-    info: GameOverInfo, opponent: String, inStats: Boolean, gameSummary: Boolean, analysisLeft: Int, analysisEta: Long?, vm: GameViewModel, onReview: (Long) -> Unit,
-    onReviewMistakes: (matchId: Long, gameNumber: Int) -> Unit, onReviewMarked: (matchId: Long, gameNumber: Int) -> Unit,
-    onBack: () -> Unit, onQuiz: ((Long) -> Unit)?, onEndSession: () -> Unit,
-) {
+/** How the game ended, in a line, and the points and score under it. */
+private fun gameOverText(info: GameOverInfo, opponent: String): Pair<String, String> {
     val won = info.result.winner == Player.HUMAN
-    val you = LocalPlayerName.current
     val kind = when (info.result.type) {
         WinType.SINGLE -> if (info.result.byPass) "by a pass" else "a single game"
         WinType.GAMMON -> "a gammon"
@@ -1410,217 +1409,250 @@ private fun GameOverDialog(
         won -> "You win $kind"
         else -> "$opponent wins $kind"
     }
-    val report = info.match?.takeIf { it.games > 1 }
-    val matchName = if (info.isMoney) "Session" else "Match"
-    var showMatch by remember(info) { mutableStateOf(info.matchOver && report != null) }
-    // The match's saved games, for stepping through their summaries; this game is shown from [info].
-    var saved by remember(info) { mutableStateOf<List<Pair<GameEntity, GameSummary>>>(emptyList()) }
-    LaunchedEffect(info) { if (report != null) saved = vm.app.repository.gameSummaries(info.matchId) }
-    var shown by remember(info) { mutableStateOf(info.gameNumber) }
-    // At the end of a match with the summary after each game turned off: a box to turn it back on.
-    val offerSummary = remember(info) { info.matchOver && !gameSummary }
-    Dialog(onDismissRequest = {}, properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false, usePlatformDefaultWidth = false)) {
-        Surface(
-            shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            modifier = Modifier.padding(12.dp).widthIn(max = 640.dp).fillMaxWidth(),
-        ) {
-            Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 4.dp)) {
-                val scroll = rememberScrollState()
-                Column(
-                    Modifier.weight(1f, fill = false)
-                        .desktopVerticalScroll(scroll)
-                        .padding(end = 6.dp),
-                ) {
-                    Text(title, style = MaterialTheme.typography.titleLarge)
-                    Text(
-                        (if (info.matchOver) "Last game: ${if (won) you else opponent}" else if (won) you else opponent) +
-                            " +${info.result.points} point${if (info.result.points > 1) "s" else ""}" +
-                            (if (info.result.resigned) "  (${if (won) opponent else you} resigned)" else "") +
-                            " · " + (if (info.isMoney) "session" else "score") + ": $you ${info.score[0]}, $opponent ${info.score[1]}",
-                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 2.dp),
-                    )
-                    if (report != null) {
-                        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                            SegmentedButton(
-                                selected = !showMatch, onClick = { showMatch = false },
-                                shape = SegmentedButtonDefaults.itemShape(0, 2),
-                            ) { Text("Game $shown", maxLines = 1) }
-                            SegmentedButton(
-                                selected = showMatch, onClick = { showMatch = true },
-                                shape = SegmentedButtonDefaults.itemShape(1, 2),
-                            ) { Text("$matchName (${report.games} games)", maxLines = 1) }
-                        }
-                    }
-                    val index = saved.indexOfFirst { it.first.number == shown }
-                    if (report != null && !showMatch && saved.size > 1 && index >= 0) {
-                        GameStepper(shown, index, saved.size) { shown = saved[it].first.number }
-                    }
-                    if (analysisLeft > 0) {
-                        Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = com.boldblot.backgammonplyground.ui.components.BackgroundSpinner)
-                            Spacer(Modifier.width(8.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    "Analyzing: $analysisLeft decision${if (analysisLeft > 1) "s" else ""} left" +
-                                        (analysisEta?.let { " · about ${durationText(it)}" } ?: ""),
-                                    style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
-                                )
-                                Text(
-                                    if (info.matchOver) "PR and mistakes fill in as it goes." else "You can play on; PR and mistakes fill in as it goes.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                )
-                            }
-                            TextButton(onClick = { vm.stopAnalysis(info.matchId) }) { Text("Stop") }
-                        }
-                    }
-                    if (info.notAnalyzed > 0 && analysisLeft == 0) {
-                        Text(
-                            "${info.notAnalyzed} decision${if (info.notAnalyzed > 1) "s" else ""} not analyzed: PR and mistakes count only " +
-                                "the analyzed ones. Analyze again in the review finishes them.",
-                            style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp),
-                        )
-                    }
-                    if (info.offerAnalysis && analysisLeft == 0) {
-                        Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                "Played without analysis (Preferences → Training).",
-                                style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f),
-                            )
-                            OutlinedButton(onClick = { vm.analyzeMatchNow(info.matchId) }) { Text("Analyze now") }
-                        }
-                    }
-                    // The automatic New errors methods: what of this match went to My positions.
-                    val filed by produceState<String?>(null, info, analysisLeft) {
-                        value = com.boldblot.backgammonplyground.ui.positions.filedText(vm.app, info.matchId, info.matchOver)
-                    }
-                    filed?.let { Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp)) }
-                    if (info.afterMatch && analysisLeft == 0 && !info.offerAnalysis) {
-                        Text(
-                            when (info.mistakes) {
-                                0 -> "No errors or blunders this match. Well played!"
-                                1 -> "You made 1 error or blunder this match."
-                                else -> "You made ${info.mistakes} errors and blunders this match."
-                            },
-                            style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp),
-                        )
-                    }
-                    HorizontalDivider(Modifier.padding(vertical = 6.dp))
-                    if (report != null && showMatch) {
-                        SummaryRow(
-                            if (info.matchLength > 0) "${info.matchLength}-point match" else "Unlimited session",
-                            you, opponent, header = true,
-                        )
-                        SummaryRow("Games won", report.gamesWon[0].toString(), report.gamesWon[1].toString(), strong = true)
-                        PerformanceRows(report.human, report.cpu, report.luckAdjusted, money = info.matchLength == 0)
-                    } else if (shown != info.gameNumber && index >= 0) {
-                        SavedGameRows(saved[index].first, saved[index].second, money = info.matchLength == 0, names = you to opponent)
-                    } else {
-                        SummaryRow(if (report != null) "Game ${info.gameNumber}" else "This game", you, opponent, header = true)
-                        PerformanceRows(info.gamePerformance, info.cpuPerformance, info.luckAdjusted, money = info.matchLength == 0)
-                    }
-                    val before = info.match?.eloBefore
-                    val after = info.match?.eloAfter
-                    if (info.matchOver && before != null && after != null) {
-                        val change = after - before
-                        Text(
-                            "Your FIBS rating: ${fmt(before, 1)} → ${fmt(after, 1)} (${if (change >= 0) "+" else "−"}${fmt(kotlin.math.abs(change), 1)})",
-                            style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(top = 6.dp),
-                        )
-                    }
-                    if (!inStats) {
-                        Text(
-                            "This ${if (info.isMoney) "session" else "match"} is not counted in your statistics.",
-                            style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp),
-                        )
-                    }
-                    Text(
-                        "Luck: each player's rolls compared with the average roll in the same position, so both " +
-                            "players can be lucky; the net luck shows who was luckier.",
-                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 6.dp, bottom = 4.dp),
-                    )
-                    if (!info.matchOver) {
-                        Row(
-                            Modifier.fillMaxWidth().toggleable(!gameSummary, role = Role.Checkbox) { vm.setGameSummary(!it) },
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Checkbox(checked = !gameSummary, onCheckedChange = null)
-                            Text(
-                                "Don't show this after each game (Preferences → After each game)",
-                                style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 8.dp),
-                            )
-                        }
-                    } else if (offerSummary) {
-                        Row(
-                            Modifier.fillMaxWidth().toggleable(gameSummary, role = Role.Checkbox) { vm.setGameSummary(it) },
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Checkbox(checked = gameSummary, onCheckedChange = null)
-                            Text(
-                                "Show the summary after each game",
-                                style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 8.dp),
-                            )
-                        }
-                    }
-                }
-                var deleting by remember { mutableStateOf(false) }
-                if (deleting) DeleteMatchDialog(
-                    vm.app, info.matchId, onDismiss = { deleting = false },
-                    onConfirm = { errors -> deleting = false; vm.deleteMatch(info.matchId, errors) { onBack() } },
-                ) {}
-                androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalArrangement = Arrangement.End) {
-                    // The match's summary can delete it (history, statistics, Match Library; its errors too).
-                    if (info.matchOver) TextButton(onClick = { deleting = true }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
-                    if (info.afterMatch && (info.mistakes > 0 || analysisLeft > 0)) {
-                        TextButton(onClick = { onReviewMistakes(info.matchId, info.reviewGame) }, enabled = analysisLeft == 0) { Text("Review my mistakes") }
-                    } else {
-                        TextButton(onClick = { onReview(info.matchId) }) { Text("Review") }
-                    }
-                    if (info.marked > 0) TextButton(onClick = { onReviewMarked(info.matchId, info.markedGame) }) { Text("Review marked") }
-                    if (info.matchOver && onQuiz != null) TextButton(onClick = { onQuiz(info.matchId) }, enabled = analysisLeft == 0) { Text("Quiz this match") }
-                    if (info.isMoney && !info.matchOver) {
-                        TextButton(onClick = onEndSession) { Text("End session") }
-                    }
-                    if (info.matchOver) {
-                        TextButton(onClick = { vm.endSession(); onBack() }) { Text("Done") }
-                    } else {
-                        TextButton(onClick = vm::nextGame) { Text("Next game") }
-                    }
-                }
+    val subtitle = (if (info.matchOver) "Last game: ${if (won) "you" else opponent}" else if (won) "You" else opponent) +
+        " +${info.result.points} point${if (info.result.points > 1) "s" else ""}" +
+        (if (info.result.resigned) "  (${if (won) opponent else "you"} resigned)" else "") +
+        " · " + (if (info.isMoney) "session" else "score") + ": you ${info.score[0]}, $opponent ${info.score[1]}"
+    return title to subtitle
+}
+
+/** Over the board after a game: the result and the way on, with the summary a click away. */
+@Composable
+private fun GameOverPrompt(
+    info: GameOverInfo, opponent: String, onNext: () -> Unit, onEndSession: (() -> Unit)?, onSummary: () -> Unit, modifier: Modifier,
+) {
+    val (title, subtitle) = gameOverText(info, opponent)
+    Card(modifier) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text(subtitle, style = MaterialTheme.typography.bodyMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onSummary) { Text("Show summary") }
+                if (onEndSession != null) OutlinedButton(onClick = onEndSession) { Text("End session") }
+                Button(onClick = onNext) { Text(if (info.matchOver) "New match" else "Next game") }
             }
         }
     }
 }
 
-/** PR, rating, luck and error counts of both players. */
+/**
+ * End-of-game summary: result, score and both players' PR (with XG's rating), errors and
+ * blunders, luck (with gnubg's luck rating), for this game or for the whole match / session
+ * so far (a switch at the top; the match is shown first once it is over). The body scrolls,
+ * so nothing is cut off in landscape or with a large font; the buttons always stay visible.
+ */
 @Composable
-internal fun PerformanceRows(you: PerformanceTotals, cpu: PerformanceTotals, luckAdjusted: Double?, money: Boolean) {
-    SummaryRow("PR", you.pr?.let { fmt(it) } ?: "–", cpu.pr?.let { fmt(it) } ?: "–", strong = true)
-    SummaryRow("Rating", you.pr?.let { XgRules.ratingName(it) } ?: "–", cpu.pr?.let { XgRules.ratingName(it) } ?: "–")
-    SummaryRow("Luck", eq(you.luck), eq(cpu.luck), strong = true)
-    SummaryRow("Luck rating", XgRules.luckRating(you.luck, you.rolls) ?: "–", XgRules.luckRating(cpu.luck, cpu.rolls) ?: "–")
-    // the difference, shown on the side of the luckier player
-    val net = you.luck - cpu.luck
-    val even = kotlin.math.abs(net) < 0.0005
-    SummaryRow(
-        "Net luck (luckier side)",
-        if (even) "even" else if (net > 0) eq(net) else "",
-        if (even) "even" else if (net < 0) eq(-net) else "",
-        strong = true,
-    )
-    // What each side won less the net luck of the dice; a dash when the game kept no luck.
-    SummaryRow(
-        if (money) "Luck-adjusted result" else "Luck-adjusted (MWC)",
-        luckAdjusted?.let { luckAdjustedText(it, money) } ?: "–", luckAdjusted?.let { luckAdjustedText(-it, money) } ?: "–", strong = true,
-    )
-    SummaryRow("Checker errors / blunders", "${you.checkerErrors} / ${you.checkerBlunders}", "${cpu.checkerErrors} / ${cpu.checkerBlunders}")
-    SummaryRow(
-        "Cube errors / blunders",
-        "${you.doubleErrors + you.takeErrors} / ${you.doubleBlunders + you.takeBlunders}",
-        "${cpu.doubleErrors + cpu.takeErrors} / ${cpu.doubleBlunders + cpu.takeBlunders}",
-    )
+private fun GameOverDialog(
+    info: GameOverInfo, opponent: String, inStats: Boolean, gameSummary: Boolean, analysisLeft: Int, analysisEta: Long?, vm: GameViewModel, onReview: (Long) -> Unit,
+    onReviewMistakes: (matchId: Long, gameNumber: Int) -> Unit, onReviewMarked: (matchId: Long, gameNumber: Int) -> Unit,
+    onBack: () -> Unit, onQuiz: ((Long) -> Unit)?, raise: Int, onClose: () -> Unit, onEndSession: () -> Unit,
+) {
+    val (title, subtitle) = gameOverText(info, opponent)
+    val shell = com.boldblot.backgammonplyground.ui.shell.LocalShell.current
+
+    val uiState by vm.state.collectAsState()
+    val colors: BoardColors = boardColorsFor(uiState.settings)
+    val railRight = uiState.settings.railRight
+
+    var analytics by remember(info.matchId, info.gameNumber) { mutableStateOf<MatchAnalytics?>(null) }
+    var eloPair by remember(info.matchId, info.gameNumber) { mutableStateOf<Pair<Double?, Double?>>(info.match?.eloBefore to info.match?.eloAfter) }
+    LaunchedEffect(info, analysisLeft) {
+        val t0 = System.currentTimeMillis()
+        runCatching {
+            withContext(Dispatchers.IO) {
+                val m = vm.app.repository.match(info.matchId)
+                val sums = vm.app.repository.gameSummaries(info.matchId)
+                val states = vm.app.repository.games(info.matchId).associate { it.first.number to it.second }
+                val inputs = sums.map { (e, s) -> GameRecordInput(e.number, listOf(e.scoreBeforeHuman, e.scoreBeforeCpu), s, states[e.number]) }
+                val a = if (inputs.isNotEmpty()) {
+                    withContext(Dispatchers.Default) {
+                        SummaryAnalytics.analyzeMatch(
+                            info.matchLength,
+                            inputs,
+                            info.match?.eloBefore ?: m?.eloBefore,
+                            info.match?.eloAfter ?: m?.eloAfter,
+                        )
+                    }
+                } else null
+                Triple(a, info.match?.eloBefore ?: m?.eloBefore, info.match?.eloAfter ?: m?.eloAfter)
+            }
+        }.onSuccess { (a, b, e) ->
+            analytics = a
+            eloPair = b to e
+            AppLog.i("Game over summary ready: match=${info.matchId}, game=${info.gameNumber}, games=${a?.games?.size ?: 0}, computed in ${System.currentTimeMillis() - t0} ms")
+        }.onFailure { err ->
+            AppLog.error("Game over summary load failed for match ${info.matchId}", err)
+        }
+    }
+
+    // At the end of a match with the summary after each game turned off: a box to turn it back on.
+    val offerSummary = remember(info) { info.matchOver && !gameSummary }
+    var deleting by rememberSaveable { mutableStateOf(false) }
+    var savedMode by rememberSaveable(info.matchId, info.gameNumber, info.matchOver) { mutableIntStateOf(-1) }
+    var savedGame by rememberSaveable(info.matchId, info.gameNumber) { mutableIntStateOf(-1) }
+    var savedViewOrdinal by rememberSaveable(info.matchId, info.gameNumber) { mutableIntStateOf(SummaryViewKind.SUMMARY.ordinal) }
+
+    com.boldblot.backgammonplyground.ui.shell.SummaryWindow(onClose = onClose, raise = raise) {
+        if (deleting) {
+            DeleteMatchDialog(
+                vm.app, info.matchId, onDismiss = { deleting = false },
+                onConfirm = { errors -> deleting = false; vm.deleteMatch(info.matchId, errors) { onBack() } },
+            ) {}
+        }
+
+        val a = analytics
+        if (a == null || a.games.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+            return@SummaryWindow
+        }
+
+        val allowMatchSwitch = a.games.size > 1 || info.matchOver
+        val startWithMatch = info.matchOver && a.games.size > 1
+        val effectiveStartWithMatch = if (savedMode == -1) startWithMatch else (savedMode == 1 && allowMatchSwitch)
+        val effectiveGameNumber = savedGame.takeIf { n -> a.games.any { it.gameNumber == n } } ?: info.gameNumber
+        val effectiveView = SummaryViewKind.entries.getOrElse(savedViewOrdinal) { SummaryViewKind.SUMMARY }
+        val youLabel = uiState.settings.chosenName ?: "You"
+        val cpuLabel = opponent
+        val winnerName = info.matchWinner?.let { if (it == Player.HUMAN) youLabel else cpuLabel }
+        val reviewIsMistakes = info.afterMatch && (info.mistakes > 0 || analysisLeft > 0)
+        val actions = SummaryActions(
+            primaryLabel = if (info.matchOver) "Done" else "Next game",
+            // What leads on happens on the main board, which comes forward.
+            onPrimary = if (info.matchOver) { { shell.bringMainForward(); vm.endSession(); onBack() } } else { { shell.bringMainForward(); vm.nextGame() } },
+            reviewLabel = if (reviewIsMistakes) "Review my mistakes" else "Review",
+            reviewEnabled = !reviewIsMistakes || analysisLeft == 0,
+            onReview = if (reviewIsMistakes) {
+                { shell.bringMainForward(); onReviewMistakes(info.matchId, info.reviewGame) }
+            } else {
+                { shell.bringMainForward(); onReview(info.matchId) }
+            },
+            reviewMarkedEnabled = info.marked > 0,
+            onReviewMarked = if (info.marked > 0) { { shell.bringMainForward(); onReviewMarked(info.matchId, info.markedGame) } } else null,
+            onEndSession = if (info.isMoney && !info.matchOver) onEndSession else null,
+            quizEnabled = analysisLeft == 0,
+            onQuiz = if (info.matchOver && onQuiz != null) { { shell.bringMainForward(); onQuiz(info.matchId) } } else null,
+            onDelete = if (info.matchOver) { { deleting = true } } else null,
+        )
+
+        SummarySheet(
+            match = a,
+            games = a.games,
+            initialGameNumber = effectiveGameNumber,
+            startWithMatch = effectiveStartWithMatch,
+            allowMatchSwitch = allowMatchSwitch,
+            matchLength = info.matchLength,
+            colors = colors,
+            youLabel = youLabel,
+            cpuLabel = cpuLabel,
+            winnerName = winnerName,
+            railRight = railRight,
+            actions = actions,
+            initialView = effectiveView,
+            onModeChange = { savedMode = if (it) 1 else 0 },
+            onGameChange = { savedGame = it },
+            onViewChange = { savedViewOrdinal = it.ordinal },
+            summaryBanners = {
+                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (analysisLeft > 0) {
+                    Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = com.boldblot.backgammonplyground.ui.components.BackgroundSpinner)
+                        Spacer(Modifier.width(8.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "Analyzing: $analysisLeft decision${if (analysisLeft > 1) "s" else ""} left" +
+                                    (analysisEta?.let { " · about ${durationText(it)}" } ?: ""),
+                                style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                if (info.matchOver) "PR and mistakes fill in as it goes." else "You can play on; PR and mistakes fill in as it goes.",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                        TextButton(onClick = { vm.stopAnalysis(info.matchId) }) { Text("Stop") }
+                    }
+                }
+                if (info.notAnalyzed > 0 && analysisLeft == 0) {
+                    Text(
+                        "${info.notAnalyzed} decision${if (info.notAnalyzed > 1) "s" else ""} not analyzed: PR and mistakes count only " +
+                            "the analyzed ones. Analyze again in the review finishes them.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                if (info.offerAnalysis && analysisLeft == 0) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "Played without analysis (Preferences → Training).",
+                            style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f),
+                        )
+                        OutlinedButton(onClick = { vm.analyzeMatchNow(info.matchId) }) { Text("Analyze now") }
+                    }
+                }
+                // The automatic New errors methods: what of this match went to My positions.
+                val filed by produceState<String?>(null, info, analysisLeft) {
+                    value = com.boldblot.backgammonplyground.ui.positions.filedText(vm.app, info.matchId, info.matchOver)
+                }
+                filed?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                if (info.afterMatch && analysisLeft == 0 && !info.offerAnalysis) {
+                    Text(
+                        when (info.mistakes) {
+                            0 -> "No errors or blunders this match. Well played!"
+                            1 -> "You made 1 error or blunder this match."
+                            else -> "You made ${info.mistakes} errors and blunders this match."
+                        },
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                }
+                val before = eloPair.first
+                val after = eloPair.second
+                if (info.matchOver && before != null && after != null) {
+                    val change = after - before
+                    Text(
+                        "Your FIBS rating: ${fmt(before, 1)} → ${fmt(after, 1)} (${if (change >= 0) "+" else "−"}${fmt(kotlin.math.abs(change), 1)})",
+                        style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                if (!inStats) {
+                    Text(
+                        "This ${if (info.isMoney) "session" else "match"} is not counted in your statistics.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            },
+            summaryFooter = {
+                Text(
+                    "Luck: each player's rolls compared with the average roll in the same position, so both " +
+                        "players can be lucky; the net luck shows who was luckier.",
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (!info.matchOver) {
+                    Row(
+                        Modifier.fillMaxWidth().toggleable(!gameSummary, role = Role.Checkbox) { vm.setGameSummary(!it) },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(checked = !gameSummary, onCheckedChange = null)
+                        Text(
+                            "Don't show this after each game (Preferences → After each game)",
+                            style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 8.dp),
+                        )
+                    }
+                } else if (offerSummary) {
+                    Row(
+                        Modifier.fillMaxWidth().toggleable(gameSummary, role = Role.Checkbox) { vm.setGameSummary(it) },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(checked = gameSummary, onCheckedChange = null)
+                        Text(
+                            "Show the summary after each game",
+                            style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 8.dp),
+                        )
+                    }
+                }
+            },
+        )
+    }
 }
 
 /** A luck-adjusted result: points in a money game, match-winning chance in a match. */
@@ -1629,22 +1661,6 @@ internal fun luckAdjustedText(v: Double, money: Boolean): String {
     val s = String.format(java.util.Locale.US, if (money) "%.2f" else "%.1f", kotlin.math.abs(n))
     val sign = if (s.all { it == '0' || it == '.' }) "" else if (n > 0) "+" else "−"
     return sign + s + if (money) " pts" else "%"
-}
-
-/** A row of the game summary: label, the human's value, the computer's value. */
-@Composable
-internal fun SummaryRow(label: String, you: String, cpu: String, header: Boolean = false, strong: Boolean = false) {
-    val labelStyle = if (header) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium
-    val valueStyle = if (header) MaterialTheme.typography.labelLarge else MaterialTheme.typography.bodyMedium
-    val weight = if (header || strong) FontWeight.SemiBold else FontWeight.Normal
-    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            label, Modifier.weight(1.6f), style = labelStyle,
-            color = if (header) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(you, Modifier.weight(1f).padding(start = 8.dp), style = valueStyle, fontWeight = weight, textAlign = TextAlign.End)
-        Text(cpu, Modifier.weight(1f).padding(start = 8.dp), style = valueStyle, fontWeight = weight, textAlign = TextAlign.End)
-    }
 }
 
 /** "40 s", "3 min": a rough duration for the analysis still to come. */

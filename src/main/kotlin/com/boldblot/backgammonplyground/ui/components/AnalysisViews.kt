@@ -1,5 +1,10 @@
 package com.boldblot.backgammonplyground.ui.components
 
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.input.pointer.isShiftPressed
+import androidx.compose.ui.input.pointer.onPointerEvent
+import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.foundation.background
 import androidx.compose.runtime.remember
 import androidx.compose.foundation.border
@@ -22,7 +27,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -262,7 +266,7 @@ fun odds(probs: List<Float>): Pair<String, String> {
  * each row also shows win / gammon / backgammon chances for both sides (dots in the
  * players' checker colours).
  */
-@OptIn(ExperimentalLayoutApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
+@OptIn(ExperimentalLayoutApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 fun CandidateList(
     board: Board,
@@ -288,39 +292,71 @@ fun CandidateList(
     finalIndex: Int? = null,
     /** A long press on a play searched less deeply than the best: search it to the analysis's full depth. */
     onDeepen: ((Int, Candidate) -> Unit)? = null,
+    /** Rows picked together (Ctrl- or Shift-click), shown as selected. */
+    marked: Set<Int> = emptySet(),
+    /** The right button on a row offers these levels; [onLevel] gets the row and the level chosen. */
+    onLevel: ((Int, Depth) -> Unit)? = null,
+    levels: List<Pair<String, Depth>> = emptyList(),
+    /** A Ctrl- or Shift-click on row i; [shown] are the rows listed, in order. Without it they click as any other. */
+    onMultiSelect: ((i: Int, ctrl: Boolean, shift: Boolean, shown: List<Int>) -> Unit)? = null,
 ) {
     val best = analysis.bestEquity
+    val window = androidx.compose.ui.platform.LocalWindowInfo.current
     Column(Modifier.fillMaxWidth()) {
         val rows = analysis.candidates.withIndex().filter { (i, _) -> i < maxRows || i == highlightIndex || i == checkIndex || i in triedIndices || i == finalIndex }
-        var prevDepth: Depth? = null
         for ((i, c) in rows) {
-            // Deeper plays come first; a line marks where the shallower ones start, as their values are on another scale.
-            val depth = Depth.of(c.plies).copy(incomplete = false)
-            if (prevDepth != null && depth != prevDepth) ShallowerBelow(depth)
-            prevDepth = depth
+            val depth = Depth.of(c.plies)
             val diff = c.equity - best
             val sev = XgRules.severity(-diff * factor)
             val isPlayed = i == highlightIndex
             // The played row is tinted with its severity's colour and outlined.
             val bg = when {
-                i == selectedIndex -> MaterialTheme.colorScheme.primary.copy(alpha = if (dark()) 0.55f else 0.38f)
+                // Several picked rows get a light tint, so that all their numbers stay readable; the outline marks them.
+                i == selectedIndex || i in marked -> MaterialTheme.colorScheme.primary.copy(alpha = if (marked.size >= 2) 0.14f else if (dark()) 0.55f else 0.38f)
                 isPlayed -> severityFill(sev).copy(alpha = if (dark()) 0.22f else 0.45f)
                 else -> Color.Transparent
+            }
+            var menu by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+            androidx.compose.foundation.layout.Box {
+            if (onLevel != null) androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                val n = if (i in marked && marked.size >= 2) marked.size else 1
+                Text(
+                    if (n == 1) "Evaluate this move at" else "Evaluate $n moves at",
+                    Modifier.padding(horizontal = 12.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                for ((name, level) in levels) androidx.compose.material3.DropdownMenuItem(text = { Text(name) }, onClick = { menu = false; onLevel(i, level) })
             }
             Column(
                 Modifier
                     .fillMaxWidth()
+                    .let { m ->
+                        if (onLevel == null) m else m.onPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Press) { e ->
+                            if (e.button == androidx.compose.ui.input.pointer.PointerButton.Secondary) menu = true
+                        }
+                    }
                     .background(bg, RoundedCornerShape(8.dp))
                     .let { if (isPlayed) it.border(1.5.dp, MaterialTheme.colorScheme.onSurface, RoundedCornerShape(8.dp)) else it }
-                    .let { if (i == selectedIndex) it.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(8.dp)) else it }
+                    .let { if (i == selectedIndex || i in marked) it.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(8.dp)) else it }
                     .let {
-                        if (onDeepen != null) it.combinedClickable(onClick = { onSelect?.invoke(i, c) }, onLongClick = { onDeepen(i, c) })
-                        else if (onSelect != null) it.clickable { onSelect(i, c) } else it
+                        val click = {
+                            val keys = window.keyboardModifiers
+                            if (onMultiSelect != null && (keys.isCtrlPressed || keys.isShiftPressed)) {
+                                onMultiSelect(i, keys.isCtrlPressed, keys.isShiftPressed, rows.map { row -> row.index })
+                            } else {
+                                onSelect?.invoke(i, c)
+                                Unit
+                            }
+                        }
+                        if (onDeepen != null) it.combinedClickable(onClick = click, onLongClick = { onDeepen(i, c) })
+                        else if (onSelect != null) it.clickable(onClick = click) else it
                     }
                     .padding(horizontal = 8.dp, vertical = 6.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("${i + 1}", Modifier.width(22.dp), style = MaterialTheme.typography.bodySmall,
+                    DepthIcon(depth, Modifier.size(width = 12.dp, height = 14.dp), xg = com.boldblot.backgammonplyground.core.XgImport.rollerDots(c, analysis))
+                    Spacer(Modifier.width(6.dp))
+                    Text("${i + 1}", Modifier.width(if (analysis.candidates.size > 99) 30.dp else if (analysis.candidates.size > 9) 24.dp else 18.dp), style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(
                         MoveNotation.format(board, player, c.move),
@@ -337,11 +373,12 @@ fun CandidateList(
                 }
                 if (detailed) {
                     val (me, them) = odds(c.probs)
-                    FlowRow(Modifier.padding(start = 22.dp, top = 2.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    FlowRow(Modifier.padding(start = 36.dp, top = 2.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         OddsChip(moverColor, moverRim, me)
                         OddsChip(opponentColor, opponentRim, them)
                     }
                 }
+            }
             }
         }
         Text(
@@ -349,19 +386,6 @@ fun CandidateList(
             Modifier.padding(4.dp), style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-    }
-}
-
-/** The line above the first play searched less deeply than the ones before it. */
-@Composable
-private fun ShallowerBelow(depth: Depth) {
-    Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-        HorizontalDivider(Modifier.width(12.dp))
-        Text(
-            " Only ${depth.plain.plies}-ply below this line ",
-            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
-        )
-        HorizontalDivider(Modifier.weight(1f))
     }
 }
 
@@ -560,6 +584,12 @@ fun CubeTable(
         val spread = eval.spread?.takeIf { LocalCubeSpread.current }
         val spreadShown = androidx.compose.runtime.remember(eval) { androidx.compose.runtime.mutableStateOf(false) }
         Row(verticalAlignment = Alignment.CenterVertically) {
+            // An imported decision has no depth of ours: only XG's Rollers have an icon.
+            val xg = com.boldblot.backgammonplyground.core.XgImport.rollerDots(eval.level)
+            (eval.plies ?: xg?.let { Depth.MAX_SEARCH_PLIES })?.let { p ->
+                DepthIcon(Depth.of(p), Modifier.size(width = 11.dp, height = 13.dp), cube = true, xg = xg)
+                Spacer(Modifier.width(5.dp))
+            }
             Text(
                 "${eval.label}${if (eval.imported) " (from the .xg file)" else ""} · cubeless chances",
                 style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -638,4 +668,103 @@ fun Labelled(label: String, value: String, modifier: Modifier = Modifier, valueC
 @Composable
 private fun TryMarker(text: String, colour: Severity) {
     ErrorPill(text, colour, Modifier.padding(end = 6.dp), style = MaterialTheme.typography.labelSmall, bold = true)
+}
+
+/** Plays picked together in a [CandidateList], by move: the list re-sorts after they are evaluated. */
+class PickedPlays {
+    var rows by androidx.compose.runtime.mutableStateOf(RowSelection<com.boldblot.backgammonplyground.core.Move>())
+
+    /** The rows of [a] that are picked. */
+    fun indices(a: CheckerAnalysis): Set<Int> = a.candidates.indices.filter { a.candidates[it].move in rows.selected }.toSet()
+
+    /** A plain click on row [i]: that play alone, or none when it was the one shown ([shown]). */
+    fun click(a: CheckerAnalysis, i: Int, shown: Int?) {
+        rows = if (i == shown) RowSelection() else a.candidates[i].move.let { RowSelection(setOf(it), it) }
+    }
+
+    /**
+     * A Ctrl- or Shift-click on row [i]; true if that row is picked afterwards. With nothing picked yet, the row already
+     * shown as selected ([shown]) counts as the first.
+     */
+    fun press(a: CheckerAnalysis, i: Int, ctrl: Boolean, shift: Boolean, listed: List<Int>, shown: Int?): Boolean {
+        val move = a.candidates[i].move
+        if (rows.selected.isEmpty()) a.candidates.getOrNull(shown ?: -1)?.move?.let { rows = RowSelection(setOf(it), it) }
+        rows = rows.press(move, listed.map { a.candidates[it].move }, ctrl, shift)
+        return move in rows.selected
+    }
+
+    /** The picked plays, in the list's order. */
+    fun moves(a: CheckerAnalysis): List<com.boldblot.backgammonplyground.core.Move> = a.candidates.map { it.move }.filter { it in rows.selected }
+
+    /** What the menu of row [i] acts on: the picked plays when it is one of them, else that play alone. */
+    fun targets(a: CheckerAnalysis, i: Int): List<com.boldblot.backgammonplyground.core.Move> =
+        a.candidates[i].move.let { if (it in rows.selected) moves(a) else listOf(it) }
+
+    fun clear() { rows = RowSelection() }
+}
+
+/** The levels the right button offers on a list of plays: the plies, and T-Roller where it plays ([games]: a match with PureTD). */
+fun evaluationLevels(games: Boolean): List<Pair<String, Depth>> {
+    val plies = (1..Depth.MAX_SEARCH_PLIES).map { "$it-ply" to Depth(it, com.boldblot.backgammonplyground.core.MoveFilter.ALL) }
+    if (!games) return plies
+    val rollers = com.boldblot.backgammonplyground.core.GameSearch.T_GAMES.map { n ->
+        val t = com.boldblot.backgammonplyground.core.GameSearch.tRoller(n, false)
+        t.label to Depth(t.plies, com.boldblot.backgammonplyground.core.MoveFilter.WIDE, t)
+    }
+    return plies + rollers
+}
+
+/** What evaluating at [level] asks for: the analysis engine and, for the cube, the depth of the settings. */
+fun levelRequest(settings: com.boldblot.backgammonplyground.data.Settings, match: Boolean, level: Depth) =
+    com.boldblot.backgammonplyground.ui.review.ReanalyzeRequest(settings.analysisEngine, level, settings.cubeDepth(match))
+
+/** "Evaluate N moves" for the picked plays, with the dialog for the engine and the level. */
+@Composable
+fun EvaluateButton(
+    count: Int, enabled: Boolean, settings: com.boldblot.backgammonplyground.data.Settings, match: Boolean,
+    onStart: (com.boldblot.backgammonplyground.ui.review.ReanalyzeRequest) -> Unit,
+) {
+    var asking by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    androidx.compose.material3.Button(onClick = { asking = true }, enabled = enabled) { Text("Evaluate $count moves") }
+    if (asking) com.boldblot.backgammonplyground.ui.review.ReanalyzeDialog(
+        settings, gameNumber = null, onDismiss = { asking = false }, match = match, title = "Evaluate $count moves", confirm = "Evaluate",
+        note = "Only the picked moves are searched; the others keep their values.",
+        onStart = { asking = false; onStart(it) },
+    )
+}
+
+/**
+ * [a] with every legal play in it: those it does not keep are searched at 1-ply for the list. They are not saved unless
+ * evaluated. [a] as it is until that search is done.
+ */
+@Composable
+fun rememberAllMoves(
+    app: com.boldblot.backgammonplyground.PlyGroundApp, board: Board, player: Int,
+    ctx: com.boldblot.backgammonplyground.core.CubeContext, dice: com.boldblot.backgammonplyground.core.Dice?, a: CheckerAnalysis?,
+): CheckerAnalysis? {
+    val all by androidx.compose.runtime.produceState<List<com.boldblot.backgammonplyground.core.Candidate>?>(null, board, ctx, dice, a != null) {
+        value = null
+        if (a != null && dice != null) value = runCatching { app.engine.run { rankMoves(board, ctx, dice.d1, dice.d2, 1, null).candidates } }
+            .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; com.boldblot.backgammonplyground.AppLog.error("The list of all moves failed", it) }
+            .getOrNull()
+    }
+    return a?.let { x -> all?.let { x.listing(board, player, it) } ?: x }
+}
+
+/**
+ * The line over a list of plays: [EvaluateButton] once two or more are picked, else how to pick. Its height is fixed, so that
+ * the rows stay under the mouse as plays are picked.
+ */
+@Composable
+fun EvaluateLine(
+    count: Int, enabled: Boolean, settings: com.boldblot.backgammonplyground.data.Settings, match: Boolean,
+    onStart: (com.boldblot.backgammonplyground.ui.review.ReanalyzeRequest) -> Unit,
+) {
+    Box(Modifier.fillMaxWidth().height(44.dp), contentAlignment = Alignment.CenterStart) {
+        if (count >= 2) EvaluateButton(count, enabled, settings, match, onStart)
+        else Text(
+            "Right-click a move to evaluate it; Ctrl-click to pick several.",
+            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2,
+        )
+    }
 }

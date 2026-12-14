@@ -520,9 +520,22 @@ private fun Controls(st: PositionState, vm: PositionViewModel) {
 private fun Results(st: PositionState, vm: PositionViewModel, colors: BoardColors) {
     val factor = XgRules.errorFactor(st.matchLength)
     val who = if (st.onRoll == Player.HUMAN) "You are" else "Your opponent is"
+    // Plays picked together for Evaluate; Esc drops them.
+    val picked = remember(st.board, st.onRoll, st.dice) { com.boldblot.backgammonplyground.ui.components.PickedPlays() }
+    com.boldblot.backgammonplyground.BackHandler(enabled = st.checker != null && picked.rows.selected.isNotEmpty()) { picked.clear() }
     st.checker?.takeIf { it.candidates.isNotEmpty() }?.let { a ->
         HorizontalDivider()
-        Text("$who on roll · ${listOf(st.dice[0]!!, st.dice[1]!!).sortedDescending().joinToString("")}", style = MaterialTheme.typography.titleSmall)
+        val several = picked.moves(a)
+        // The button is above the list, so it is in view, in a line of fixed height: the rows stay under the mouse as plays are picked.
+        Row(Modifier.fillMaxWidth().height(44.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "$who on roll · ${listOf(st.dice[0]!!, st.dice[1]!!).sortedDescending().joinToString("")}",
+                Modifier.weight(1f), style = MaterialTheme.typography.titleSmall,
+            )
+            if (several.size >= 2) {
+                com.boldblot.backgammonplyground.ui.components.EvaluateButton(several.size, !st.analyzing, st.settings, st.matchLength > 0) { vm.evaluateMoves(it, several) }
+            }
+        }
         CandidateList(
             board = st.board, player = st.onRoll, analysis = a, factor = factor, highlightIndex = st.playIndex, playedLabel = "decision",
             maxRows = 10, selectedIndex = st.selected.takeIf { it >= 0 }, detailed = true,
@@ -530,8 +543,16 @@ private fun Results(st: PositionState, vm: PositionViewModel, colors: BoardColor
             opponentColor = if (st.onRoll == Player.HUMAN) colors.cpu else colors.human,
             moverRim = if (st.onRoll == Player.HUMAN) colors.humanRim else colors.cpuRim,
             opponentRim = if (st.onRoll == Player.HUMAN) colors.cpuRim else colors.humanRim,
-            onSelect = { i, _ -> vm.select(i) },
+            onSelect = { i, _ -> picked.click(a, i, st.selected); vm.select(i) },
             onDeepen = { i, _ -> vm.deepen(i) },
+            marked = picked.indices(a),
+            // The board shows the row clicked last.
+            onMultiSelect = { i, ctrl, shift, listed ->
+                val on = picked.press(a, i, ctrl, shift, listed, st.selected)
+                if (on != (st.selected == i)) vm.select(i)
+            },
+            onLevel = { i, level -> vm.evaluateMoves(com.boldblot.backgammonplyground.ui.components.levelRequest(st.settings, st.matchLength > 0, level), picked.targets(a, i)) },
+            levels = com.boldblot.backgammonplyground.ui.components.evaluationLevels(st.matchLength > 0 && st.settings.analysisEngine.current == com.boldblot.backgammonplyground.core.EngineKind.PURETD),
         )
     }
     st.cubeEval?.let { e ->

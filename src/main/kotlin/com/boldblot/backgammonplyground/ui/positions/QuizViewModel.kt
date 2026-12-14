@@ -866,13 +866,14 @@ class QuizViewModel(
      * A long press on play [i] of the result's analysis: that play searched to the analysis's full depth; the position keeps the
      * new analysis and the answer is judged again by it.
      */
-    fun deepenCandidate(i: Int) {
+    fun deepenCandidate(row: com.boldblot.backgammonplyground.core.Candidate) {
         val st = _state.value
-        st.viewing?.let { deepenPast(it, i); return }
+        st.viewing?.let { deepenPast(it, row); return }
         val old = st.result ?: return
         val sp = st.current ?: return
-        val ch = old.analysis.checker ?: return
-        val c = ch.candidates.getOrNull(i) ?: return
+        // A play from the list of all moves is not in the analysis kept: it joins it here.
+        val ch = old.analysis.checker?.holding(sp.position.board, Player.HUMAN, listOf(row)) ?: return
+        val c = ch.candidates.firstOrNull { it.move == row.move } ?: return
         val dice = sp.position.dice ?: return
         if (st.reanalyzing) return
         if (c.plies == ch.candidates.first().plies) { _state.update { it.copy(message = "That play is already searched to full depth.") }; return }
@@ -892,6 +893,44 @@ class QuizViewModel(
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 AppLog.error("Quiz: deepening a play failed", e)
                 if (token == cardToken) _state.update { it.copy(reanalyzing = false, message = "Analysis failed: ${e.message}") }
+            } finally {
+                dog.cancel()
+                _state.update { it.copy(slow = false) }
+            }
+        }
+    }
+
+    /**
+     * "Evaluate N moves" on the result: the plays [moves] searched as [r] asks, the others kept; the position keeps the new
+     * analysis and the answer is judged again by it. [rows] are the picked rows of the list of all moves.
+     */
+    fun evaluateCandidates(r: ReanalyzeRequest, moves: List<Move>, rows: List<com.boldblot.backgammonplyground.core.Candidate>) {
+        val st = _state.value
+        val old = st.result ?: return
+        val sp = st.current ?: return
+        val ch = old.analysis.checker?.holding(sp.position.board, Player.HUMAN, rows) ?: return
+        if (st.reanalyzing || st.viewing != null || moves.isEmpty()) return
+        val token = cardToken
+        _state.update { it.copy(reanalyzing = true, slow = false, message = null) }
+        work = viewModelScope.launch {
+            val dog = watchdog("evaluating plays of position ${sp.id} (${sp.position.xgid})")
+            try {
+                val p = sp.position
+                val new = evaluateMoves(app, r.engine, p.board, Player.HUMAN, p.ctx(), ch, moves, r.checker)
+                if (new == null) {
+                    if (token == cardToken) _state.update { it.copy(reanalyzing = false, message = "Stopped.") }
+                    return@launch
+                }
+                val a = old.analysis.copy(checker = new)
+                val kept = !old.deleted && old.removed == null && !detached
+                if (kept) app.positions.setAnalysis(sp.id, a)
+                if (set != null) app.sets.setAnalysis(sp.id, a)
+                _state.update { it.copy(candidate = null) }
+                rejudge(sp, a, old, r.engine, "Evaluated ${moves.size} moves: ${r.engine.label} ${r.checker.label()}.", null, token)
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                AppLog.error("Quiz: evaluating plays failed", e)
+                if (token == cardToken) _state.update { it.copy(reanalyzing = false, message = "Evaluation failed: ${e.message}") }
             } finally {
                 dog.cancel()
                 _state.update { it.copy(slow = false) }
@@ -944,11 +983,11 @@ class QuizViewModel(
     }
 
     /** A long press on a play of an answered card browsed back to: that play searched to full depth (the verdict stays). */
-    private fun deepenPast(at: Int, i: Int) {
+    private fun deepenPast(at: Int, row: com.boldblot.backgammonplyground.core.Candidate) {
         val st = _state.value
         val card = st.history.getOrNull(at) ?: return
-        val ch = card.result.analysis.checker ?: return
-        val c = ch.candidates.getOrNull(i) ?: return
+        val ch = card.result.analysis.checker?.holding(card.position.position.board, Player.HUMAN, listOf(row)) ?: return
+        val c = ch.candidates.firstOrNull { it.move == row.move } ?: return
         val p = card.position.position
         val dice = p.dice ?: return
         if (st.reanalyzing) return

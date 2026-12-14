@@ -397,7 +397,7 @@ private fun BlunderContent(st: BlunderState, b: SavedBlunder, vm: BlunderViewMod
     ) { saving = false }
     val onSave = { saving = true }.takeIf { study != null }
     val capture = rememberBoardCapture()
-    ShareCommands(b.decision, b.entity.matchLength, jacoby, PositionShare.title(b.decision, b.entity.matchLength, com.boldblot.backgammonplyground.ui.components.LocalScoreAway.current), capture)
+    ShareCommands(b.decision, b.entity.matchLength, jacoby, PositionShare.title(b.decision, b.entity.matchLength, com.boldblot.backgammonplyground.ui.components.LocalScoreAway.current), capture, b.entity.cpuLevel)
     RegisterCommand(Cmd.SAVE_POSITION, enabled = onSave != null) { onSave?.invoke() }
     RegisterCommand(Cmd.PREVIOUS, enabled = st.index > 0) { vm.go(st.index - 1) }
     RegisterCommand(Cmd.NEXT, enabled = st.index < st.blunders.size - 1) { vm.go(st.index + 1) }

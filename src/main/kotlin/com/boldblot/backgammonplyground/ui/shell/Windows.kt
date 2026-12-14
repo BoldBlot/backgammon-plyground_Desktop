@@ -56,7 +56,11 @@ private fun EscapeStack.handleKey(e: KeyEvent): Boolean = e.type == KeyEventType
 private fun SeparateWindow(
     name: String, title: String, width: Int, height: Int, onClose: () -> Unit,
     /** Keys the window hands to the main board's view (the video's window). */
-    keys: (KeyEvent) -> Boolean = { false }, content: @Composable FrameWindowScope.() -> Unit,
+    keys: (KeyEvent) -> Boolean = { false },
+    /** Counts the requests to open this window: each one brings it to the front. */
+    raise: Int = 0,
+    /** Esc closes the window once nothing in it takes the key. */
+    closeOnEscape: Boolean = true, content: @Composable FrameWindowScope.() -> Unit,
 ) {
     val saved = remember { WindowPrefs.load(name, 520, 400) }
     val state = rememberWindowState(
@@ -76,16 +80,22 @@ private fun SeparateWindow(
             )
         }
     }
-    val escape = remember { EscapeStack() }
     Window(onCloseRequest = onClose, state = state, title = title, icon = painterResource(Res.drawable.plyground_logo), onPreviewKeyEvent = { e ->
         e.type == KeyEventType.KeyDown && !e.isCtrlPressed && keys(e)
     }, onKeyEvent = { e ->
-        // Ctrl+W closes the window. Esc only clears a selection here: an open menu also takes Esc, and the window can't tell.
-        if (e.type == KeyEventType.KeyDown && e.isCtrlPressed && e.key == Key.W) { onClose(); true } else escape.handleKey(e)
+        if (e.type == KeyEventType.KeyDown && e.isCtrlPressed && e.key == Key.W) { onClose(); true } else false
     }) {
         window.minimumSize = java.awt.Dimension(520, 400)
-        CompositionLocalProvider(LocalEscape provides escape) {
+        androidx.compose.runtime.LaunchedEffect(raise) {
+            state.isMinimized = false
+            window.toFront()
+            window.requestFocus()
+        }
+        CompositionLocalProvider(LocalEscape provides null) {
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                // Esc closes the window when nothing else takes it. Registered first, so it runs last: menus, dialogs and the
+                // view's own handlers (a selection, a level back) come before it.
+                BackHandler(enabled = closeOnEscape, onBack = onClose)
                 content()
                 // Searches started here (an analysis in My positions, the quiz) can be watched and stopped here too.
                 val shell = LocalShell.current
@@ -95,6 +105,12 @@ private fun SeparateWindow(
             }
         }
     }
+}
+
+/** A match or game summary, in a window of its own: the board stays usable beside it. Each [raise] brings it to the front. */
+@Composable
+fun SummaryWindow(onClose: () -> Unit, raise: Int = 0, content: @Composable () -> Unit) {
+    SeparateWindow("summary", "Summary", 1000, 760, onClose = onClose, raise = raise) { content() }
 }
 
 /**
@@ -139,18 +155,18 @@ private fun AppDialog(title: String, width: Int, height: Int, onClose: () -> Uni
 fun ShellWindows(shell: ShellState, gameVm: GameViewModel) {
     val app = shell.app
     if (shell.libraryOpen) {
-        SeparateWindow("library", "Match Library", 940, 640, onClose = { shell.libraryOpen = false }) {
+        SeparateWindow("library", "Match Library", 940, 640, raise = shell.libraryWindow.requests, onClose = { shell.libraryOpen = false }) {
             val progress by gameVm.analysisProgress.collectAsState()
             HistoryScreen(app, shell, onImported = gameVm::queueAnalysis, analysisProgress = progress)
         }
     }
     if (shell.positionsOpen) {
-        SeparateWindow("positions", "My positions", 1060, 720, onClose = { shell.positionsOpen = false }) {
+        SeparateWindow("positions", "My positions", 1060, 720, raise = shell.positionsWindow.requests, onClose = { shell.positionsOpen = false }) {
             PositionsBrowser(app, shell)
         }
     }
     if (shell.statisticsOpen) {
-        SeparateWindow("statistics", "Statistics", 780, 760, onClose = { shell.statisticsOpen = false; shell.statisticsQuiz = false }) {
+        SeparateWindow("statistics", "Statistics", 780, 760, raise = shell.statisticsWindow.requests, onClose = { shell.statisticsOpen = false; shell.statisticsQuiz = false }) {
             val vm: StatsViewModel = viewModel { StatsViewModel(app) }
             val scope = androidx.compose.runtime.rememberCoroutineScope()
             StatsScreen(
@@ -167,7 +183,7 @@ fun ShellWindows(shell: ShellState, gameVm: GameViewModel) {
     if (video != null && shell.videoUndocked) {
         SeparateWindow(
             "video", "Video", 760, 560, onClose = { shell.videoUndocked = false },
-            keys = com.boldblot.backgammonplyground.KeyActions::handle,
+            keys = com.boldblot.backgammonplyground.KeyActions::handle, closeOnEscape = false,
         ) {
             com.boldblot.backgammonplyground.ui.video.VideoPanel(video, undocked = true, onUndock = { shell.videoUndocked = false })
         }

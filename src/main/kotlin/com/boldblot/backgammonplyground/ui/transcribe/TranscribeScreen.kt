@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -18,7 +17,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -29,6 +27,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -114,8 +113,13 @@ fun TranscribeScreen(vm: TranscribeViewModel, gameVm: GameViewModel, askDetails:
     KeyHandler(enabled = free, withCtrl = true) { keys(vm, st.video, it, ::perform) }
     val menu = LocalCommands.current
     val run by rememberUpdatedState(::perform)
-    DisposableEffect(menu, free) {
-        val mine = TranscriptionMenu(free) { run(it) }
+    val setMirrored by rememberUpdatedState(vm::setMirrored)
+    val mine = remember { TranscriptionMenu(free, st.transcript.mirrored, { setMirrored(it) }) { run(it) } }
+    SideEffect {
+        mine.enabled = free
+        mine.mirrored = st.transcript.mirrored
+    }
+    DisposableEffect(menu) {
         menu.transcription = mine
         onDispose { if (menu.transcription === mine) menu.transcription = null }
     }
@@ -396,11 +400,6 @@ private fun androidx.compose.foundation.layout.ColumnScope.Panel(
         TextButton(onClick = vm::insertHere, enabled = st.current != null) { Text("Insert before") }
         TextButton(onClick = vm::delete, enabled = st.current != null) { Text("Delete") }
         TextButton(onClick = vm::deleteFrom, enabled = st.turn < st.turns.size) { Text("Delete from here") }
-        Row(Modifier.clickable { vm.setMirrored(!t.mirrored) }, verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(t.mirrored, { vm.setMirrored(it) })
-            Text("Home boards on the left", style = MaterialTheme.typography.labelMedium)
-            Spacer(Modifier.width(6.dp))
-        }
     }
 }
 

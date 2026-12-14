@@ -1,5 +1,8 @@
 package com.boldblot.backgammonplyground.ui.components
 
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -63,3 +66,24 @@ fun Modifier.desktopVerticalScroll(state: ScrollState = rememberScrollState()): 
         }
         .verticalScroll(state)
 }
+
+/**
+ * [horizontalScroll] for the desktop: dragging with the mouse scrolls too, and with [wheel] so does the mouse wheel (leave it
+ * off where the wheel should go on scrolling the page up and down). Replaces `horizontalScroll(...)`.
+ */
+fun Modifier.desktopHorizontalScroll(state: ScrollState, wheel: Boolean = false): Modifier = this
+    .pointerInput(state) { detectHorizontalDragGestures { change, dx -> change.consume(); state.dispatchRawDelta(-dx) } }
+    .let { m ->
+        if (!wheel) m else m.pointerInput(state) {
+            val step = 64.dp.toPx()
+            awaitPointerEventScope {
+                while (true) {
+                    val e = awaitPointerEvent()
+                    if (e.type != PointerEventType.Scroll) continue
+                    val d = e.changes.fold(0f) { sum, c -> sum + if (c.scrollDelta.x != 0f) c.scrollDelta.x else c.scrollDelta.y }
+                    if (d != 0f) { state.dispatchRawDelta(d * step); e.changes.forEach { it.consume() } }
+                }
+            }
+        }
+    }
+    .horizontalScroll(state)
