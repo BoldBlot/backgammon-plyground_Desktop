@@ -2,6 +2,22 @@
 
 The bracket is the Android version this one was last brought up to date with.
 
+## 0.5.4 (A0.10.17) — 2026-12-15
+
+Brought up to date with Android 0.10.17 (build 139), and the GitHub issues #10 to #12:
+
+- The **cube table** shows the gain as well as the loss, as XG does (#12): every row is set against the best action,
+  and a row better than the recommended one shows its gain in grey with a "+". A take decision lists the doubler's rows
+  (No double, Double take, Double pass), with the answer's row carrying the taker's error and a "Best answer" line. The
+  same in shared pictures and in the Deep dive.
+- The **chosen level is easy to see** (#11): in the Evaluate and Analyze again dialogs, and wherever the app has a row of
+  equal chips, the chosen one is filled and has a check mark.
+- **Evaluate** asks only what it needs: one move (or several picked moves) shows the checker play depth, a cube decision
+  the cube depth. Analyze Position does the same by whether the position has dice. T-Roller is offered in matches only,
+  as before.
+- The right-click menu **Evaluate this move at** has a border and a shadow, the level icons (the plies and the T-Roller
+  icon) and a check mark by the level the move was evaluated at (#10).
+
 ## 0.5.3 (A0.10.16) — 2026-12-14
 
 Linux and Windows. On Windows this follows 0.5.1, so it also brings what 0.5.2 added.

@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -60,6 +61,9 @@ fun ReanalyzeDialog(
     match: Boolean = false,
     /** The whole match (from the game quiz's menu): no game to pick, the computer's decisions on offer. */
     wholeMatch: Boolean = false,
+    /** Evaluating one move shows the checker play depth only, one cube decision the cube depth only. */
+    showChecker: Boolean = true,
+    showCube: Boolean = true,
     onStart: (ReanalyzeRequest) -> Unit,
 ) {
     val landscape = true   // the desktop dialog is wide: Android's two-column form
@@ -89,7 +93,7 @@ fun ReanalyzeDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         // Wider than the default, so that four depth buttons fit across (two columns on the desktop).
-        modifier = Modifier.fillMaxWidth(0.94f).widthIn(max = 760.dp),
+        modifier = if (showChecker && showCube) Modifier.fillMaxWidth(0.94f).widthIn(max = 760.dp) else Modifier.width(460.dp),
         properties = DialogProperties(usePlatformDefaultWidth = false),
         title = null,
         text = {
@@ -99,6 +103,7 @@ fun ReanalyzeDialog(
                     engine = r.engine, onEngine = { r = r.copy(engine = it) },
                     checker = r.checker, cube = r.cube, onChange = { c, cube -> r = r.copy(checker = c, cube = cube) }, match = match,
                     landscape = landscape, extra = if (landscape) options else null,
+                    showChecker = showChecker, showCube = showCube,
                 )
                 if (note != null) {
                     Spacer(Modifier.height(6.dp))

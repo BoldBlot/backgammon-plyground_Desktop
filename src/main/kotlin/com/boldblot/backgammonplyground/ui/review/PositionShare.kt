@@ -385,15 +385,17 @@ object PositionShare {
         }
         val e = cube ?: return emptyList()
         if (response) {
-            val (take, pass, beaver) = DecisionMath.responseEquities(e, beavers)
-            val best = maxOf(take, pass, beaver ?: take)
-            // The cubeless chances are the doubler's; the taker's are their mirror.
-            val ch = chancesText(e.probs, swap = true)
+            // As in XG, a take decision shows the doubler's rows; the answer's row carries the taker's error.
+            val beaverRow = beavers || playedKind == DecisionKind.BEAVER
+            val optimal = if (e.cubeAvailable) maxOf(e.noDouble, DecisionMath.afterDouble(e, beaverRow)) else DecisionMath.afterDouble(e, beaverRow)
+            fun answer(text: String, kind: DecisionKind, value: Float) = line(text, value, optimal, playedKind == kind)
+                .let { if (it.played) it.copy(severity = XgRules.severity(DecisionMath.takeError(e, kind, beaverRow) * factor)) else it }
             return listOfNotNull(
-                line("Take", take, best, playedKind == DecisionKind.TAKE),
-                line("Pass", pass, best, playedKind == DecisionKind.PASS),
-                beaver?.let { line("Beaver", it, best, playedKind == DecisionKind.BEAVER) },
-                ch?.let { chancesNote(it, swapped(e.probs)) },
+                if (e.cubeAvailable) line("No double", e.noDouble, optimal, false) else null,
+                answer("Double, take", DecisionKind.TAKE, e.doubleTake),
+                answer("Double, pass", DecisionKind.PASS, e.doublePass),
+                if (beaverRow) answer("Double, beaver", DecisionKind.BEAVER, 2 * e.doubleTake) else null,
+                chancesText(e.probs)?.let { chancesNote(it, e.probs) },
             )
         }
         val best = maxOf(e.noDouble, DecisionMath.afterDouble(e, beavers))
@@ -537,6 +539,9 @@ object PositionShare {
             c.string(eq(l.equity), w - pad - text * 5.5f, mid, mono, paint(dark), alignRight = true)
             if (l.diff < -0.0005f) {
                 c.string(err(l.diff, unit), w - pad, mid, mono, paint(Quality.color(l.severity, false).toArgb()), alignRight = true)
+            } else if (l.diff > 0.0005f) {
+                // The gain of an answer the opponent would wrongly allow, as in XG: grey, never an error colour.
+                c.string(err(l.diff, unit), w - pad, mid, mono, paint(grey), alignRight = true)
             }
             if (withChances) c.string(l.chances!!, if (l.plies != null) textX else pad + text * 1.2f, line1 + small * 1.45f, chancesFont, paint(grey))
             y += rowH + gap

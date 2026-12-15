@@ -5,7 +5,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -26,12 +31,27 @@ val LocalSlowModes = staticCompositionLocalOf { false }
 /** There is an engine to choose (more than one in the app; since 0.10.0 there is only PureTD). */
 val engineChoice: Boolean get() = EngineKind.available.size > 1
 
+/** A chosen option's chip: filled with the primary colour, with a check mark (GitHub #11: the selected level was hard to tell). */
+@Composable
+fun chosenChipColors() = FilterChipDefaults.filterChipColors(
+    selectedContainerColor = MaterialTheme.colorScheme.primary,
+    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+    selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary,
+)
+
+/** The check mark in front of a chosen chip's label. */
+fun chosenChipIcon(selected: Boolean): (@Composable () -> Unit)? =
+    if (selected) ({ Icon(Icons.Default.Check, null, Modifier.size(FilterChipDefaults.IconSize)) }) else null
+
 /** One chip per engine in the app. */
 @Composable
 fun EngineChips(selected: EngineKind, onSelect: (EngineKind) -> Unit, modifier: Modifier = Modifier) {
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(ChipGapH)) {
         EngineKind.available.forEach { e ->
-            FilterChip(selected = selected.current == e, onClick = { onSelect(e) }, label = { Text(e.label) })
+            FilterChip(
+                selected = selected.current == e, onClick = { onSelect(e) }, label = { Text(e.label) },
+                colors = chosenChipColors(), leadingIcon = chosenChipIcon(selected.current == e),
+            )
         }
     }
 }
@@ -43,6 +63,7 @@ fun <T> EqualChips(options: List<T>, selected: T, label: (T) -> String, onSelect
         options.forEach { o ->
             FilterChip(
                 selected = selected == o, onClick = { onSelect(o) }, modifier = Modifier.weight(1f),
+                colors = chosenChipColors(), leadingIcon = chosenChipIcon(selected == o),
                 label = { Text(label(o), maxLines = 1, softWrap = false, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()) },
             )
         }
@@ -68,10 +89,13 @@ fun AnalysisLevelPicker(
     /** Landscape: two columns (the engine and the checker play, the cube and [extra]) and no long notes, to fit without scrolling. */
     landscape: Boolean = false,
     extra: (@Composable () -> Unit)? = null,
+    /** Evaluating one move asks for the checker play depth only, one cube decision for the cube depth only. */
+    showChecker: Boolean = true,
+    showCube: Boolean = true,
 ) {
     val small = MaterialTheme.typography.bodySmall
     val games = match && engine.current == EngineKind.PURETD
-    if (landscape) {
+    if (landscape && showChecker && showCube) {
         Row(modifier, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 if (engineChoice) {
@@ -101,11 +125,16 @@ fun AnalysisLevelPicker(
                 if (e != EngineKind.PURETD && (checker.search != null || cube.search != null)) onChange(checker.plain, Depth(cube.plies))
             })
         }
-        Text("Checker play depth", style = small, modifier = Modifier.padding(top = if (engineChoice) 4.dp else 0.dp))
-        CheckerDepthPicker(checker, games) { onChange(it, cube) }
-        Text("Cube depth", style = small, modifier = Modifier.padding(top = 4.dp))
-        CubeDepthPicker(cube, games) { onChange(checker, it) }
-        if (games) Text(GAME_SEARCH_NOTE, style = MaterialTheme.typography.labelSmall)
+        if (showChecker) {
+            Text("Checker play depth", style = small, modifier = Modifier.padding(top = if (engineChoice) 4.dp else 0.dp))
+            CheckerDepthPicker(checker, games) { onChange(it, cube) }
+        }
+        if (showCube) {
+            Text("Cube depth", style = small, modifier = Modifier.padding(top = if (showChecker || engineChoice) 4.dp else 0.dp))
+            CubeDepthPicker(cube, games) { onChange(checker, it) }
+        }
+        if (games && showChecker && showCube) Text(GAME_SEARCH_NOTE, style = MaterialTheme.typography.labelSmall)
+        extra?.invoke()
     }
 }
 

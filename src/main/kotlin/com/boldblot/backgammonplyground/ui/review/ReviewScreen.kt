@@ -1191,6 +1191,7 @@ private fun ColumnScope.DecisionAnalysis(st: ReviewState, vm: ReviewViewModel, d
                 else if (several != null) "Only the picked moves are searched; the others keep their values. Saved with the game."
                 else "The new evaluation replaces the old one, in the review and in your statistics.",
                 match = (st.match?.length ?: 0) > 0,
+                showChecker = !cube, showCube = cube,
                 onStart = { evaluating = false; several?.let { m -> vm.evaluateMoves(it, m) } ?: vm.evaluate(it) },
             )
         }

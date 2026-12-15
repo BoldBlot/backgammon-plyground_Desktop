@@ -501,6 +501,7 @@ private fun Controls(st: PositionState, vm: PositionViewModel) {
                 AnalysisLevelPicker(
                     engine = st.engine, onEngine = vm::setEngine,
                     checker = st.checkerDepth, cube = st.cubeDepth, onChange = vm::setLevel, match = st.matchLength > 0,
+                    showChecker = st.hasDice, showCube = !st.hasDice,
                 )
             }
         }
