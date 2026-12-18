@@ -60,5 +60,10 @@ Backgammon PlyGround is made by [Bold Blot](https://boldblot.com). It stands on 
 
 ## Licence
 
-Free software under the GNU Affero General Public License, version 3 or later: see [LICENSE](LICENSE). The parts above keep their own
-licences.
+Free software under the GNU Affero General Public License, version 3 or later: see [LICENSE](LICENSE).
+
+**Additional term (AGPL section 7(b)).** Modified versions of Backgammon PlyGround, and works based on it, must show the notice
+"Based on Backgammon PlyGround by Bold Blot (boldblot.com)" in their About screen, or in an equivalent place where their credits are
+shown. The term applies from version 0.4.0 and is also stated at the top of [LICENSE](LICENSE).
+
+The parts above keep their own licences.
