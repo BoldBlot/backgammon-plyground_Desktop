@@ -54,6 +54,9 @@ Backgammon PlyGround is made by [Bold Blot](https://boldblot.com). It stands on 
 
 - The [Archivo](https://github.com/Omnibus-Type/Archivo) typeface by The Archivo Project Authors, SIL Open Font License 1.1, see
   [`engine-data/licenses/archivo-OFL.txt`](engine-data/licenses/archivo-OFL.txt).
+- The FSRS spaced repetition scheduler: [`core/Fsrs.kt`](src/main/kotlin/com/boldblot/backgammonplyground/core/Fsrs.kt) is a Kotlin version of
+  [py-fsrs](https://github.com/open-spaced-repetition/py-fsrs) by the Open Spaced Repetition project, MIT licence, Copyright (c) 2022
+  Open Spaced Repetition, see [`engine-data/licenses/py-fsrs-MIT.txt`](engine-data/licenses/py-fsrs-MIT.txt).
 - Kotlin, Compose Multiplatform, kotlinx.coroutines and kotlinx.serialization by JetBrains and their contributors; Room, DataStore,
   Navigation and Lifecycle from AndroidX by Google and the Android Open Source Project (Apache License 2.0); and SQLite (public
   domain). Gradle downloads these when it builds.
