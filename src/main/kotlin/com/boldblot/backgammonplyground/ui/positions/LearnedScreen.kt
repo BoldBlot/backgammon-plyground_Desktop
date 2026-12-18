@@ -76,6 +76,7 @@ fun LearnedScreen(app: PlyGroundApp, refreshKey: Int = 0, onChanged: () -> Unit 
         s.learnedSort.sort(
             l, error = { sp -> sp.played?.let { answerError(sp.position, sp.analysis, it) } }, balance = { it.quizBalance },
             answered = { it.entity.quizRight + it.entity.quizWrong + it.entity.quizNeutral > 0 },
+            grade = { it.srsGrade?.n },
         )
     }
     FolderScaffold(

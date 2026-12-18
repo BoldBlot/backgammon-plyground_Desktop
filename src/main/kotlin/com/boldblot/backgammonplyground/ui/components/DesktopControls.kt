@@ -64,19 +64,20 @@ fun DesktopBar(
 /** A small button of a toolbar: an icon with its name, or the icon alone when [iconOnly], which shows the name on hover. */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-fun ToolButton(icon: ImageVector, label: String, enabled: Boolean = true, selected: Boolean = false, iconOnly: Boolean = false, onClick: () -> Unit) {
+fun ToolButton(icon: ImageVector, label: String, enabled: Boolean = true, selected: Boolean = false, iconOnly: Boolean = false, warn: Boolean = false, onClick: () -> Unit) {
     val shape = RoundedCornerShape(6.dp)
     var m = Modifier.height(32.dp)
     if (selected) m = m.background(MaterialTheme.colorScheme.secondaryContainer, shape)
+    if (warn) m = m.background(MaterialTheme.colorScheme.error, shape)
     val button: @Composable () -> Unit = {
         Row(
             m.then(Modifier.clickable(enabled = enabled, onClick = onClick)).alpha(if (enabled) 1f else 0.38f).padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(icon, label, Modifier.size(18.dp))
+            Icon(icon, label, Modifier.size(18.dp), tint = if (warn) MaterialTheme.colorScheme.onError else androidx.compose.material3.LocalContentColor.current)
             if (!iconOnly) {
                 Spacer(Modifier.width(5.dp))
-                Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+                Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false, color = if (warn) MaterialTheme.colorScheme.onError else androidx.compose.ui.graphics.Color.Unspecified)
             }
         }
     }

@@ -28,10 +28,16 @@ sealed interface DepthIconSpec {
     data class TRoller(val dots: Int, override val incomplete: Boolean) : DepthIconSpec
     /** eXtreme Gammon's Rollers, in analyses read from .xg files: "XG", with 0 (Roller), 1 (+) or 2 (++) dots. */
     data class XgRoller(val dots: Int) : DepthIconSpec { override val incomplete: Boolean get() = false }
+    /** A play from XG's opening book: an open book. */
+    data object Book : DepthIconSpec { override val incomplete: Boolean get() = false }
+    /** A play XG rolled out: a die. */
+    data object Rollout : DepthIconSpec { override val incomplete: Boolean get() = false }
 }
 
 /** Maps an analysis [Depth] (1-4 ply, T-Roller, or legacy game search) to its icon shape. */
-fun depthIconSpec(depth: Depth, xg: Int? = null): DepthIconSpec {
+fun depthIconSpec(depth: Depth, xg: Int? = null, book: Boolean = false, rollout: Boolean = false): DepthIconSpec {
+    if (book) return DepthIconSpec.Book
+    if (rollout) return DepthIconSpec.Rollout
     if (xg != null) return DepthIconSpec.XgRoller(xg)
     val search = depth.search
     return if (search != null && search.games > 0) {
@@ -52,15 +58,33 @@ fun depthIconSpec(depth: Depth, xg: Int? = null): DepthIconSpec {
  * T badge with 1-3 dots for T-Roller and legacy game searches.
  */
 @Composable
-fun DepthIcon(depth: Depth, modifier: Modifier = Modifier.size(width = 12.dp, height = 14.dp), cube: Boolean = false, xg: Int? = null) {
-    val spec = depthIconSpec(depth, xg)
+fun DepthIcon(depth: Depth, modifier: Modifier = Modifier.size(width = 12.dp, height = 14.dp), cube: Boolean = false, xg: Int? = null, book: Boolean = false, rollout: Boolean = false) {
+    val spec = depthIconSpec(depth, xg, book, rollout)
     val ink = MaterialTheme.colorScheme.onSurface
     val cutout = MaterialTheme.colorScheme.surface
-    val desc = if (xg != null) "XG Roller" + "+".repeat(xg) else depth.label(cube = cube)
+    val desc = if (book) "XG opening book" else if (rollout) "XG rollout" else if (xg != null) "XG Roller" + "+".repeat(xg) else depth.label(cube = cube)
     Canvas(modifier.semantics { contentDescription = desc }) {
         val sx = size.width / 12f
         val sy = size.height / 14f
         when (spec) {
+            is DepthIconSpec.Book -> {
+                for (page in BOOK_PAGES) {
+                    val p = Path().apply {
+                        moveTo(page[0] * sx, page[1] * sy)
+                        for (i in 2 until page.size step 2) lineTo(page[i] * sx, page[i + 1] * sy)
+                        close()
+                    }
+                    drawPath(p, color = ink)
+                }
+                val lines = Path().apply {
+                    for (s in BOOK_LINES) { moveTo(s[0] * sx, s[1] * sy); lineTo(s[2] * sx, s[3] * sy) }
+                }
+                drawPath(lines, color = cutout, style = Stroke(width = 0.8f * sx))
+            }
+            is DepthIconSpec.Rollout -> {
+                drawRoundRect(color = ink, topLeft = Offset(0.8f * sx, 2f * sy), size = Size(10.4f * sx, 10f * sy), cornerRadius = CornerRadius(2.2f * sx, 2.2f * sy))
+                for (c in ROLLOUT_PIPS) drawCircle(color = cutout, radius = 1.05f * sx, center = Offset(c[0] * sx, c[1] * sy))
+            }
             is DepthIconSpec.XgRoller -> {
                 drawRoundRect(color = ink, topLeft = Offset(0f, 0.6f * sy), size = Size(12f * sx, 9.4f * sy), cornerRadius = CornerRadius(2.1f * sx, 2.1f * sy))
                 val letters = Path().apply {
@@ -140,6 +164,19 @@ fun DepthIcon(depth: Depth, modifier: Modifier = Modifier.size(width = 12.dp, he
     }
 }
 
+/** The two pages of the open book on the icon's 12 x 14 grid (x, y pairs), and the text lines (x1, y1, x2, y2) cut out of them. */
+private val BOOK_PAGES = listOf(
+    floatArrayOf(0.6f, 2.0f, 5.5f, 3.4f, 5.5f, 11.6f, 0.6f, 10.2f),
+    floatArrayOf(6.5f, 3.4f, 11.4f, 2.0f, 11.4f, 10.2f, 6.5f, 11.6f),
+)
+private val BOOK_LINES = listOf(
+    floatArrayOf(1.9f, 4.6f, 4.3f, 5.3f), floatArrayOf(1.9f, 6.8f, 4.3f, 7.5f), floatArrayOf(1.9f, 9.0f, 4.3f, 9.7f),
+    floatArrayOf(7.7f, 5.3f, 10.1f, 4.6f), floatArrayOf(7.7f, 7.5f, 10.1f, 6.8f), floatArrayOf(7.7f, 9.7f, 10.1f, 9.0f),
+)
+
+/** The pips (x, y) of the die of the rollout icon, on the 12 x 14 grid: a three, corner to corner. */
+private val ROLLOUT_PIPS = listOf(floatArrayOf(3.6f, 4.6f), floatArrayOf(6f, 7f), floatArrayOf(8.4f, 9.4f))
+
 /** "XG" as strokes on the icon's 12 x 14 grid (x, y pairs): the two strokes of the X, then the G. */
 private val XG_LETTERS = listOf(
     floatArrayOf(1.5f, 2.6f, 5.0f, 8.0f),
@@ -171,8 +208,10 @@ fun drawDepthIcon(
     ink: Int,
     cutout: Int,
     xg: Int? = null,
+    book: Boolean = false,
+    rollout: Boolean = false,
 ) {
-    val spec = depthIconSpec(depth, xg)
+    val spec = depthIconSpec(depth, xg, book, rollout)
     val sx = width / 12f
     val sy = height / 14f
     fun fill(argb: Int) = Paint().apply { color = argb; isAntiAlias = true }
@@ -186,6 +225,14 @@ fun drawDepthIcon(
         if (close) closePath()
     }.detach()
     when (spec) {
+        is DepthIconSpec.Book -> {
+            for (page in BOOK_PAGES) canvas.drawPath(path(page, true), fill(ink))
+            for (l in BOOK_LINES) canvas.drawPath(path(floatArrayOf(l[0], l[1], l[2], l[3]), false), stroke(cutout, 0.8f * sx))
+        }
+        is DepthIconSpec.Rollout -> {
+            round(0.8f, 2f, 11.2f, 12f, 2.2f, fill(ink))
+            for (c in ROLLOUT_PIPS) canvas.drawCircle(left + c[0] * sx, top + c[1] * sy, 1.05f * sx, fill(cutout))
+        }
         is DepthIconSpec.XgRoller -> {
             round(0f, 0.6f, 12f, 10.0f, 2.1f, fill(ink))
             for (letter in XG_LETTERS) canvas.drawPath(path(letter, false), stroke(cutout, XG_STROKE * sx))

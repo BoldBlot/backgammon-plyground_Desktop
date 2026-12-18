@@ -426,6 +426,8 @@ fun AppNav(app: PlyGroundApp, shell: ShellState, gameVm: GameViewModel, newInsta
     com.boldblot.backgammonplyground.BackHandler(enabled = entry?.destination?.route.let { it == "game" || it?.startsWith("review/") == true }) {}
     // Every view opened over another one has a button back to it, in the side panel and on the toolbar.
     val route = entry?.destination?.route
+    val shellState = LocalShell.current
+    androidx.compose.runtime.SideEffect { shellState.route = route }
     if (route != null && route != START_ROUTE && route != "game") {
         RegisterCommand(Cmd.CLOSE_VIEW, label = backLabel(nav.previousBackStackEntry?.destination?.route)) { nav.popBackStack() }
     }

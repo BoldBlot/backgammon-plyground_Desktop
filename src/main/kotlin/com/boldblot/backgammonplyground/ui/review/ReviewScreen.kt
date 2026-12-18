@@ -63,7 +63,9 @@ import androidx.compose.material.icons.automirrored.filled.NavigateBefore
 import androidx.compose.material.icons.automirrored.filled.NavigateNext
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Restore
@@ -201,6 +203,8 @@ data class ReviewState(
     /** The Cube chip on a checker play: that turn's cube decision is shown instead ([turnCube] once known). */
     val cubeShown: Boolean = false,
     val turnCube: TurnCube? = null,
+    /** Swap players: the opponent at the bottom. Only for this review; never saved. */
+    val swapped: Boolean = false,
     /** Analyzing again: decisions done and in all; null = not running. */
     val progress: Pair<Int, Int>? = null,
     val message: String? = null,
@@ -369,6 +373,7 @@ class ReviewViewModel(
             val match = app.repository.match(matchId)
             val games = app.repository.games(matchId)
             val index = games.indexOfFirst { it.first.number == startGame }.takeIf { it >= 0 } ?: (games.size - 1).coerceAtLeast(0)
+            com.boldblot.backgammonplyground.AppLog.i("Review opened: match $matchId, game ${games.getOrNull(index)?.first?.number} of ${games.size}, " + if (startGame != null) "asked for game $startGame" else "no game asked (last game)")
             // Review opens with Marked on (Review my mistakes keeps to the mistakes; the chip can add them).
             val hasMarks = marksCount && games.any { it.second.marked.isNotEmpty() }
             _state.update {
@@ -405,6 +410,12 @@ class ReviewViewModel(
     }
 
     private fun severityAtLeastError(w: Float) = XgRules.severity(w).atLeast(Severity.ERROR)
+
+    fun toggleSwap() {
+        val on = !_state.value.swapped
+        _state.update { it.copy(swapped = on) }
+        com.boldblot.backgammonplyground.AppLog.i("Review: swap players ${if (on) "on" else "off"} (match $matchId)")
+    }
 
     fun selectGame(i: Int) = _state.update { it.copy(gameIndex = i, position = 0, candidate = null, collapsed = false, cubeShown = false, turnCube = null) }
     fun setFilter(f: ReviewFilter) = _state.update {
@@ -854,6 +865,7 @@ private fun ReviewCommands(st: ReviewState, vm: ReviewViewModel, capture: BoardC
     RegisterCommand(Cmd.ANALYZE_ONE, enabled = st.progress == null && st.current?.auto == false) { one = true }
     var stops by remember { mutableStateOf(false) }
     RegisterCommand(Cmd.REVIEW_STOPS) { stops = true }
+    RegisterCommand(Cmd.SWAP_PLAYERS, checked = st.swapped) { vm.toggleSwap() }
     if (one) {
         ReanalyzeDialog(
             st.settings, gameNumber = null, onDismiss = { one = false }, match = (st.match?.length ?: 0) > 0,
@@ -1008,35 +1020,59 @@ internal fun decisionArrows(d: DecisionRecord, selected: Int?, factor: Float): L
 
 @Composable
 private fun ReviewBoard(st: ReviewState, modifier: Modifier, study: StudyBoard? = null) {
+    // Swap players: the two sides of the board exchanged (each keeps its colour, name and score), for a match recorded from the opponent's seat.
+    val sw = st.swapped
+    fun Board.sw() = if (sw) swapped() else this
+    fun CubeState.sw() = if (sw && owner >= 0) copy(owner = Player.other(owner)) else this
+    fun DiceView.sw() = if (sw) copy(owner = Player.other(owner)) else this
+    val colors = boardColorsFor(st.settings).let { if (sw) it.swapped() else it }
+    val names = matchNames(st.match?.cpuLevel, st.game?.importedPlayer ?: LocalPlayerName.current).let { if (sw) it.second to it.first else it }
     val d = st.current
     val (board, after) = d?.let { reviewBoard(it, st.view, st.candidate) } ?: ((st.game?.board ?: Board.INITIAL) to false)
     val dice = d?.dice?.takeIf { !after }?.let { DiceView(d.player, it.highFirst) }
+    val score = d?.score?.let { if (sw) it.reversed() else it }
     if (study != null) {
         // The Temperature map's position, or a roll's play: nothing to look at in the analysis.
-        BoardWithNames(matchNames(st.match?.cpuLevel, st.game?.importedPlayer ?: LocalPlayerName.current), st.match?.length ?: 0, d?.score, boardColorsFor(st.settings), null) {
+        val b = study.board.sw()
+        BoardWithNames(names, st.match?.length ?: 0, score, colors, null) {
             BoardView(
-                board = study.board, modifier = modifier, colors = boardColorsFor(st.settings), mirrored = st.settings.mirrorBoard,
-                dice = listOfNotNull(study.dice), cube = study.cube, crawford = study.crawford, crawfordSign = st.settings.crawfordSign,
-                dmp = study.dmp, pips = listOf(study.board.pipCount(Player.HUMAN), study.board.pipCount(Player.CPU)),
+                board = b, modifier = modifier, colors = colors, mirrored = st.settings.mirrorBoard,
+                dice = listOfNotNull(study.dice?.sw()), cube = study.cube.sw(), crawford = study.crawford, crawfordSign = st.settings.crawfordSign,
+                dmp = study.dmp, pips = listOf(b.pipCount(Player.HUMAN), b.pipCount(Player.CPU)),
             )
         }
         return
     }
-    BoardWithNames(matchNames(st.match?.cpuLevel, st.game?.importedPlayer ?: LocalPlayerName.current), st.match?.length ?: 0, d?.score, boardColorsFor(st.settings), d?.takeIf { !after }?.let { TurnMark.of(it) }) {
+    val shown = board.sw()
+    val mark = d?.takeIf { !after }?.let { TurnMark.of(it) }?.let { if (sw) it.copy(player = Player.other(it.player)) else it }
+    BoardWithNames(names, st.match?.length ?: 0, score, colors, mark) {
         BoardView(
-            board = board, modifier = modifier,
-            colors = boardColorsFor(st.settings),
+            board = shown, modifier = modifier,
+            colors = colors,
             mirrored = st.settings.mirrorBoard,
-            dice = listOfNotNull(dice),
-            cube = d?.let { decisionCube(it).first } ?: CubeState(),
+            dice = listOfNotNull(dice?.sw()),
+            cube = (d?.let { decisionCube(it).first } ?: CubeState()).sw(),
             cubeOffered = d?.let { decisionCube(it).second } ?: false,
             crawford = d?.crawford ?: st.game?.crawford ?: false,
             crawfordSign = st.settings.crawfordSign,
             dmp = d != null && com.boldblot.backgammonplyground.core.Scoring.isDmp(st.match?.length ?: 0, d.score, d.crawford),
-            pips = listOf(board.pipCount(Player.HUMAN), board.pipCount(Player.CPU)),
-            arrows = if (st.view.arrows) arrowsOf(st) else emptyList(), arrowsAfter = after,
+            pips = listOf(shown.pipCount(Player.HUMAN), shown.pipCount(Player.CPU)),
+            arrows = if (st.view.arrows) arrowsOf(st).map { if (sw) it.copy(player = Player.other(it.player)) else it } else emptyList(), arrowsAfter = after,
         )
     }
+}
+
+/**
+ * Deep dive of the decision shown (card #22), as from a saved position: the play or cube action made first, then the best.
+ * Null when there is no decision, no position to dive into, or nothing to follow.
+ */
+@Composable
+private fun reviewDive(st: ReviewState, vm: ReviewViewModel): (() -> Unit)? {
+    val d = st.current ?: return null
+    val study = remember(d, st.match) { st.match?.let { m -> StudyPosition.of(d, m.length, m.jacoby) } } ?: return null
+    val a = com.boldblot.backgammonplyground.core.PositionAnalysis(checker = d.checker, cube = d.cubeEval)
+    val request = com.boldblot.backgammonplyground.ui.deepdive.DeepDiveRequest.preset(study, a, com.boldblot.backgammonplyground.core.MyAnswer.played(d), null) ?: return null
+    return { vm.app.pendingDeepDive.value = request }
 }
 
 /** Save to My positions, for the decision shown. */
@@ -1052,6 +1088,8 @@ private fun SaveCommand(st: ReviewState, vm: ReviewViewModel) {
         SaveToPositionsDialog(vm.app, study, "Game review", labels, com.boldblot.backgammonplyground.core.MyAnswer.played(d)) { saving = false }
     }
     RegisterCommand(Cmd.SAVE_POSITION, enabled = study != null) { saving = true }
+    val dive = reviewDive(st, vm)
+    RegisterCommand(Cmd.DEEP_DIVE, enabled = dive != null) { dive?.invoke() }
 }
 
 /**
@@ -1102,7 +1140,7 @@ private fun BottomBar(st: ReviewState, vm: ReviewViewModel) {
             IconButton(onClick = vm::next, enabled = st.position < n - 1 || st.gameIndex < st.games.size - 1) { Icon(Icons.AutoMirrored.Filled.NavigateNext, "Next") }
             TextButton(onClick = vm::nextMistake, enabled = st.nextMistake != null) { Text("Next") }
         }
-        if (d != null) ReviewViewChips(st.view, d.move != null || d.illegal != null, vm::setView, null)
+        if (d != null) ReviewViewChips(st.view, d.move != null || d.illegal != null, vm::setView, null, onDeepDive = reviewDive(st, vm))
     }
 }
 

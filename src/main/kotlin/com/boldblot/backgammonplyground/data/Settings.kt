@@ -163,14 +163,20 @@ enum class BlunderSort(val label: String, val short: String) { BIGGEST("Biggest 
  */
 enum class PositionsSort(val label: String, /** On the chip, which shares its row with Filter and Clear. */ val short: String) {
     BIGGEST("Biggest first", "Biggest"), NEWEST("Newest first", "Newest"),
-    BALANCE_LOW("Quiz balance: lowest first", "Balance \u2191"), BALANCE_HIGH("Quiz balance: highest first", "Balance \u2193");
+    BALANCE_LOW("Quiz balance: lowest first", "Balance \u2191"), BALANCE_HIGH("Quiz balance: highest first", "Balance \u2193"),
+    /** Again, Hard, Good, Easy by the grade of the last quiz answer (0.11.2); positions never answered last. */
+    GRADE_AGAIN("Quiz grade: Again first", "Again first");
 
-    /** [all] (newest first, as stored) in this order; [error]: what was played in the game cost, null when not known. */
-    fun <T> sort(all: List<T>, error: (T) -> Float?, balance: (T) -> Int, answered: (T) -> Boolean): List<T> = when (this) {
+    /**
+     * [all] (newest first, as stored) in this order; [error]: what was played in the game cost, null when not known;
+     * [grade]: the grade of the last quiz answer (1 Again to 4 Easy), null when never answered.
+     */
+    fun <T> sort(all: List<T>, error: (T) -> Float?, balance: (T) -> Int, answered: (T) -> Boolean, grade: (T) -> Int? = { null }): List<T> = when (this) {
         NEWEST -> all
         BIGGEST -> all.sortedByDescending { error(it) ?: -1f }
         BALANCE_LOW -> all.filter(answered).sortedBy(balance) + all.filterNot(answered)
         BALANCE_HIGH -> all.filter(answered).sortedByDescending(balance) + all.filterNot(answered)
+        GRADE_AGAIN -> all.filter { grade(it) != null }.sortedBy { grade(it) } + all.filter { grade(it) == null }
     }
 }
 
@@ -230,10 +236,24 @@ const val CUSTOM_SLOTS = 4
 /** Limits of the FSRS Quiz settings (0.11.0): easy and hard times in seconds, and the retention in percent. */
 const val SRS_RETENTION_MIN = 70
 const val SRS_RETENTION_MAX = 97
-const val SRS_EASY_MIN = 2
-const val SRS_EASY_MAX = 30
-const val SRS_HARD_MIN = 31
-const val SRS_HARD_MAX = 600
+/** The Easy | Good | Hard time bar (0.11.4): 1 s up to the bar's maximum [SRS_SCALE_MIN]..[SRS_SCALE_MAX], and Easy < Hard always. */
+const val SRS_TIME_MIN = 1
+const val SRS_SCALE_MIN = 30
+const val SRS_SCALE_MAX = 600
+const val SRS_SCALE_STEP = 30
+
+/**
+ * Brings the easy and hard boundaries and the bar's maximum (seconds) to a state that fits: a Hard above the maximum raises the
+ * maximum (to the next 30 s) when [raiseScale], else is cut to it; Hard is at least 2 s, Easy at least 1 s and below Hard.
+ * Returns (easy, hard, scale).
+ */
+fun fitSrsTimes(easy: Int, hard: Int, scale: Int, raiseScale: Boolean = true): Triple<Int, Int, Int> {
+    var sc = scale.coerceIn(SRS_SCALE_MIN, SRS_SCALE_MAX)
+    if (raiseScale && hard > sc) sc = (((hard + SRS_SCALE_STEP - 1) / SRS_SCALE_STEP) * SRS_SCALE_STEP).coerceIn(SRS_SCALE_MIN, SRS_SCALE_MAX)
+    val h = hard.coerceIn(SRS_TIME_MIN + 1, sc)
+    val e = easy.coerceIn(SRS_TIME_MIN, h - 1)
+    return Triple(e, h, sc)
+}
 
 data class Settings(
     val cpuLevel: CpuLevel = CpuLevel.MISTAKES,
@@ -458,7 +478,9 @@ data class Settings(
     /** How an answer is graded when it is given ([com.boldblot.backgammonplyground.core.Fsrs.GradeRules]); the grade is kept with the answer. */
     val srsUseTime: Boolean = true,
     val srsEasyUnderSec: Int = 10,
-    val srsHardOverSec: Int = 60,
+    val srsHardOverSec: Int = 30,
+    /** The time bar's maximum in Settings → FSRS Quiz (0.11.4), 30 to 600 s; Hard never goes past it. */
+    val srsTimeScaleSec: Int = 60,
     val srsNeutralGrade: com.boldblot.backgammonplyground.core.Fsrs.Rating = com.boldblot.backgammonplyground.core.Fsrs.Rating.HARD,
     /** Mastered (0.11.1): its memory lasts this many days (stability) with no lapse for 180 days; with spaced repetition on this decides Learned instead of the balance. */
     val srsMasteredDays: Int = 90,
@@ -884,6 +906,7 @@ class SettingsStore(file: File) {
         val srsUseTime = booleanPreferencesKey("srs_use_time")
         val srsEasyUnderSec = intPreferencesKey("srs_easy_under_sec")
         val srsHardOverSec = intPreferencesKey("srs_hard_over_sec")
+        val srsTimeScaleSec = intPreferencesKey("srs_time_scale_sec")
         val srsNeutralGrade = stringPreferencesKey("srs_neutral_grade")
         val srsMasteredDays = intPreferencesKey("srs_mastered_days")
         val srsLeechLapses = intPreferencesKey("srs_leech_lapses")
@@ -955,6 +978,9 @@ class SettingsStore(file: File) {
         // Nothing stored yet: a new installation, which starts from the newer defaults. An installation that has
         // settings keeps the old defaults for the keys it lacks, so updating changes nothing it had.
         val d = if (p.asMap().isEmpty()) NEW_INSTALL else Settings()
+        val srsTimes = fitSrsTimes(
+            p[Keys.srsEasyUnderSec] ?: d.srsEasyUnderSec, p[Keys.srsHardOverSec] ?: d.srsHardOverSec, p[Keys.srsTimeScaleSec] ?: d.srsTimeScaleSec,
+        )
         return Settings(
             cpuLevel = p.enum(Keys.level, d.cpuLevel),
             matchLength = p[Keys.length] ?: d.matchLength,
@@ -1087,8 +1113,9 @@ class SettingsStore(file: File) {
             srsEnabled = p[Keys.srsEnabled] ?: d.srsEnabled,
             srsRetentionPct = (p[Keys.srsRetentionPct] ?: d.srsRetentionPct).coerceIn(SRS_RETENTION_MIN, SRS_RETENTION_MAX),
             srsUseTime = p[Keys.srsUseTime] ?: d.srsUseTime,
-            srsEasyUnderSec = (p[Keys.srsEasyUnderSec] ?: d.srsEasyUnderSec).coerceIn(SRS_EASY_MIN, SRS_EASY_MAX),
-            srsHardOverSec = (p[Keys.srsHardOverSec] ?: d.srsHardOverSec).coerceIn(SRS_HARD_MIN, SRS_HARD_MAX),
+            srsEasyUnderSec = srsTimes.first,
+            srsHardOverSec = srsTimes.second,
+            srsTimeScaleSec = srsTimes.third,
             srsNeutralGrade = p.enum(Keys.srsNeutralGrade, d.srsNeutralGrade),
             srsMasteredDays = p[Keys.srsMasteredDays] ?: d.srsMasteredDays,
             srsLeechLapses = p[Keys.srsLeechLapses] ?: d.srsLeechLapses,
@@ -1299,6 +1326,7 @@ class SettingsStore(file: File) {
             p[Keys.srsUseTime] = s.srsUseTime
             p[Keys.srsEasyUnderSec] = s.srsEasyUnderSec
             p[Keys.srsHardOverSec] = s.srsHardOverSec
+            p[Keys.srsTimeScaleSec] = s.srsTimeScaleSec
             p[Keys.srsNeutralGrade] = s.srsNeutralGrade.name
             p[Keys.srsMasteredDays] = s.srsMasteredDays
             p[Keys.srsLeechLapses] = s.srsLeechLapses

@@ -2,6 +2,25 @@
 
 The bracket is the Android version this one was last brought up to date with.
 
+## 0.6.2 (A0.11.6) — 2026-12-18
+
+Linux and Windows. Brought up to date with Android 0.11.6 (builds 147 to 151), and the desktop issues on the board's Reviewed list (#15 to #23):
+
+- **Cube information** (#15, #17): the cube window lists both players, as XG's does: Take Point, Double Point, Cash Point and Too Good Point
+  (dead and live cube), the gammon and backgammon ratios, side by side in a wide window. The cube table shows the **cubeless equity** as XG's
+  panel does: a bar from -1 to +1 with N (now) and D (after a double and take).
+- **Swap players** (#20): Analyze → Swap players turns the Review's board round (the player at the top, the opponent at the bottom; colours,
+  names, score, dice, cube, arrows and pips follow). Temporary: gone when the review closes.
+- **A match from the Match Library opens at game 1** (#19).
+- **XG's icons on an imported .xg match** (#23): only the plays XG's Rollers evaluated show the XG icon (4-ply plays beside a Roller did), the
+  opening book shows a book and a rollout a die.
+- **Deep dive from the Review** (#22): a chip and Analyze → Deep dive… for the decision on the board.
+- **Who acts is plain** (#16): the player to act has a worded mark by the name: "On roll", or "Take or pass?" after a double.
+- **The mouse wheel steps through the plays** (#21) of a candidate list (at the first and last play it scrolls the page again).
+- **Quiz grades and FSRS states as labels** (My positions, Learned, the Quiz menu): Again, Hard, Good, Easy; New, Due, Mastered, Leech; a sort by
+  grade. Never stored: worked out from the answers. **Quick quiz turns red** while today's quota of new positions is open, the grade buttons
+  have an outline, and **FSRS Quiz settings** have one Easy | Good | Hard time bar (Hard now starts at 30 s). No change to the database or the sync.
+
 ## 0.6.1 (A0.11.1) — 2026-12-18
 
 Linux and Windows. Brought up to date with Android 0.11.1 (build 146), and the video player is LGPL now:

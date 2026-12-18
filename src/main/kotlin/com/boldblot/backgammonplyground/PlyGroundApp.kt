@@ -30,7 +30,7 @@ class PlyGroundApp {
     val engine: EngineService by lazy { EngineService() }
     val database: AppDatabase by lazy { AppDatabase.create(DataDirs.file("plyground.db").path) }
     val repository: Repository by lazy { Repository(database) }
-    val positions: PositionsRepository by lazy { PositionsRepository(database) }
+    val positions: PositionsRepository by lazy { PositionsRepository(database, appScope) }
     val sets: com.boldblot.backgammonplyground.data.PositionSetsRepository by lazy { com.boldblot.backgammonplyground.data.PositionSetsRepository(database) }
     /** The background analysis of sets' positions. */
     val setAnalysis: com.boldblot.backgammonplyground.ui.sets.SetAnalysis by lazy { com.boldblot.backgammonplyground.ui.sets.SetAnalysis(this) }
@@ -147,6 +147,9 @@ class PlyGroundApp {
         }
         repository.libraryMax = { settings.settings.first().libraryMax }
         positions.maxPositions = { settings.settings.first().positionsMax }
+        positions.srsRules = {
+            settings.settings.first().let { if (it.srsEnabled) com.boldblot.backgammonplyground.core.Labels.SrsRules(it.srsRetention, it.srsMasteredDays, it.srsLeechLapses) else null }
+        }
         repository.fileMarked = { settings.settings.first().fileMarked }
         repository.onMatchFinished = { id -> if (settings.settings.first().errorsMode == ErrorsMode.TOP_X) fileTopX(id) }
         // Analysis uses the engine chosen in Settings.

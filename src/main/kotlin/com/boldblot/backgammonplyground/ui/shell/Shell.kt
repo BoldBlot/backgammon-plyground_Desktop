@@ -147,6 +147,24 @@ class ShellState(val app: PlyGroundApp) {
         positionsOpen = true
     }
 
+    /** The view on the main board, to refresh what depends on it (the Quick quiz button). Set by the navigation. */
+    var route by mutableStateOf<String?>(null)
+
+    /** FSRS on and today's quota of new positions not met: the Quick quiz button is red. */
+    var quickQuizBehind by mutableStateOf(false)
+
+    /** Works out [quickQuizBehind] from the settings and the answers so far. */
+    suspend fun refreshQuickQuizBehind() {
+        val s = app.settings.settings.first()
+        val behind = if (!s.srsEnabled || s.srsNewPerDay <= 0) false else {
+            val q = com.boldblot.backgammonplyground.ui.positions.dueQueue(app, com.boldblot.backgammonplyground.ui.positions.quizPositions(app, emptyList()), s)
+            q.fresh.isNotEmpty().also {
+                if (it != quickQuizBehind) com.boldblot.backgammonplyground.AppLog.i("Toolbar: Quick quiz ${if (it) "red" else "normal"}: ${q.fresh.size} new left to ask today, ${q.capLeft} left of ${s.srsNewPerDay}, ${q.newAvailable} never answered")
+            }
+        }
+        quickQuizBehind = behind
+    }
+
     /** The saved quick quiz, without its deleted folders. */
     fun quickQuiz() {
         app.appScope.launch {

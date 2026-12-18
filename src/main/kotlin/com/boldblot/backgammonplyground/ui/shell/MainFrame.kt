@@ -97,6 +97,9 @@ private fun importMatch(shell: ShellState) {
 @Composable
 private fun Toolbar(shell: ShellState) {
     val cmds = LocalCommands.current
+    val settings by shell.app.settings.settings.collectAsState(initial = null)
+    // Refreshed when the settings change and whenever another view is shown (back from a quiz).
+    LaunchedEffect(settings, shell.route) { shell.refreshQuickQuizBehind() }
     Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             // The row is long: as the window narrows the view's own buttons lose their names first, then the others.
@@ -107,7 +110,7 @@ private fun Toolbar(shell: ShellState) {
                 ToolButton(Icons.Default.FileOpen, "Import match", iconOnly = compact) { importMatch(shell) }
                 ToolButton(Icons.Default.LibraryBooks, "Match Library", iconOnly = compact) { shell.libraryOpen = true }
                 ToolButton(Icons.Default.Folder, "My positions", iconOnly = compact) { shell.openPositions() }
-                ToolButton(Icons.Default.Bolt, "Quick quiz", iconOnly = compact) { shell.quickQuiz() }
+                ToolButton(Icons.Default.Bolt, "Quick quiz", iconOnly = compact, warn = shell.quickQuizBehind) { shell.quickQuiz() }
                 ToolButton(Icons.Default.BarChart, "Statistics", iconOnly = compact) { shell.statisticsOpen = true }
                 ToolButton(Icons.Default.Edit, "Analyze Position", iconOnly = compact) { shell.open("position") }
                 Spacer(Modifier.width(14.dp))
@@ -322,6 +325,7 @@ fun FrameWindowScope.AppMenuBar(shell: ShellState, gameVm: GameViewModel, onFull
             CmdItem(cmds, Cmd.PREVIOUS, "Previous decision", KeyShortcut(Key.DirectionLeft))
             CmdItem(cmds, Cmd.NEXT, "Next decision", KeyShortcut(Key.DirectionRight))
             CmdItem(cmds, Cmd.REVIEW_STOPS, "Previous/Next stop at…")
+            CmdCheck(cmds, Cmd.SWAP_PLAYERS, "Swap players")
             Separator()
             CmdItem(cmds, Cmd.SAVE_POSITION, "Save to My positions…")
             Item("Engine speed test…") { shell.speedTestOpen = true }

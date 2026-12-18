@@ -40,7 +40,6 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
@@ -287,6 +286,10 @@ object PositionShare {
         val plies: Int? = null,
         /** The dots of the "XG" icon drawn instead, for a play one of XG's Rollers evaluated ([XgImport.rollerDots]). */
         val xg: Int? = null,
+        /** The play is from XG's opening book: a book icon is drawn ([XgImport.isBook]). */
+        val book: Boolean = false,
+        /** The play was rolled out by XG: a die icon is drawn ([XgImport.isRollout]). */
+        val rollout: Boolean = false,
         /** The same depth in words ("4-ply", "T-Roller 48"), for the copied text. */
         val depth: String? = null,
         /** The chances behind [chances] (win, gammon, backgammon, lose gammon, lose backgammon; the deciding player's), for the copied text. */
@@ -379,7 +382,7 @@ object PositionShare {
             return shown.map { i ->
                 val c = a.candidates[i]
                 line("${i + 1}. ${MoveNotation.format(board, player, c.move)}", c.equity, a.bestEquity, i == playedIndex)
-                    .copy(chances = chancesText(c.probs), plies = c.plies, xg = XgImport.rollerDots(c, a), depth = Depth.of(c.plies).copy(incomplete = false).label(cube = true),
+                    .copy(chances = chancesText(c.probs), plies = c.plies, xg = XgImport.rollerDots(c, a), book = XgImport.isBook(c, a), rollout = XgImport.isRollout(c, a), depth = Depth.of(c.plies).copy(incomplete = false).label(cube = true),
                         probs = c.probs.takeIf { it.size >= 5 })
             }
         }
@@ -528,7 +531,7 @@ object PositionShare {
             // The play's line; with chances under it, the pair is centred in the block, and the equity beside both.
             val line1 = if (withChances) y + text * 1.15f else mid
             val textX = if (l.plies != null) pad + iconW + iconGap else pad
-            l.plies?.let { drawDepthIcon(c, Depth.of(it), pad, line1 - text * 0.35f - iconH / 2f, iconW, iconH, dark, rowTint, xg = l.xg) }
+            l.plies?.let { drawDepthIcon(c, Depth.of(it), pad, line1 - text * 0.35f - iconH / 2f, iconW, iconH, dark, rowTint, xg = l.xg, book = l.book, rollout = l.rollout) }
             val row = l.text + if (l.played) "   (${l.tag ?: playedTag} · ${l.severity.label})" else ""
             var font = if (l.played) bold else sans
             // A long name in the tag: the line is set smaller rather than run into the equity.

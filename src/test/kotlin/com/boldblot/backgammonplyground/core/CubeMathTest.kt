@@ -62,4 +62,34 @@ class CubeMathTest {
         val leader = MatchCube(met, listOf(0.75f, 0f, 0f, 0f, 0f), 2, 6, false, 0.68)
         assertEquals(1 - 0.25 * 0.5, leader.cubeful(CubeView.THEIRS, 2), 1e-6)
     }
+
+    @Test
+    fun `cubeless equity in money and in a match`() {
+        val p = listOf(0.6f, 0.2f, 0.01f, 0.1f, 0.005f)
+        val money = CubeContext(0, listOf(0, 0), false, true, CubeState(), Player.HUMAN)
+        assertEquals(2 * 0.6 - 1 + 0.2 + 0.01 - 0.1 - 0.005, cubelessEquity(p, money)!!.n, 1e-6)
+        // Doubled and taken, a money game is worth twice as much.
+        assertEquals(2 * cubelessEquity(p, money)!!.n, cubelessEquity(p, money)!!.d, 1e-9)
+        // Double match point: gammons are worth no more than a win.
+        val dmp = CubeContext(1, listOf(0, 0), false, true, CubeState(), Player.HUMAN)
+        assertEquals(2 * 0.6 - 1, cubelessEquity(p, dmp)!!.n, 1e-6)
+        // A match: the dead cube, in units of the cube, falls between the money value and a plain win-loss.
+        val m = CubeContext(5, listOf(1, 2), false, true, CubeState(), Player.HUMAN)
+        val q = cubelessEquity(p, m)!!
+        val e = q.n
+        assertTrue("$e", e > 0.1 && e < 0.45)
+        // Doubled, a 4-away/3-away match: the dead cube at twice the value, per unit of today's cube.
+        val mc = MatchCube(met, p, 4, 3, false, 0.68)
+        assertEquals(mc.toEmg(mc.dead(2), 1), q.d, 1e-9)
+        assertTrue("${q.d}", q.d > q.n)
+        assertEquals(null, cubelessEquity(p.take(3), money))
+    }
+
+    @Test
+    fun `swapping the players twice is the same board and the pips change sides`() {
+        val b = Board.INITIAL.applyMove(Player.HUMAN, Move(listOf(Step(23, 17), Step(12, 10))))
+        assertEquals(b, b.swapped().swapped())
+        assertEquals(b.pipCount(Player.HUMAN), b.swapped().pipCount(Player.CPU))
+        assertEquals(b.pipCount(Player.CPU), b.swapped().pipCount(Player.HUMAN))
+    }
 }

@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -46,6 +47,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.foundation.text.appendInlineContent
 import com.boldblot.backgammonplyground.core.Board
+import com.boldblot.backgammonplyground.core.CubelessEquity
+import com.boldblot.backgammonplyground.core.cubelessEquity
 import com.boldblot.backgammonplyground.core.Candidate
 import com.boldblot.backgammonplyground.core.CheckerAnalysis
 import com.boldblot.backgammonplyground.core.CubeEval
@@ -305,7 +308,19 @@ fun CandidateList(
 ) {
     val best = analysis.bestEquity
     val window = androidx.compose.ui.platform.LocalWindowInfo.current
-    Column(Modifier.fillMaxWidth()) {
+    // The mouse wheel steps through the plays shown (card #21), as the arrow keys step the selection elsewhere. At the first and
+    // the last row the wheel is left alone, so the page behind goes on scrolling.
+    val shownIndices = analysis.candidates.indices.filter { i -> i < maxRows || i == highlightIndex || i == checkIndex || i in triedIndices || i == finalIndex }
+    val wheel = if (onSelect == null) Modifier else Modifier.onPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Scroll) { e ->
+        val dy = e.changes.fold(0f) { sum, c -> sum + c.scrollDelta.y }
+        val at = shownIndices.indexOf(selectedIndex ?: highlightIndex ?: -1)
+        val to = if (dy > 0f) at + 1 else if (dy < 0f) at - 1 else at
+        if (dy != 0f && to != at && to in shownIndices.indices) {
+            onSelect(shownIndices[to], analysis.candidates[shownIndices[to]])
+            e.changes.forEach { it.consume() }
+        }
+    }
+    Column(Modifier.fillMaxWidth().then(wheel)) {
         val rows = analysis.candidates.withIndex().filter { (i, _) -> i < maxRows || i == highlightIndex || i == checkIndex || i in triedIndices || i == finalIndex }
         for ((i, c) in rows) {
             val depth = Depth.of(c.plies)
@@ -371,7 +386,7 @@ fun CandidateList(
                     .padding(horizontal = 8.dp, vertical = 6.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    DepthIcon(depth, Modifier.size(width = 12.dp, height = 14.dp), xg = com.boldblot.backgammonplyground.core.XgImport.rollerDots(c, analysis))
+                    DepthIcon(depth, Modifier.size(width = 12.dp, height = 14.dp), xg = com.boldblot.backgammonplyground.core.XgImport.rollerDots(c, analysis), book = com.boldblot.backgammonplyground.core.XgImport.isBook(c, analysis), rollout = com.boldblot.backgammonplyground.core.XgImport.isRollout(c, analysis))
                     Spacer(Modifier.width(6.dp))
                     Text("${i + 1}", Modifier.width(if (analysis.candidates.size > 99) 30.dp else if (analysis.candidates.size > 9) 24.dp else 18.dp), style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -601,6 +616,11 @@ fun CubeTable(
         val human = c.human to c.humanRim
         val cpu = c.cpu to c.cpuRim
         if (eval.probs.size >= 5) ChancesRows(eval.probs, if (rollerHuman) human else cpu, if (rollerHuman) cpu else human)
+        // The doubler's cubeless equity, as XG shows it (needs the position's score and cube); its icon opens the Cube information.
+        var infoShown by androidx.compose.runtime.remember(situation, eval) { androidx.compose.runtime.mutableStateOf(false) }
+        situation?.let { s -> cubelessEquity(eval.probs, s.ctx) }?.let { e ->
+            CubelessEquityBar(e, onInfo = if (kind?.isRaccoonDecision != true) ({ infoShown = true }) else null)
+        }
         val spread = eval.spread?.takeIf { LocalCubeSpread.current }
         val spreadShown = androidx.compose.runtime.remember(eval) { androidx.compose.runtime.mutableStateOf(false) }
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -624,7 +644,48 @@ fun CubeTable(
             "No double against Double/take: ± ${"%.3f".format(java.util.Locale.US, spread)} (standard error of the played-out games). Closer than that is a toss-up.",
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        if (situation != null && kind?.isRaccoonDecision != true) CubeExtras(situation, eval, rollerHuman, race)
+        if (situation != null && kind?.isRaccoonDecision != true) CubeExtras(situation, eval, rollerHuman, race, infoShown, { infoShown = it }, dots = (if (rollerHuman) human else cpu) to (if (rollerHuman) cpu else human))
+    }
+}
+
+/**
+ * XG's Cubeless Equity panel: a bar from -1 to +1 with a marker at [e].n, and N (the cube as it is) and D (after a
+ * double and take) beside it. The cube icon at the left opens the Cube information window ([onInfo]).
+ */
+@Composable
+private fun CubelessEquityBar(e: CubelessEquity, onInfo: (() -> Unit)?) {
+    val track = MaterialTheme.colorScheme.outlineVariant
+    val good = Color(0xFF2E9E4F)
+    val bad = Color(0xFFD14B3F)
+    val tick = MaterialTheme.colorScheme.onSurface
+    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Cubeless equity", style = MaterialTheme.typography.labelMedium)
+                if (onInfo != null) androidx.compose.material3.IconButton(onClick = onInfo, Modifier.size(28.dp)) {
+                    Icon(
+                        Icons.Outlined.Info, "Cube information",
+                        Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+            androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(14.dp).padding(vertical = 2.dp)) {
+                val r = size.height / 2
+                drawRoundRect(track, cornerRadius = androidx.compose.ui.geometry.CornerRadius(r, r))
+                val mid = size.width / 2
+                val x = ((e.n.coerceIn(-1.0, 1.0) + 1) / 2 * size.width).toFloat()
+                // Filled from the centre to the equity: green for a leading player on roll, red for a trailing one.
+                val left = minOf(mid, x)
+                drawRect(if (e.n >= 0) good else bad, androidx.compose.ui.geometry.Offset(left, 0f), androidx.compose.ui.geometry.Size(kotlin.math.abs(x - mid), size.height))
+                drawLine(tick, androidx.compose.ui.geometry.Offset(mid, 0f), androidx.compose.ui.geometry.Offset(mid, size.height), strokeWidth = 2f)
+                drawCircle(tick, radius = size.height * 0.28f, center = androidx.compose.ui.geometry.Offset(x.coerceIn(r, size.width - r), r))
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(horizontalAlignment = Alignment.End) {
+            Text("N: ${eq(e.n)}", style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold)
+            Text("D: ${eq(e.d)}", style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold)
+        }
     }
 }
 

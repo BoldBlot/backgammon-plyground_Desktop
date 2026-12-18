@@ -45,10 +45,11 @@ import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.AssistChip
-import com.boldblot.backgammonplyground.data.SRS_EASY_MAX
-import com.boldblot.backgammonplyground.data.SRS_EASY_MIN
-import com.boldblot.backgammonplyground.data.SRS_HARD_MAX
-import com.boldblot.backgammonplyground.data.SRS_HARD_MIN
+import com.boldblot.backgammonplyground.data.SRS_SCALE_MAX
+import com.boldblot.backgammonplyground.data.SRS_SCALE_MIN
+import com.boldblot.backgammonplyground.data.SRS_SCALE_STEP
+import com.boldblot.backgammonplyground.data.SRS_TIME_MIN
+import com.boldblot.backgammonplyground.data.fitSrsTimes
 import com.boldblot.backgammonplyground.data.SRS_RETENTION_MAX
 import com.boldblot.backgammonplyground.data.SRS_RETENTION_MIN
 import com.boldblot.backgammonplyground.data.LibraryFilter
@@ -91,6 +92,7 @@ import androidx.compose.material.icons.filled.LibraryAdd
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.DropdownMenuItem
@@ -105,6 +107,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RangeSlider
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
@@ -116,6 +119,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -584,7 +588,7 @@ fun HistoryScreen(
                     HistoryRow(
                         m, selected = m.id in selection.selected, progress = analysisProgress[m.id],
                         onPress = { ctrl, shift -> selection = selection.press(m.id, order, ctrl, shift) },
-                        onOpen = { shell.open("review/${m.id}") },
+                        onOpen = { shell.open("review/${m.id}?game=1") },
                         onTranscribe = { shell.transcribe(matchId = m.id) },
                         // Only rows on show: one the filter hides is not acted on unseen.
                         targets = { selection.targets(m.id).let { ids -> list.filter { it.id in ids } } },
@@ -607,8 +611,11 @@ fun HistoryScreen(
             MatImport.replay(f.match, side, skipBad = f.xg != null).let { im -> if (f.xg != null) XgImport.withAnalysis(im, f.xg, side) else im }
         }
         f.xg?.let {
-            val rollers = im.games.sumOf { g -> g.state.decisions.sumOf { d -> d.checker?.candidates?.count { c -> c.xgLevel != null } ?: 0 } }
-            com.boldblot.backgammonplyground.AppLog.i("Import: .xg analysis, $rollers plays evaluated by XG's Rollers")
+            val plays = im.games.flatMap { g -> g.state.decisions.mapNotNull { d -> d.checker } }
+            val rollers = plays.sumOf { a -> a.candidates.count { c -> XgImport.rollerDots(c, a) != null } }
+            val book = plays.sumOf { a -> a.candidates.count { c -> XgImport.isBook(c, a) } }
+            val rolled = plays.sumOf { a -> a.candidates.count { c -> XgImport.isRollout(c, a) } }
+            com.boldblot.backgammonplyground.AppLog.i("Import: .xg analysis, $rollers plays evaluated by XG's Rollers, $book from its opening book, $rolled rolled out")
         }
         if (watched) AppLog.i("Import: neither player (watched) ${im.names[0]} vs ${im.names[1]}, both players' mistakes: $both")
         onImported(app.repository.importMatch(im, both, withAnalysis = f.xg != null, minError = settings?.newErrorsMin ?: 0f, watched = watched))
@@ -742,7 +749,7 @@ fun NewErrorsScreen(
     val shown = errors?.filter { filter.isEmpty() || Labels.matches(it.labels, filter) }
     val scope = rememberCoroutineScope()
     val setFilter: (Set<String>) -> Unit = { f -> scope.launch { app.settings.update { s -> s.copy(blunderFilter = f) } } }
-    val filterKeys = settings?.labelKeys.orEmpty().filterNot { Labels.isMine(it) || Labels.isTrend(it) }
+    val filterKeys = settings?.labelKeys.orEmpty().filterNot { Labels.isMine(it) || Labels.isQuizDerived(it) }
     suspend fun reload() { errors = app.repository.blunders(sort, marked = marked) }
     LaunchedEffect(sort, refreshKey) { reload() }
     com.boldblot.backgammonplyground.ui.positions.FolderScaffold(
@@ -1155,6 +1162,68 @@ private fun SrsStepper(label: String, value: String, enabled: Boolean = true, ca
 }
 
 /**
+ * The Easy | Good | Hard time bar of Settings → FSRS Quiz (0.11.4): two thumbs on one scale, 1 s up to [Settings.srsTimeScaleSec] (a ± row sets
+ * that maximum). The values are saved when a thumb is let go.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SrsTimeBar(s: Settings, enabled: Boolean, update: (f: (Settings) -> Settings) -> Unit) {
+    val scale = s.srsTimeScaleSec
+    var easy by remember(s.srsEasyUnderSec, scale) { mutableIntStateOf(s.srsEasyUnderSec) }
+    var hard by remember(s.srsHardOverSec, scale) { mutableIntStateOf(s.srsHardOverSec) }
+    val dim = MaterialTheme.colorScheme.onSurfaceVariant
+    SrsStepper(
+        "Bar goes up to", "$scale s", enabled, scale > SRS_SCALE_MIN, scale < SRS_SCALE_MAX,
+        { setScale(s, scale - SRS_SCALE_STEP, update) },
+        { setScale(s, scale + SRS_SCALE_STEP, update) },
+    )
+    Text(
+        "Right in under $easy s: Easy  ·  $easy–$hard s: Good  ·  over $hard s: Hard", Modifier.padding(top = 8.dp),
+        style = MaterialTheme.typography.bodyMedium, color = if (enabled) Color.Unspecified else dim,
+    )
+    RangeSlider(
+        value = easy.toFloat()..hard.toFloat(),
+        onValueChange = { r ->
+            var e = Math.round(r.start); var h = Math.round(r.endInclusive)
+            if (h <= e) { if (e != easy) e = h - 1 else h = e + 1 }
+            if (e < SRS_TIME_MIN) { e = SRS_TIME_MIN; h = e + 1 }
+            if (h > scale) { h = scale; e = h - 1 }
+            easy = e; hard = h
+        },
+        onValueChangeFinished = {
+            val (e, h, sc) = fitSrsTimes(easy, hard, scale)
+            if (e != s.srsEasyUnderSec || h != s.srsHardOverSec) {
+                AppLog.i("FSRS time bar: Easy under ${s.srsEasyUnderSec} s -> $e s, Hard over ${s.srsHardOverSec} s -> $h s (bar to $sc s)")
+                update { it.copy(srsEasyUnderSec = e, srsHardOverSec = h, srsTimeScaleSec = sc) }
+            }
+        },
+        valueRange = SRS_TIME_MIN.toFloat()..scale.toFloat(), steps = scale - SRS_TIME_MIN - 1, enabled = enabled,
+    )
+    // The three bands under the bar, sized like the bar (the thumbs sit 10 dp in from each end).
+    val span = (scale - SRS_TIME_MIN).toFloat()
+    val bands = listOf(
+        Triple("Easy", (easy - SRS_TIME_MIN) / span, MaterialTheme.colorScheme.tertiaryContainer),
+        Triple("Good", (hard - easy) / span, MaterialTheme.colorScheme.secondaryContainer),
+        Triple("Hard", (scale - hard) / span, MaterialTheme.colorScheme.errorContainer),
+    )
+    Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
+        bands.forEach { (name, share, colour) ->
+            if (share > 0f) Box(
+                Modifier.weight(share).height(24.dp).background(if (enabled) colour else colour.copy(alpha = 0.4f)),
+                contentAlignment = Alignment.Center,
+            ) { if (share >= 0.12f) Text(name, style = MaterialTheme.typography.labelSmall, color = if (enabled) Color.Unspecified else dim, maxLines = 1) }
+        }
+    }
+}
+
+/** Sets the bar's maximum (a lower one cuts Hard, and Easy with it, to fit). */
+private fun setScale(s: Settings, scale: Int, update: (f: (Settings) -> Settings) -> Unit) {
+    val (e, h, sc) = fitSrsTimes(s.srsEasyUnderSec, s.srsHardOverSec, scale.coerceIn(SRS_SCALE_MIN, SRS_SCALE_MAX), raiseScale = false)
+    AppLog.i("FSRS time bar: bar to ${s.srsTimeScaleSec} s -> $sc s, Easy $e s, Hard $h s")
+    update { it.copy(srsEasyUnderSec = e, srsHardOverSec = h, srsTimeScaleSec = sc) }
+}
+
+/**
  * Settings → FSRS Quiz (0.11.0): the Due order of the quiz, how often positions come back, and how an answer is graded.
  * The grade is worked out when the answer is given and kept with it, so a change here affects only the answers to come.
  */
@@ -1192,18 +1261,10 @@ private fun FsrsQuizSettings(s: Settings, update: (f: (Settings) -> Settings) ->
     )
     Toggle("The time you take decides Easy and Hard", s.srsUseTime, enabled = on) { v -> update { it.copy(srsUseTime = v) } }
     val timed = on && s.srsUseTime
-    SrsStepper(
-        "Easy: right in under", "${s.srsEasyUnderSec} s", timed, s.srsEasyUnderSec > SRS_EASY_MIN, s.srsEasyUnderSec < SRS_EASY_MAX,
-        { update { it.copy(srsEasyUnderSec = (it.srsEasyUnderSec - 1).coerceAtLeast(SRS_EASY_MIN)) } },
-        { update { it.copy(srsEasyUnderSec = (it.srsEasyUnderSec + 1).coerceAtMost(SRS_EASY_MAX)) } },
-    )
-    SrsStepper(
-        "Hard: right in over", "${s.srsHardOverSec} s", timed, s.srsHardOverSec > SRS_HARD_MIN, s.srsHardOverSec < SRS_HARD_MAX,
-        { update { it.copy(srsHardOverSec = (it.srsHardOverSec - 5).coerceAtLeast(SRS_HARD_MIN)) } },
-        { update { it.copy(srsHardOverSec = (it.srsHardOverSec + 5).coerceAtMost(SRS_HARD_MAX)) } },
-    )
+    SrsTimeBar(s, timed, update)
     Note(
-        "A right answer in between is Good. The time counts only while the quiz is in front of you. Off: every right answer is Good. " +
+        "The two thumbs are the borders: a right answer before the first is Easy, after the second Hard, and in between Good. " +
+            "The time counts only while the quiz is in front of you. Off: every right answer is Good. " +
             "A timed quiz counts the time on its clock.",
     )
     Chips(
@@ -1229,7 +1290,7 @@ private fun FsrsQuizSettings(s: Settings, update: (f: (Settings) -> Settings) ->
         update {
             it.copy(
                 srsRetentionPct = d.srsRetentionPct, srsNewPerDay = d.srsNewPerDay, srsUseTime = d.srsUseTime,
-                srsEasyUnderSec = d.srsEasyUnderSec, srsHardOverSec = d.srsHardOverSec, srsNeutralGrade = d.srsNeutralGrade,
+                srsEasyUnderSec = d.srsEasyUnderSec, srsHardOverSec = d.srsHardOverSec, srsTimeScaleSec = d.srsTimeScaleSec, srsNeutralGrade = d.srsNeutralGrade,
                 srsMasteredDays = d.srsMasteredDays, srsLeechLapses = d.srsLeechLapses, srsFlip = d.srsFlip,
             )
         }
@@ -1658,7 +1719,7 @@ private fun NewAutofilterDialog(s: Settings, onDismiss: () -> Unit, onAdd: (name
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(ChipGapH), verticalArrangement = Arrangement.spacedBy(ChipGapV)) {
                     AutofilterLevel.entries.forEach { l -> FilterChip(selected = level == l, onClick = { level = l }, label = { Text(l.label) }) }
                 }
-                s.labelKeys.filter { Labels.group(it) != LabelGroup.SIZE && !Labels.isTrend(it) }.groupBy { Labels.group(it) }.forEach { (g, keys) ->
+                s.labelKeys.filter { Labels.group(it) != LabelGroup.SIZE && !Labels.isQuizDerived(it) }.groupBy { Labels.group(it) }.forEach { (g, keys) ->
                     Text(g.title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 8.dp))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(ChipGapH), verticalArrangement = Arrangement.spacedBy(ChipGapV)) {
                         keys.forEach { k ->

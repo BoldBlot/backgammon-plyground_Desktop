@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
@@ -78,7 +79,7 @@ val LocalNamesScale = staticCompositionLocalOf { Settings().namesScale }
 
 /**
  * [board] with the players' names above and below it, against its right edge. [names] are the bottom (Player.HUMAN) and the
- * top player's; [score] (by player, in a match to [matchLength]) follows each name; [mark] puts a die, or "Take/pass?", by
+ * top player's; [score] (by player, in a match to [matchLength]) follows each name; [mark] puts a pill, "On roll" or "Take or pass?", by
  * one of them. The strips keep their room without a mark, so the board does not move.
  */
 @Composable
@@ -128,10 +129,22 @@ private fun NameStrip(name: String, player: Int, score: String?, colors: BoardCo
         Modifier.padding(end = 4.dp),
         horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically,
     ) {
-        // The mark stands before the name, so the name and the score stay put.
+        // The mark stands before the name, so the name and the score stay put. It is a worded pill, so that who acts is
+        // plain at a glance (card #16): "On roll", or "Take or pass?" for the player who has been doubled.
         if (mine != null) {
-            if (mine.answer) Text("Take/pass?", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-            else Icon(Icons.Default.Casino, "On roll", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+            Row(
+                Modifier.background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(10.dp)).padding(horizontal = 8.dp, vertical = 1.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (!mine.answer) {
+                    Icon(Icons.Default.Casino, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                    Spacer(Modifier.width(4.dp))
+                }
+                Text(
+                    if (mine.answer) "Take or pass?" else "On roll", style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer, fontWeight = FontWeight.Bold, maxLines = 1,
+                )
+            }
             Spacer(Modifier.width(8.dp))
         }
         Box(Modifier.size(12.dp).background(if (player == Player.HUMAN) colors.human else colors.cpu, CircleShape))
