@@ -77,7 +77,7 @@ jobs:
 
       - name: Play the codecs with the packaged libmpv
         env:
-          JAVA_TOOL_OPTIONS: -Dcompose.application.resources.dir=${{ github.workspace }}/build/compose/binaries/main/app/BackgammonPlyGround/app/resources
+          JAVA_TOOL_OPTIONS: -Dplyground.requireLibmpv=true -Dcompose.application.resources.dir=${{ github.workspace }}/build/compose/binaries/main/app/BackgammonPlyGround/app/resources
         run: ./gradlew test --tests '*VideoPlayerTest*' --console=plain
 
       - name: Zip the portable folder

@@ -9,8 +9,18 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 
-/** Against the system's libmpv, with two short videos made by ffmpeg; skipped without them. */
+/**
+ * Against the system's libmpv, with two short videos made by ffmpeg; skipped without them. With -Dplyground.requireLibmpv=true
+ * (the Windows workflow, which tests the packaged DLLs) a library that does not load fails the test instead of skipping it.
+ */
 class VideoPlayerTest {
+    private val require = System.getProperty("plyground.requireLibmpv") == "true"
+
+    private fun available(player: VideoPlayer) {
+        if (require) assertEquals("libmpv must load", null, player.unavailable)
+        else assumeTrue("libmpv", player.unavailable == null)
+    }
+
     @get:Rule val folder = TemporaryFolder()
 
     private fun video(name: String, colour: String): File {
@@ -20,7 +30,7 @@ class VideoPlayerTest {
                 "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=$colour:s=320x180:r=25:d=4", "-pix_fmt", "yuv420p", out.path,
             ).inheritIO().start().waitFor() == 0
         }.getOrDefault(false)
-        assumeTrue("ffmpeg", made)
+        if (require) assertTrue("ffmpeg made $name", made) else assumeTrue("ffmpeg", made)
         return out
     }
 
@@ -44,7 +54,7 @@ class VideoPlayerTest {
         val red = video("first file ą.mp4", "red")
         val blue = video("second.mp4", "blue")
         VideoPlayer(silent = true).use { player ->
-            assumeTrue("libmpv", player.unavailable == null)
+            available(player)
             player.setSize(320, 180)
             player.setFiles(listOf(red.path, blue.path))
             await("the first file") { player.state.value.length > 3000 && player.frame.value != null }
@@ -114,7 +124,7 @@ class VideoPlayerTest {
             }.getOrDefault(false)
             if (!made) continue
             VideoPlayer(silent = true).use { player ->
-                assumeTrue("libmpv", player.unavailable == null)
+                available(player)
                 player.setSize(320, 180)
                 player.setFiles(listOf(out.path))
                 await("$name opens") { player.state.value.length > 2000 && player.frame.value != null }
@@ -123,7 +133,7 @@ class VideoPlayerTest {
                 played++
             }
         }
-        assumeTrue("no codec could be made", played > 0)
+        if (require) assertEquals("clips played", clips.size, played) else assumeTrue("no codec could be made", played > 0)
     }
     /** With a package's resources folder given, the player runs on the library bundled there (the LGPL build), not the system's. */
     @Test
@@ -131,7 +141,7 @@ class VideoPlayerTest {
         val res = System.getProperty("compose.application.resources.dir")
         assumeTrue("no package resources", res != null && File(res, "native/mpv/load-order.txt").isFile)
         VideoPlayer(silent = true).use { player ->
-            assumeTrue("libmpv", player.unavailable == null)
+            available(player)
             val maps = File("/proc/self/maps").takeIf { it.isFile }?.readText()
             assumeTrue("Linux only", maps != null)
             assertTrue("the bundled libmpv is not the one loaded", maps!!.contains(File(res, "native/mpv/libmpv.so.2").canonicalPath))
