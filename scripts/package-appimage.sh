@@ -14,8 +14,13 @@ DIR=build/dist/AppDir
 rm -rf "$DIR"
 mkdir -p "$DIR"
 cp -a build/compose/binaries/main/app/BackgammonPlyGround "$DIR/BackgammonPlyGround"
-# The video player's libmpv, so that the AppImage needs no package installed.
-scripts/bundle-libmpv.sh "$DIR/BackgammonPlyGround/lib/app/resources/native/mpv"
+# The video player's libmpv, so that the AppImage needs no package installed: the LGPL build (no GPL code) of
+# scripts/build-libmpv-lgpl.sh, built here if LIBMPV_PREFIX is not given, and checked before it goes in.
+LIBMPV_PREFIX=${LIBMPV_PREFIX:-build/libmpv-lgpl/prefix}
+[ -f "$LIBMPV_PREFIX/lib/libmpv.so.2" ] || scripts/build-libmpv-lgpl.sh "$LIBMPV_PREFIX" > build/build-libmpv-lgpl.log 2>&1 \
+    || { tail -30 build/build-libmpv-lgpl.log; exit 1; }
+LIBMPV_PREFIX=$LIBMPV_PREFIX scripts/bundle-libmpv.sh "$DIR/BackgammonPlyGround/lib/app/resources/native/mpv"
+scripts/check-libmpv-lgpl.sh "$DIR/BackgammonPlyGround/lib/app/resources/native/mpv"
 cp src/main/composeResources/drawable/plyground_logo.png "$DIR/backgammon-plyground.png"
 ln -s backgammon-plyground.png "$DIR/.DirIcon"
 cat > "$DIR/AppRun" <<'RUN'

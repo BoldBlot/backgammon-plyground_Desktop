@@ -134,11 +134,16 @@ val stageAppResources = tasks.register<Sync>("stageAppResources") {
         // The GPU games' library: only where libvulkan was found at build time (engine/CMakeLists.txt).
         from(layout.buildDirectory.file("engine/$level/${System.mapLibraryName("vkgames-$level")}")) { into("$nativeOsDir/native") }
     }
-    // The video player's library for the Windows packages, given by the GitHub workflow (-PlibmpvDll=...), with its licence.
+    // The video player's library for the Windows packages, given by the GitHub workflow (-PlibmpvDll=... or -PlibmpvDir=...), with its licence.
     providers.gradleProperty("libmpvDll").orNull?.let { dll ->
         require(file(dll).isFile) { "libmpvDll: no such file: $dll" }
         from(dll) { into("$nativeOsDir/native") }
         from("packaging") { include("libmpv-*.txt"); into("$nativeOsDir/native") }
+    }
+    // Or a folder (-PlibmpvDir=...): libmpv-2.dll with the DLLs of the LGPL build beside it, and the notices (scripts/build-libmpv-lgpl-windows.sh).
+    providers.gradleProperty("libmpvDir").orNull?.let { dir ->
+        require(file("$dir/libmpv-2.dll").isFile) { "libmpvDir: no libmpv-2.dll in $dir" }
+        from(dir) { include("*.dll", "libmpv-*.txt"); into("$nativeOsDir/native") }
     }
     dependsOn(engineBuildTasks)
 }

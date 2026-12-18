@@ -57,7 +57,7 @@ internal interface LibMpv : Library {
 
         /** What to tell the user when [load] failed. */
         val missingText: String
-            get() = if (DataDirs.isWindows) "Video needs libmpv-2.dll, which did not load. It also needs vulkan-1.dll, which comes with the graphics driver."
+            get() = if (DataDirs.isWindows) "Video needs libmpv-2.dll, which did not load."
             else "Video needs libmpv. Install the libmpv2 package (sudo apt install libmpv2), then start the app again."
     }
 }

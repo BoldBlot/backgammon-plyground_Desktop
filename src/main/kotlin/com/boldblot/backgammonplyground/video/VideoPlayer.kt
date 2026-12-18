@@ -176,6 +176,9 @@ class VideoPlayer(private val silent: Boolean = false) : AutoCloseable {
         if (to.file != file) open(to.file, to.ms / 1000.0) else seekWithin(to.ms / 1000.0)
     }
 
+    /** The place [globalMs] of a recording in several files, on [map] (the lengths of the files given to [setFiles]). */
+    fun seekGlobal(globalMs: Long, map: TimelineMap) = seek(map.toStamp(globalMs))
+
     /** One picture forwards or back; the video stops. */
     fun step(forward: Boolean) = ask {
         if (file < 0) return@ask

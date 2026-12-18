@@ -24,36 +24,42 @@ jobs:
           distribution: temurin
           java-version: '25'
 
-      # MinGW-w64 gcc, CMake and Ninja for the engine DLLs (engine/CMakeLists.txt); the Vulkan loader's import library for vkgames.
+      # MinGW-w64 gcc, CMake and Ninja for the engine DLLs (engine/CMakeLists.txt); the Vulkan loader's import library for vkgames;
+      # the rest for the LGPL libmpv (scripts/build-libmpv-lgpl-windows.sh).
       - uses: msys2/setup-msys2@v2
         id: msys2
         with:
           msystem: UCRT64
           update: false
-          install: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-vulkan-loader
+          install: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-vulkan-loader make nasm git diffutils patch mingw-w64-ucrt-x86_64-meson mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-python-jinja mingw-w64-ucrt-x86_64-python-mako mingw-w64-ucrt-x86_64-libass mingw-w64-ucrt-x86_64-zlib
 
       - name: Put MinGW on the path
         run: echo "$(cygpath -u '${{ steps.msys2.outputs.msys2-location }}')/ucrt64/bin" >> "$GITHUB_PATH"
 
-      # The video player of File → Transcribe video. One dated build, checked against its hash; packaging/libmpv-NOTICE.txt
-      # names it too. SourceForge may drop old builds: then this step fails, and the three need moving to a newer one.
-      - name: Fetch libmpv
-        env:
-          LIBMPV: mpv-dev-x86_64-20261108-git-55d3feb45c.7z
-          LIBMPV_SHA256: 7c147cb7ceaba717414e782ef4398de728f679db6e86daaa8aeb175670cb7994
-        run: |
-          cd "$RUNNER_TEMP"
-          curl -sSfL --retry 3 -o "$LIBMPV" "https://sourceforge.net/projects/mpv-player-windows/files/libmpv/$LIBMPV/download"
-          echo "$LIBMPV_SHA256  $LIBMPV" | sha256sum -c -
-          7z x -y -olibmpv "$LIBMPV" libmpv-2.dll > /dev/null
-          echo "LIBMPV_DLL=$(cygpath -m "$PWD/libmpv/libmpv-2.dll")" >> "$GITHUB_ENV"
+      # The video player of File → Transcribe video: an LGPL build (no GPL code) of libmpv, from the sources pinned in
+      # packaging/libmpv-versions.env, kept between runs while the pins and the script stay the same.
+      - name: Cache libmpv
+        id: libmpv-cache
+        uses: actions/cache@v4
+        with:
+          path: build/libmpv-lgpl-windows-out
+          key: libmpv-lgpl-${{ hashFiles('packaging/libmpv-versions.env', 'scripts/build-libmpv-lgpl-windows.sh', 'packaging/libmpv-*.txt') }}
+
+      - name: Build libmpv (LGPL)
+        if: steps.libmpv-cache.outputs.cache-hit != 'true'
+        shell: msys2 {0}
+        run: scripts/build-libmpv-lgpl-windows.sh build/libmpv-lgpl-windows-out build/libmpv-lgpl-windows
+
+      # No GPL library inside, and no import of vulkan-1.dll (the build has no Vulkan).
+      - name: Check libmpv (LGPL)
+        run: scripts/check-libmpv-lgpl.sh build/libmpv-lgpl-windows-out
 
       - name: Build
         run: |
           gcc --version | head -1
-          ./gradlew packageMsi createDistributable -PlibmpvDll="$LIBMPV_DLL" --console=plain
+          ./gradlew packageMsi createDistributable -PlibmpvDir="$PWD/build/libmpv-lgpl-windows-out" --console=plain
 
-      # Both libraries at both CPU levels; they may import only Windows' own DLLs (and vulkan-1.dll, from the GPU driver).
+      # Both libraries at both CPU levels; they may import only Windows' own DLLs (and vulkan-1.dll, from the GPU driver); libmpv has its own check above.
       - name: Check the engine DLLs
         run: |
           d=build/compose/binaries/main/app/BackgammonPlyGround/app/resources/native
@@ -63,6 +69,16 @@ jobs:
             test -f "$d/$f.dll" || { echo "missing: $f.dll"; exit 1; }
             echo "$f imports: $(objdump -p "$d/$f.dll" | grep 'DLL Name' | awk '{print $3}' | tr '\n' ' ')"
           done
+
+      # The packaged libmpv must load and play H.264, HEVC, VP9 and AV1 (ffmpeg of MSYS2 only makes the test clips).
+      - name: Install ffmpeg for the test clips
+        shell: msys2 {0}
+        run: pacman -S --noconfirm --needed mingw-w64-ucrt-x86_64-ffmpeg
+
+      - name: Play the codecs with the packaged libmpv
+        env:
+          JAVA_TOOL_OPTIONS: -Dcompose.application.resources.dir=${{ github.workspace }}/build/compose/binaries/main/app/BackgammonPlyGround/app/resources
+        run: ./gradlew test --tests '*VideoPlayerTest*' --console=plain
 
       - name: Zip the portable folder
         run: |

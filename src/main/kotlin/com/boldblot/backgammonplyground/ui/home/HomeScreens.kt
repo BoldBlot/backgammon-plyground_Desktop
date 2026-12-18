@@ -1211,12 +1211,26 @@ private fun FsrsQuizSettings(s: Settings, update: (f: (Settings) -> Settings) ->
         s.srsNeutralGrade, { it.label }, enabled = on,
     ) { v -> update { it.copy(srsNeutralGrade = v) } }
     Note("A neutral answer is not right but within the level set in Settings → Quiz. Hard (the default) brings it back sooner than Good.")
+    Header("Mastered")
+    Chips("Mastered when it lasts", listOf(60, 90, 120, 180), s.srsMasteredDays, { "$it days" }, enabled = on) { v -> update { it.copy(srsMasteredDays = v) } }
+    Note(
+        "A position is mastered when your memory of it is set to last this many days (its stability) and you have not forgotten it for 180 days. " +
+            "With spaced repetition on, this replaces the balance rule of Settings → Quiz: Move to Learned (there) moves a mastered position to Learned; " +
+            "with that off, the answer offers it. The right and missed counts are still kept.",
+    )
+    Header("Recurring trouble")
+    Chips("Forgotten", listOf(3, 4, 5, 6, 0), s.srsLeechLapses, { if (it == 0) "Off" else "$it times" }, enabled = on) { v -> update { it.copy(srsLeechLapses = v) } }
+    Note("A position you answered wrong again after you had learned it, this many times, is marked on its answer and in the statistics, with shortcuts to add a note or to tweak it in Deep dive.")
+    Header("Board")
+    Toggle("Flip the board at random", s.srsFlip, enabled = on) { v -> update { it.copy(srsFlip = v) } }
+    Note("In the Due order each card is shown mirrored left to right half of the time, so you read the structure and not the screen layout. Moves and arrows follow the flip.")
     TextButton(onClick = {
         val d = Settings()
         update {
             it.copy(
                 srsRetentionPct = d.srsRetentionPct, srsNewPerDay = d.srsNewPerDay, srsUseTime = d.srsUseTime,
                 srsEasyUnderSec = d.srsEasyUnderSec, srsHardOverSec = d.srsHardOverSec, srsNeutralGrade = d.srsNeutralGrade,
+                srsMasteredDays = d.srsMasteredDays, srsLeechLapses = d.srsLeechLapses, srsFlip = d.srsFlip,
             )
         }
     }, enabled = on) { Text("Reset to the defaults") }
@@ -1268,7 +1282,7 @@ private fun QuizSettings(app: PlyGroundApp, s: Settings, update: (f: (Settings) 
     Toggle("Move to Learned", s.quizAutoDelete) { v -> update { it.copy(quizAutoDelete = v) } }
     // A lower threshold: offer to go through the positions now (otherwise each is checked at its next answer).
     var lowerTo by remember { mutableStateOf<Int?>(null) }
-    Chips("When the balance reaches", listOf(2, 3, 4, 5, 10), s.quizDeleteAt, { "+$it" }, enabled = s.quizAutoDelete) { v ->
+    Chips("When the balance reaches", listOf(2, 3, 4, 5, 10), s.quizDeleteAt, { "+$it" }, enabled = s.quizAutoDelete && !s.srsEnabled) { v ->
         if (v < s.quizDeleteAt) lowerTo = v
         update { it.copy(quizDeleteAt = v) }
     }
@@ -1295,6 +1309,7 @@ private fun QuizSettings(app: PlyGroundApp, s: Settings, update: (f: (Settings) 
     }
     Note(
         when {
+            s.srsEnabled && s.quizAutoDelete -> "FSRS Quiz decides: a position " + (if (s.quizLearned) "moves to Learned" else "is deleted from My positions") + " when it is mastered (Settings → FSRS Quiz), not by its balance."
             !s.quizAutoDelete -> "Off: positions stay in My positions however often you answer them right."
             s.quizLearned -> "A position whose balance reaches +${s.quizDeleteAt} after a right answer moves to Learned (My positions → Learned): " +
                 "out of the quiz and the folders, until you put it back."
@@ -2269,7 +2284,11 @@ fun AboutScreen(
                     "code at github.com/BoldBlot/backgammon-plyground_Desktop. Titles use the Archivo " +
                     "typeface, copyright The Archivo Project Authors, under the SIL Open Font License 1.1 (included " +
                     "in the app as licenses/archivo-OFL.txt). QR codes are read with ZXing and ZXing Android " +
-                    "Embedded (Apache License 2.0).",
+                    "Embedded (Apache License 2.0). The videos of Transcribe video are played by libmpv, a separate " +
+                    "library you can replace, built from mpv, FFmpeg and libplacebo (GNU Lesser General Public " +
+                    "License 2.1 or later, with no GPL code) and dav1d (BSD 2-Clause); the notices and the licence " +
+                    "texts come with the package (native/mpv in the AppImage, the native folder of the Windows " +
+                    "package), and the .deb uses your system's libmpv.",
                 style = MaterialTheme.typography.bodySmall,
             )
         }

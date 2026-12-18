@@ -76,11 +76,13 @@ data class QuizSpec(
     val seconds: Int = 0,
     /** A timed quiz whose results are not included: nothing is written, as with [friend]. */
     val record: Boolean = true,
+    /** Spaced repetition (0.11.1): a missed position comes back a few cards later in the round, which asks more cards than [limit]. */
+    val relearn: Boolean = false,
 ) {
     /** For the quiz route (and the saved quick quiz). */
     fun encode(): String = listOf(
         folders.joinToString(","), filter.joinToString("\n"), limit.toString(), order.code, if (friend) "1" else "",
-        seconds.toString(), if (record) "1" else "0",
+        seconds.toString(), if (record) "1" else "0", if (relearn) "1" else "0",
     ).joinToString(";") { encodeUri(it) }
 
     /** The positions [all] (already those of [folders]) that the quiz asks, before [limit] and order. */
@@ -99,6 +101,7 @@ data class QuizSpec(
                 friend = p.getOrNull(4) == "1",
                 seconds = p.getOrNull(5)?.toIntOrNull() ?: 0,
                 record = p.getOrNull(6) != "0",
+                relearn = p.getOrNull(7) == "1",
             )
         }
 
@@ -173,6 +176,7 @@ fun QuizMenuScreen(
     var order by rememberSaveable { mutableStateOf(QuizOrder.RANDOM) }
     var friend by rememberSaveable { mutableStateOf(false) }
     var timed by rememberSaveable { mutableStateOf(false) }
+    var relearn by rememberSaveable { mutableStateOf(false) }
     var savedNote by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     var matching by remember { mutableStateOf<Int?>(null) }
@@ -203,7 +207,7 @@ fun QuizMenuScreen(
                     Button(
                         onClick = {
                             s?.let {
-                                onStart(QuizSpec(folders.toList(), filter, limit, order, friend, if (timed) it.quizTimeSeconds else 0, !timed || it.quizTimedRecord))
+                                onStart(QuizSpec(folders.toList(), filter, limit, order, friend, if (timed) it.quizTimeSeconds else 0, !timed || it.quizTimedRecord, relearn && it.srsEnabled && !friend))
                             }
                         },
                         enabled = s != null && (matching ?: 0) > 0 && (order != QuizOrder.DUE || !s.srsEnabled || (due?.ids?.size ?: 0) > 0), modifier = Modifier.padding(end = 8.dp),
@@ -269,6 +273,16 @@ fun QuizMenuScreen(
                 }
                 Switch(checked = friend, onCheckedChange = { friend = it })
             }
+            if (s.srsEnabled && !friend) Row(Modifier.fillMaxWidth().clickable { relearn = !relearn }.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Bring missed positions back", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "A missed position (or one you grade \"I guessed\") returns after 3 cards, up to 3 times, so the round asks more cards than the number above.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = relearn, onCheckedChange = { relearn = it })
+            }
             Row(Modifier.fillMaxWidth().clickable { timed = !timed }.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Timed quiz", style = MaterialTheme.typography.titleMedium)
@@ -317,7 +331,7 @@ fun QuizMenuScreen(
             )
             FlowRow(horizontalArrangement = Arrangement.spacedBy(ChipGapH), verticalArrangement = Arrangement.spacedBy(ChipGapV)) {
                 AssistChip(onClick = {
-                    val spec = QuizSpec(folders.toList(), filter, limit, order, seconds = if (timed) s.quizTimeSeconds else 0, record = !timed || s.quizTimedRecord)
+                    val spec = QuizSpec(folders.toList(), filter, limit, order, seconds = if (timed) s.quizTimeSeconds else 0, record = !timed || s.quizTimedRecord, relearn = relearn && s.srsEnabled)
                     scope.launch { app.settings.update { it.copy(quickQuiz = spec.encode()) } }
                     savedNote = "Saved as the quick quiz."
                 }, label = { Text("Save as quick quiz") })
@@ -327,6 +341,7 @@ fun QuizMenuScreen(
                     val known = cats.map { it.id }.toSet() + UNCATEGORIZED
                     folders = q.folders.filter { it in known }.toSet(); filter = q.filter; limit = q.limit; order = q.order
                     timed = q.seconds > 0
+                    relearn = q.relearn
                     if (q.seconds > 0) scope.launch { app.settings.update { it.copy(quizTimeSeconds = q.seconds, quizTimedRecord = q.record) } }
                     savedNote = if (s.quickQuiz.isBlank()) "No quick quiz saved yet: the default is loaded." else "Quick quiz loaded."
                 }, label = { Text("Load quick quiz") })

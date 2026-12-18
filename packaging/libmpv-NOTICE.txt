@@ -1,9 +1,18 @@
-libmpv-2.dll plays the videos of File -> Transcribe video. It is a separate work from Backgammon PlyGround:
-mpv (https://mpv.io), with FFmpeg and other libraries built into it, under the GNU General Public License
-(libmpv-GPL-3.0.txt, beside this file).
+libmpv plays the videos of File -> Transcribe video. It is a separate work from Backgammon PlyGround, built from
+free software with no GPL code in it, and Backgammon PlyGround loads it as a shared library (libmpv-2.dll on Windows,
+native/mpv/libmpv.so.2 in the AppImage), so that you can replace it with another build of the same interface.
 
-Build: mpv-dev-x86_64-20261108-git-55d3feb45c, by shinchiro
-  https://sourceforge.net/projects/mpv-player-windows/files/libmpv/
-Source:
-  https://github.com/mpv-player/mpv (commit 55d3feb45c)
-  https://github.com/shinchiro/mpv-winbuild-cmake (how it is built, and where each library's source comes from)
+  mpv        https://mpv.io, built with -Dgpl=false: GNU Lesser General Public License 2.1 or later
+  FFmpeg     https://ffmpeg.org, built with --disable-gpl --disable-nonfree: LGPL 2.1 or later
+  libplacebo https://code.videolan.org/videolan/libplacebo: LGPL 2.1 or later
+  dav1d      https://code.videolan.org/videolan/dav1d: BSD 2-Clause (libmpv-dav1d-BSD-2-Clause.txt, beside this file)
+
+The LGPL 2.1 is in libmpv-LGPL-2.1.txt, beside this file. The exact versions and the SHA-256 of each source archive are in
+packaging/libmpv-versions.env of the source code of Backgammon PlyGround
+(github.com/BoldBlot/backgammon-plyground_Desktop), and scripts/build-libmpv-lgpl.sh (Linux) and
+.github/workflows/libmpv-lgpl.yml (Windows) build them, so the corresponding source of the library is the one at those
+addresses and this build is repeatable. Backgammon PlyGround makes no change to them.
+
+To use another build of libmpv, put its libmpv-2.dll (Windows) or libmpv.so.2 (AppImage: the native/mpv folder) in its
+place, or on Linux install the system's libmpv2 package, which the .deb uses. The AppImage's other libraries in native/mpv
+are listed in load-order.txt.

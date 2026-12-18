@@ -2,12 +2,21 @@
 # Copies this machine's libmpv, and the libraries it needs that not every desktop has, into a folder of the AppImage.
 # load-order.txt lists them with each one after those it needs: the app loads them in that order (video/LibMpv.kt), so
 # no LD_LIBRARY_PATH is needed, which would leak into the browser and other programs the app starts.
-# copyright/ holds the licence of each Debian package a library came from.
-#   scripts/bundle-libmpv.sh DIR
+# LIBMPV_PREFIX is the LGPL build of scripts/build-libmpv-lgpl.sh: its libraries are the ones copied, with the notices of
+# packaging/ (the build has no GPL in it). Without it this computer's own libmpv is copied, which is the distribution's and
+# may be GPL: only for trying, never for a package. copyright/ then holds the licence of each Debian package.
+#   [LIBMPV_PREFIX=PREFIX] scripts/bundle-libmpv.sh DIR
 set -euo pipefail
 OUT="${1:?usage: scripts/bundle-libmpv.sh DIR}"
-LIBMPV=$(ldconfig -p | awk '$1 == "libmpv.so.2" && /x86-64/ { print $NF; exit }')
-[ -n "$LIBMPV" ] || { echo "libmpv.so.2 is not installed (sudo apt install libmpv2)" >&2; exit 1; }
+PREFIX=${LIBMPV_PREFIX:+$(realpath "$LIBMPV_PREFIX")}
+if [ -n "$PREFIX" ]; then
+    LIBMPV=$PREFIX/lib/libmpv.so.2
+    [ -f "$LIBMPV" ] || { echo "no $LIBMPV (scripts/build-libmpv-lgpl.sh)" >&2; exit 1; }
+    export LD_LIBRARY_PATH="$PREFIX/lib"   # for ldd and readelf here only, not exported to anything that stays
+else
+    LIBMPV=$(ldconfig -p | awk '$1 == "libmpv.so.2" && /x86-64/ { print $NF; exit }')
+    [ -n "$LIBMPV" ] || { echo "libmpv.so.2 is not installed (sudo apt install libmpv2)" >&2; exit 1; }
+fi
 
 # The system's to provide: the C and C++ runtimes, graphics drivers, the display, sound servers, fonts, system services, and
 # the GTK stack, which the app's file chooser loads too and which must not be older than the system's GTK.
@@ -44,11 +53,15 @@ mkdir -p "$OUT/copyright"
 for name in "${order[@]}"; do
     cp -L "${at[$name]}" "$OUT/$name"
     real=$(readlink -f "${at[$name]}")
+    [ -n "$PREFIX" ] && [[ $real == "$PREFIX"/* ]] && continue   # ours: the notices of packaging/ below
     # Debian lists some files under /lib, some under /usr/lib.
     pkg=$( (dpkg -S "$real" 2>/dev/null || dpkg -S "${real#/usr}" 2>/dev/null) | head -1 | cut -d: -f1)
     [ -n "$pkg" ] && [ -f "/usr/share/doc/$pkg/copyright" ] || { echo "no copyright file for $name" >&2; exit 1; }
     cp -L "/usr/share/doc/$pkg/copyright" "$OUT/copyright/$pkg"
 done
+if [ -n "$PREFIX" ]; then
+    cp -L "$(dirname "$0")/../packaging/"libmpv-*.txt "$OUT/copyright/"
+fi
 # The Debian files above refer to these by path, which other systems do not have.
 mkdir "$OUT/copyright/common-licenses"
 cp -L /usr/share/common-licenses/{GPL-2,GPL-3,LGPL-2,LGPL-2.1,LGPL-3,Apache-2.0} "$OUT/copyright/common-licenses/"

@@ -2,6 +2,25 @@
 
 The bracket is the Android version this one was last brought up to date with.
 
+## 0.6.1 (A0.11.1) — 2026-12-18
+
+Linux and Windows. Brought up to date with Android 0.11.1 (build 146), and the video player is LGPL now:
+
+- **Spaced repetition, more**: **Bring missed positions back** (a switch in the Quiz menu): a position you miss, or grade
+  "I guessed", returns three cards later, up to three times in the round. A position you have **mastered** (it will stay in
+  your memory for months, and you have not missed it for six months) moves to Learned instead of the balance rule, or you
+  get a **Move to Learned** button; Settings → FSRS Quiz has **Mastered** and **Recurring trouble** (a position forgotten
+  4 times by default shows a badge, with **Add a note** and **Tweak it**) and **Flip the board at random**. A repeat in
+  the same session is never graded Easy. The quiz statistics count the positions in recurring trouble, and read the answers
+  more lightly. No change to the database or the sync.
+- **The video player has no GPL code**: the AppImage and the Windows packages carry libmpv built from mpv, FFmpeg and
+  libplacebo under the LGPL, and dav1d (BSD), instead of a GPL build; the licence texts come with the packages and the
+  About screen names them. Video no longer needs `vulkan-1.dll` on Windows. The .deb still uses the system's libmpv.
+- A recording in several files has a **timeline** over its files (`TimelineMap`) without joining them; nothing in the
+  screens uses it yet.
+
+Not taken: nothing, except the phone's own layout parts.
+
 ## 0.6.0 (A0.11.0) — 2026-12-18
 
 Linux and Windows. Brought up to date with Android 0.10.18 to 0.11.0 (builds 140 to 145):

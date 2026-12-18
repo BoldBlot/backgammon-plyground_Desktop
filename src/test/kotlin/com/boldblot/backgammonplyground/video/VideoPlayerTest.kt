@@ -91,4 +91,50 @@ class VideoPlayerTest {
             await("and on through it") { player.state.value.ms > 500 }
         }
     }
+    /**
+     * The codecs of ordinary screen recordings (and the LGPL libmpv of the packages must play them all): each clip is made
+     * with ffmpeg's encoder (skipped where ffmpeg lacks it) and must show its colour and give its length.
+     */
+    @Test
+    fun playsTheCommonCodecs() {
+        val clips = listOf(
+            "h264.mp4" to listOf("-c:v", "libx264", "-c:a", "aac"),
+            "hevc.mkv" to listOf("-c:v", "libx265", "-c:a", "libopus"),
+            "vp9.webm" to listOf("-c:v", "libvpx-vp9", "-c:a", "libvorbis"),
+            "av1.mp4" to listOf("-c:v", "libsvtav1", "-c:a", "aac"),
+        )
+        var played = 0
+        for ((name, codec) in clips) {
+            val out = File(folder.root, name)
+            val made = runCatching {
+                ProcessBuilder(
+                    listOf("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=green:s=320x180:r=25:d=3", "-f", "lavfi", "-i", "sine=d=3",
+                        "-pix_fmt", "yuv420p", "-shortest") + codec + out.path,
+                ).inheritIO().start().waitFor() == 0
+            }.getOrDefault(false)
+            if (!made) continue
+            VideoPlayer(silent = true).use { player ->
+                assumeTrue("libmpv", player.unavailable == null)
+                player.setSize(320, 180)
+                player.setFiles(listOf(out.path))
+                await("$name opens") { player.state.value.length > 2000 && player.frame.value != null }
+                assertEquals(name, null, player.state.value.error)
+                await("$name is green") { middle(player).let { it.second > 100 && it.first < 80 && it.third < 80 } }
+                played++
+            }
+        }
+        assumeTrue("no codec could be made", played > 0)
+    }
+    /** With a package's resources folder given, the player runs on the library bundled there (the LGPL build), not the system's. */
+    @Test
+    fun usesTheBundledLibraryWhenThePackageHasOne() {
+        val res = System.getProperty("compose.application.resources.dir")
+        assumeTrue("no package resources", res != null && File(res, "native/mpv/load-order.txt").isFile)
+        VideoPlayer(silent = true).use { player ->
+            assumeTrue("libmpv", player.unavailable == null)
+            val maps = File("/proc/self/maps").takeIf { it.isFile }?.readText()
+            assumeTrue("Linux only", maps != null)
+            assertTrue("the bundled libmpv is not the one loaded", maps!!.contains(File(res, "native/mpv/libmpv.so.2").canonicalPath))
+        }
+    }
 }
