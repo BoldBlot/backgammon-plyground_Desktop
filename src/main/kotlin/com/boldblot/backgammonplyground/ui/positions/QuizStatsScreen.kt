@@ -34,6 +34,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.boldblot.backgammonplyground.PlyGroundApp
+import com.boldblot.backgammonplyground.core.SrsStats
+import com.boldblot.backgammonplyground.data.srsReview
 import com.boldblot.backgammonplyground.core.QuizAnswer
 import com.boldblot.backgammonplyground.core.QuizStats
 import com.boldblot.backgammonplyground.core.QuizStatsReport
@@ -50,6 +52,9 @@ import java.text.SimpleDateFormat
 import java.time.LocalDate
 import java.util.Date
 import java.util.Locale
+import com.boldblot.backgammonplyground.core.MyAnswer
+import com.boldblot.backgammonplyground.data.AppJson
+import kotlinx.serialization.decodeFromString
 
 private enum class Period(val label: String, val days: Int) { WEEK("7 days", 7), MONTH("30 days", 30), ALL("All time", 0) }
 
@@ -74,9 +79,18 @@ fun QuizStatsBody(app: PlyGroundApp, onOpenFolder: (Long) -> Unit, onOpenLabel: 
     var every by remember { mutableStateOf<List<QuizAnswer>>(emptyList()) }
     val settings by app.settings.settings.collectAsState(initial = null)
     val scope = rememberCoroutineScope()
+    // Spaced repetition: worked out from all the answers, whatever the period above.
+    var srs by remember { mutableStateOf<SrsStats.Report?>(null) }
+    LaunchedEffect(settings?.srsRetentionPct, settings?.srsEnabled) {
+        val s = settings?.takeIf { it.srsEnabled } ?: run { srs = null; return@LaunchedEffect }
+        val byPosition = app.positions.quizAnswers().filter { it.positionId > 0 }.groupBy { it.positionId }.mapValues { (_, l) -> l.map { it.srsReview() } }
+        val active = app.positions.positions(null).map { it.id }.toSet()
+        srs = SrsStats.report(byPosition, active, s.srsRetention, System.currentTimeMillis(), java.time.ZoneId.systemDefault())
+    }
     LaunchedEffect(period) {
         val all = app.positions.quizAnswers().map {
-            QuizAnswer(it.at, it.positionId, runCatching { QuizAnswer.Verdict.valueOf(it.verdict) }.getOrDefault(QuizAnswer.Verdict.NEUTRAL), it.error, it.cube, it.match)
+            val timedOut = it.answer?.let { a -> runCatching { AppJson.decodeFromString<MyAnswer>(a).timedOut }.getOrNull() } == true
+            QuizAnswer(it.at, it.positionId, runCatching { QuizAnswer.Verdict.valueOf(it.verdict) }.getOrDefault(QuizAnswer.Verdict.NEUTRAL), it.error, it.cube, it.match, timedOut)
         }
         empty = all.isEmpty()
         every = all
@@ -135,10 +149,12 @@ fun QuizStatsBody(app: PlyGroundApp, onOpenFolder: (Long) -> Unit, onOpenLabel: 
                     FilterChip(selected = !byError, onClick = { byError = false }, label = { Text("% good") })
                     FilterChip(selected = byError, onClick = { byError = true }, label = { Text("Average error") })
                 }
-                val rolling = (if (byError) QuizStats.rollingError(answers, window) else QuizStats.rolling(answers, window)).takeLast(200)
+                // Time-outs lost no known equity: the average error is over the other answers.
+                val rated = if (byError) answers.filterNot { it.timedOut } else answers
+                val rolling = (if (byError) QuizStats.rollingError(rated, window) else QuizStats.rolling(rated, window)).takeLast(200)
                 if (rolling.size >= 2) LineChart(
                     values = rolling.map { if (byError) it.second * 1000 else it.second * 100 },
-                    labels = rolling.map { (i, _) -> "Answer ${i + 1} · " + dayFmt.format(Date(answers[i].at)) },
+                    labels = rolling.map { (i, _) -> "Answer ${i + 1} · " + dayFmt.format(Date(rated[i].at)) },
                     valueFormat = { if (byError) fmt(it, 1) + " mEq" else fmt(it, 0) + "%" },
                     floorAt = 0.0, ceilingAt = if (byError) null else 100.0,
                 ) else Text("Needs more than $window answers in this period.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -164,6 +180,25 @@ fun QuizStatsBody(app: PlyGroundApp, onOpenFolder: (Long) -> Unit, onOpenLabel: 
                     series = listOf("Answers" to shown.map { it.second.toDouble() }),
                     valueFormat = { fmt(it, 0) },
                     verticalLabels = true,
+                )
+            }
+            srs?.takeIf { it.scheduled > 0 || it.reviews > 0 }?.let { q ->
+                Text("Spaced repetition", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 10.dp))
+                Row2("Due now", "${q.dueNow} of ${q.scheduled} positions")
+                Row2("New positions answered today", settings?.srsNewPerDay?.takeIf { it > 0 }?.let { "${q.newToday} of $it" } ?: "${q.newToday}")
+                Row2(
+                    "Remembered, last ${SrsStats.WINDOW_DAYS} days",
+                    q.retention?.let { "${pct(it)} of ${q.reviews} (aim ${pct(q.target)})" } ?: "no review yet",
+                )
+                Text(
+                    "Remembered counts the answers a day or more after the one before that were not graded Again. Due in the next days:",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                val dayFormat = java.time.format.DateTimeFormatter.ofPattern("EEE", Locale.getDefault())
+                GroupedBarChart(
+                    groups = q.forecast.mapIndexed { i, (d, _) -> if (i == 0) "Today" else d.format(dayFormat) },
+                    series = listOf("Due" to q.forecast.map { it.second.toDouble() }),
+                    valueFormat = { if (it % 1.0 == 0.0) fmt(it, 0) else fmt(it, 1) },
                 )
             }
             if (r.folders.isNotEmpty()) {

@@ -16,6 +16,15 @@ import com.boldblot.backgammonplyground.ui.components.ChipGapV
 import com.boldblot.backgammonplyground.ui.components.PanelTitle
 import com.boldblot.backgammonplyground.ui.components.desktopVerticalScroll
 import com.boldblot.backgammonplyground.ui.shell.BoardAndPanel
+import com.boldblot.backgammonplyground.ui.learning.RegisterLearning
+import com.boldblot.backgammonplyground.ui.learning.StudyBoard
+import com.boldblot.backgammonplyground.ui.learning.TempMapPanel
+import com.boldblot.backgammonplyground.ui.learning.TempMode
+import com.boldblot.backgammonplyground.ui.learning.TempRequest
+import com.boldblot.backgammonplyground.ui.learning.afterScene
+import com.boldblot.backgammonplyground.ui.learning.beforeScene
+import com.boldblot.backgammonplyground.ui.learning.decisionContext
+import com.boldblot.backgammonplyground.ui.learning.rememberTempMap
 import com.boldblot.backgammonplyground.ui.shell.Cmd
 import com.boldblot.backgammonplyground.ui.shell.RegisterCommand
 import com.boldblot.backgammonplyground.ui.shell.RegisterStatus
@@ -795,12 +804,22 @@ private fun ReviewContent(st: ReviewState, vm: ReviewViewModel, onBack: () -> Un
         vm.video.player?.state?.collectAsState()?.value?.let { playing -> LaunchedEffect(playing.file, playing.ms) { vm.followVideo() } }
     }
     val shell = com.boldblot.backgammonplyground.ui.shell.LocalShell.current
+    // Learning tools: the Temperature map takes the side panel; stepping to another decision closes it.
+    val temp = rememberTempMap(vm.app)
+    LaunchedEffect(st.gameIndex, st.position) { temp.close() }
+    RegisterLearning(
+        temp, st.settings.tempDepth, reviewRequest(st, TempMode.MAP), reviewRequest(st, TempMode.PRACTICE), reviewRequest(st, TempMode.HITS),
+    )
     BoardAndPanel(
         panelRight = st.settings.railRight,
-        board = { m -> ReviewBoard(st, m.then(capture.modifier)) },
+        board = { m -> ReviewBoard(st, m.then(capture.modifier), temp.board()) },
         under = { BottomBar(st, vm) },
         video = vm.video.takeIf { st.transcript != null },
     ) {
+        if (temp.isOpen) {
+            TempMapPanel(temp, st.settings, Modifier.fillMaxSize())
+            return@BoardAndPanel
+        }
         PanelTitle(title(st.match))
         // A match from a file or a video can be gone through again, and given its video there.
         st.match?.takeIf { it.imported }?.let { m ->
@@ -988,10 +1007,21 @@ internal fun decisionArrows(d: DecisionRecord, selected: Int?, factor: Float): L
 }
 
 @Composable
-private fun ReviewBoard(st: ReviewState, modifier: Modifier) {
+private fun ReviewBoard(st: ReviewState, modifier: Modifier, study: StudyBoard? = null) {
     val d = st.current
     val (board, after) = d?.let { reviewBoard(it, st.view, st.candidate) } ?: ((st.game?.board ?: Board.INITIAL) to false)
     val dice = d?.dice?.takeIf { !after }?.let { DiceView(d.player, it.highFirst) }
+    if (study != null) {
+        // The Temperature map's position, or a roll's play: nothing to look at in the analysis.
+        BoardWithNames(matchNames(st.match?.cpuLevel, st.game?.importedPlayer ?: LocalPlayerName.current), st.match?.length ?: 0, d?.score, boardColorsFor(st.settings), null) {
+            BoardView(
+                board = study.board, modifier = modifier, colors = boardColorsFor(st.settings), mirrored = st.settings.mirrorBoard,
+                dice = listOfNotNull(study.dice), cube = study.cube, crawford = study.crawford, crawfordSign = st.settings.crawfordSign,
+                dmp = study.dmp, pips = listOf(study.board.pipCount(Player.HUMAN), study.board.pipCount(Player.CPU)),
+            )
+        }
+        return
+    }
     BoardWithNames(matchNames(st.match?.cpuLevel, st.game?.importedPlayer ?: LocalPlayerName.current), st.match?.length ?: 0, d?.score, boardColorsFor(st.settings), d?.takeIf { !after }?.let { TurnMark.of(it) }) {
         BoardView(
             board = board, modifier = modifier,
@@ -1298,5 +1328,19 @@ private fun PerfRows(who: String, p: PerformanceTotals) {
     Labelled(
         "$who errors / blunders",
         "${p.checkerErrors + p.doubleErrors + p.takeErrors} / ${p.checkerBlunders + p.doubleBlunders + p.takeBlunders}",
+    )
+}
+
+/** What the Temperature map is about in the review: the decision shown, before its roll and after the move picked or made. */
+private fun reviewRequest(st: ReviewState, mode: TempMode): TempRequest? {
+    val match = st.match ?: return null
+    val d = st.current ?: return null
+    val names = st.watched == null
+    val ctx = decisionContext(d, match.length, match.jacoby)
+    val move = st.candidate?.let { d.checker?.candidates?.getOrNull(it)?.move } ?: d.reviewMove
+    val after = if (d.dice != null && move != null) afterScene(d.board, ctx, move, names = names) else null
+    return TempRequest(
+        beforeScene(d.board, ctx, d.dice, names = names), after, if (names && ctx.onRoll == Player.HUMAN) "My roll" else "Before roll",
+        "review, match ${match.id}", startAfter = true, mode = mode,
     )
 }

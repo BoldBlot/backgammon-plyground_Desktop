@@ -100,6 +100,11 @@ enum class AppTheme(val label: String) { SYSTEM("As the system"), LIGHT("Light")
 enum class QuizCorrect(val label: String) { BEST_ONLY("Best play only"), NOT_ERROR("Not an error"), FIXED("Fixed level"), ADAPTIVE("Adaptive") }
 
 /** Up to where an answer that is not right is neutral (it counts neither as right nor as missed), the strictest first. */
+/** Presets of how much the Due quiz asks: the percentage of positions you should still remember when they come back (0.11.0). */
+enum class ReviewIntensity(val label: String, val percent: Int) {
+    LIGHT("Light", 82), BALANCED("Balanced", 88), INTENSIVE("Intensive", 93)
+}
+
 enum class QuizNeutral(val label: String) { NOT_ERROR("Not an error"), NOT_BLUNDER("Not a blunder"), FIXED("Fixed level"), ADAPTIVE("Adaptive") }
 
 /** The quiz's verdict on an answer: [NEUTRAL] leaves the position's counts and balance alone. */
@@ -221,6 +226,14 @@ data class CustomBoard(
 )
 
 const val CUSTOM_SLOTS = 4
+
+/** Limits of the FSRS Quiz settings (0.11.0): easy and hard times in seconds, and the retention in percent. */
+const val SRS_RETENTION_MIN = 70
+const val SRS_RETENTION_MAX = 97
+const val SRS_EASY_MIN = 2
+const val SRS_EASY_MAX = 30
+const val SRS_HARD_MIN = 31
+const val SRS_HARD_MAX = 600
 
 data class Settings(
     val cpuLevel: CpuLevel = CpuLevel.MISTAKES,
@@ -434,6 +447,21 @@ data class Settings(
     val quickQuiz: String = "",
     /** Android's Quick quiz button beside My positions; the desktop has none, the value just stays stored. */
     val quickQuizRight: Boolean = true,
+    /** The timed quiz's time per position, as last chosen in the quiz menu. */
+    val quizTimeSeconds: Int = 60,
+    /** Whether a timed quiz's results are kept (counts, last answers, Learned, statistics), as last chosen. */
+    val quizTimedRecord: Boolean = true,
+    /** Spaced repetition: the Due order in the quiz and its dates (0.11.0). */
+    val srsEnabled: Boolean = true,
+    /** The share of positions you should still remember when they come back, 70 to 97 (the presets are [ReviewIntensity]). */
+    val srsRetentionPct: Int = 88,
+    /** How an answer is graded when it is given ([com.boldblot.backgammonplyground.core.Fsrs.GradeRules]); the grade is kept with the answer. */
+    val srsUseTime: Boolean = true,
+    val srsEasyUnderSec: Int = 10,
+    val srsHardOverSec: Int = 60,
+    val srsNeutralGrade: com.boldblot.backgammonplyground.core.Fsrs.Rating = com.boldblot.backgammonplyground.core.Fsrs.Rating.HARD,
+    /** Positions answered for the first time each day by the Due quiz; 0 = no limit. */
+    val srsNewPerDay: Int = 10,
     val boardTheme: BoardTheme = BoardTheme.GRAY,
     val checkerSide: CheckerSide = CheckerSide.FIRST,
     val checkerStyle: CheckerStyle = CheckerStyle.RIMMED,
@@ -475,6 +503,8 @@ data class Settings(
     val onBoardMoveButtons: Boolean = false,
     /** The most games kept in the Match Library; the oldest go first. 0 = no limit. */
     val libraryMax: Int = 100,
+    /** The most positions My positions takes (Learned ones do not count); past it no new ones go in. 0 = no limit. */
+    val positionsMax: Int = 1000,
     /** The Match Library's filter ([LibraryFilter.encode]; blank = everything) and order; the game quiz's match list uses them too. */
     val libraryFilter: String = "",
     val librarySort: LibrarySort = LibrarySort.NEWEST,
@@ -486,6 +516,20 @@ data class Settings(
     val namesScale: Int = 200,
     /** The game screen has arrows to look at (and mark) the positions of earlier turns. */
     val pastPositions: Boolean = true,
+    /** Learning tools: the Temperature map's depth (XG plies 1-3) and the equity swing that makes a joker. */
+    val tempDepth: Int = 2,
+    val tempJoker: Float = 0.3f,
+    /** The Temperature map's squares show their equity. */
+    /** Its colours: shades each way (1-3), where the pale and the dark shade start, and the pair of colours. */
+    val tempSteps: Int = 3,
+    val tempPale: Float = 0.1f,
+    val tempDark: Float = 0.6f,
+    val tempPalette: Int = 0,
+    val tempNumbers: Boolean = true,
+    /** Its practice asks for every roll (above or below the average), not only jokers and anti-jokers. */
+    val practiceAllRolls: Boolean = false,
+    /** The game screen has the book button for the learning tools (off: they stay in the ⋮ menu). */
+    val learningButton: Boolean = true,
     /** Automatic labels turned off in Settings → My positions ([com.boldblot.backgammonplyground.core.AutoLabel] names): hidden everywhere. */
     val labelsOff: Set<String> = emptySet(),
     /** The player's own labels, in their order. */
@@ -544,6 +588,13 @@ data class Settings(
             com.boldblot.backgammonplyground.core.NewErrors.MIN_ERROR, quizAdaptiveRatio, average,
         )
     }
+
+    /** The chance of recalling a position when the Due quiz brings it back, as a fraction. */
+    val srsRetention: Double get() = srsRetentionPct.coerceIn(SRS_RETENTION_MIN, SRS_RETENTION_MAX) / 100.0
+
+    /** The rules that grade an answer when it is given (Settings → FSRS Quiz). */
+    val srsRules: com.boldblot.backgammonplyground.core.Fsrs.GradeRules
+        get() = com.boldblot.backgammonplyground.core.Fsrs.GradeRules(srsUseTime, srsEasyUnderSec * 1000L, srsHardOverSec * 1000L, srsNeutralGrade)
 
     /** Up to what cost (after the 1-point factor) an answer that is not right is neutral. */
     fun quizNeutralLevel(average: Float?): Float = when (quizNeutral) {
@@ -820,6 +871,15 @@ class SettingsStore(file: File) {
         val learnedKeep = intPreferencesKey("learned_keep")
         val quickQuiz = stringPreferencesKey("quick_quiz")
         val quickQuizRight = booleanPreferencesKey("quick_quiz_right")
+        val quizTimeSeconds = intPreferencesKey("quiz_time_seconds")
+        val quizTimedRecord = booleanPreferencesKey("quiz_timed_record")
+        val srsEnabled = booleanPreferencesKey("srs_enabled")
+        val srsRetentionPct = intPreferencesKey("srs_retention_pct")
+        val srsUseTime = booleanPreferencesKey("srs_use_time")
+        val srsEasyUnderSec = intPreferencesKey("srs_easy_under_sec")
+        val srsHardOverSec = intPreferencesKey("srs_hard_over_sec")
+        val srsNeutralGrade = stringPreferencesKey("srs_neutral_grade")
+        val srsNewPerDay = intPreferencesKey("srs_new_per_day")
         val theme = stringPreferencesKey("board_theme")
         val checker = stringPreferencesKey("checker_color")
         val checkerStyle = stringPreferencesKey("checker_style")
@@ -845,11 +905,21 @@ class SettingsStore(file: File) {
         // "side_move_buttons" (0.7.11–0.7.12, side column instead of on the board) is retired: don't reuse it.
         val onBoardMoveButtons = booleanPreferencesKey("board_move_buttons")
         val libraryMax = intPreferencesKey("library_max")
+        val positionsMax = intPreferencesKey("positions_max")
         val libraryFilter = stringPreferencesKey("library_filter")
         val librarySort = stringPreferencesKey("library_sort")
         val gameQuiz = stringPreferencesKey("game_quiz")
         val scoreAway = booleanPreferencesKey("score_away")
         val namesScale = intPreferencesKey("names_scale")
+        val tempDepth = intPreferencesKey("temp_depth")
+        val tempJoker = floatPreferencesKey("temp_joker")
+        val tempNumbers = booleanPreferencesKey("temp_numbers")
+        val tempSteps = intPreferencesKey("temp_steps")
+        val tempPale = floatPreferencesKey("temp_pale")
+        val tempDark = floatPreferencesKey("temp_dark")
+        val tempPalette = intPreferencesKey("temp_palette")
+        val practiceAllRolls = booleanPreferencesKey("practice_all_rolls")
+        val learningButton = booleanPreferencesKey("learning_button")
         val pastPositions = booleanPreferencesKey("past_positions")
         val labelsOff = stringPreferencesKey("labels_off")
         val myLabels = stringPreferencesKey("my_labels")
@@ -1003,6 +1073,15 @@ class SettingsStore(file: File) {
             learnedKeep = p[Keys.learnedKeep] ?: d.learnedKeep,
             quickQuiz = p[Keys.quickQuiz] ?: d.quickQuiz,
             quickQuizRight = p[Keys.quickQuizRight] ?: d.quickQuizRight,
+            quizTimeSeconds = p[Keys.quizTimeSeconds] ?: d.quizTimeSeconds,
+            quizTimedRecord = p[Keys.quizTimedRecord] ?: d.quizTimedRecord,
+            srsEnabled = p[Keys.srsEnabled] ?: d.srsEnabled,
+            srsRetentionPct = (p[Keys.srsRetentionPct] ?: d.srsRetentionPct).coerceIn(SRS_RETENTION_MIN, SRS_RETENTION_MAX),
+            srsUseTime = p[Keys.srsUseTime] ?: d.srsUseTime,
+            srsEasyUnderSec = (p[Keys.srsEasyUnderSec] ?: d.srsEasyUnderSec).coerceIn(SRS_EASY_MIN, SRS_EASY_MAX),
+            srsHardOverSec = (p[Keys.srsHardOverSec] ?: d.srsHardOverSec).coerceIn(SRS_HARD_MIN, SRS_HARD_MAX),
+            srsNeutralGrade = p.enum(Keys.srsNeutralGrade, d.srsNeutralGrade),
+            srsNewPerDay = p[Keys.srsNewPerDay] ?: d.srsNewPerDay,
             boardTheme = p.enum(Keys.theme, d.boardTheme),
             // build 31 and earlier stored the grey board's colour, YELLOW (first) or RED (second)
             checkerSide = if (p[Keys.checker] in setOf("RED", "SECOND")) CheckerSide.SECOND else CheckerSide.FIRST,
@@ -1030,11 +1109,21 @@ class SettingsStore(file: File) {
             railRight = p[Keys.railRight] ?: d.railRight,
             onBoardMoveButtons = p[Keys.onBoardMoveButtons] ?: d.onBoardMoveButtons,
             libraryMax = p[Keys.libraryMax] ?: d.libraryMax,
+            positionsMax = p[Keys.positionsMax] ?: d.positionsMax,
             libraryFilter = p[Keys.libraryFilter] ?: d.libraryFilter,
             librarySort = p.enum(Keys.librarySort, d.librarySort),
             gameQuiz = p[Keys.gameQuiz] ?: d.gameQuiz,
             scoreAway = p[Keys.scoreAway] ?: d.scoreAway,
             namesScale = p[Keys.namesScale] ?: d.namesScale,
+            tempDepth = (p[Keys.tempDepth] ?: d.tempDepth).coerceIn(1, 3),
+            tempJoker = p[Keys.tempJoker] ?: d.tempJoker,
+            tempNumbers = p[Keys.tempNumbers] ?: d.tempNumbers,
+            tempSteps = (p[Keys.tempSteps] ?: d.tempSteps).coerceIn(1, 3),
+            tempPale = p[Keys.tempPale] ?: d.tempPale,
+            tempDark = p[Keys.tempDark] ?: d.tempDark,
+            tempPalette = (p[Keys.tempPalette] ?: d.tempPalette).coerceIn(0, 1),
+            practiceAllRolls = p[Keys.practiceAllRolls] ?: d.practiceAllRolls,
+            learningButton = p[Keys.learningButton] ?: d.learningButton,
             pastPositions = p[Keys.pastPositions] ?: d.pastPositions,
             labelsOff = lines(p[Keys.labelsOff]).toSet(),
             myLabels = lines(p[Keys.myLabels]),
@@ -1191,6 +1280,15 @@ class SettingsStore(file: File) {
             p[Keys.learnedKeep] = s.learnedKeep
             p[Keys.quickQuiz] = s.quickQuiz
             p[Keys.quickQuizRight] = s.quickQuizRight
+            p[Keys.quizTimeSeconds] = s.quizTimeSeconds
+            p[Keys.quizTimedRecord] = s.quizTimedRecord
+            p[Keys.srsEnabled] = s.srsEnabled
+            p[Keys.srsRetentionPct] = s.srsRetentionPct
+            p[Keys.srsUseTime] = s.srsUseTime
+            p[Keys.srsEasyUnderSec] = s.srsEasyUnderSec
+            p[Keys.srsHardOverSec] = s.srsHardOverSec
+            p[Keys.srsNeutralGrade] = s.srsNeutralGrade.name
+            p[Keys.srsNewPerDay] = s.srsNewPerDay
             p[Keys.theme] = s.boardTheme.name
             p[Keys.checker] = s.checkerSide.name
             p[Keys.checkerStyle] = s.checkerStyle.name
@@ -1215,11 +1313,21 @@ class SettingsStore(file: File) {
             p[Keys.railRight] = s.railRight
             p[Keys.onBoardMoveButtons] = s.onBoardMoveButtons
             p[Keys.libraryMax] = s.libraryMax
+            p[Keys.positionsMax] = s.positionsMax
             p[Keys.libraryFilter] = s.libraryFilter
             p[Keys.librarySort] = s.librarySort.name
             p[Keys.gameQuiz] = s.gameQuiz
             p[Keys.scoreAway] = s.scoreAway
             p[Keys.namesScale] = s.namesScale
+            p[Keys.tempDepth] = s.tempDepth
+            p[Keys.tempJoker] = s.tempJoker
+            p[Keys.tempNumbers] = s.tempNumbers
+            p[Keys.tempSteps] = s.tempSteps
+            p[Keys.tempPale] = s.tempPale
+            p[Keys.tempDark] = s.tempDark
+            p[Keys.tempPalette] = s.tempPalette
+            p[Keys.practiceAllRolls] = s.practiceAllRolls
+            p[Keys.learningButton] = s.learningButton
             p[Keys.pastPositions] = s.pastPositions
             p[Keys.labelsOff] = s.labelsOff.joinToString("\n")
             p[Keys.myLabels] = s.myLabels.joinToString("\n")

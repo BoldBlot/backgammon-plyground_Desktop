@@ -104,6 +104,7 @@ fun main(args: Array<String>) {
             size = DpSize((saved?.width ?: 1280).dp, (saved?.height ?: 820).dp),
             position = if (saved?.x != null && saved.y != null) WindowPosition(saved.x.dp, saved.y!!.dp) else WindowPosition.PlatformDefault,
         )
+        androidx.compose.runtime.SideEffect { WindowActivity.minimized = state.isMinimized }
         val owner = androidx.compose.runtime.remember { object : ViewModelStoreOwner { override val viewModelStore = ViewModelStore() } }
         // The size the window settles at after opening differs a few pixels from the saved one (the menu bar and the
         // frame take some), so saving it back every time would shrink the window each run: keep the saved size

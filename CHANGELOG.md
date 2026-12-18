@@ -2,6 +2,32 @@
 
 The bracket is the Android version this one was last brought up to date with.
 
+## 0.6.0 (A0.11.0) — 2026-12-18
+
+Linux and Windows. Brought up to date with Android 0.10.18 to 0.11.0 (builds 140 to 145):
+
+- **Learning tools** (Study → Learning tools, and the open-book button in the toolbar): the **Temperature map**, what each
+  of the 21 next rolls is worth with its best play (XG's Dice Distribution) as a map, a list and a graph, before the roll or
+  after a move, at 1-, 2- or 3-ply; **Practice good / bad rolls**; and **Mark the rolls that hit**. They open in the side
+  panel beside the board, from a game, a review, Analyze Position and a saved position; tap a roll to see its play on the
+  board. Looking at the values of a decision you have not finished counts as a hint. The Match equity table is in the same
+  menu now. Settings → Learning tools: depth, what counts as a joker, colour steps and palette, numbers on the map.
+- **Spaced repetition** (FSRS): a new quiz order, **Due**, asks the positions about to slip from memory, then new ones. The
+  answer shows "Next review in N days" and the grades **I guessed**, **Felt hard** and **Easy**. Settings → **FSRS Quiz**,
+  and a Spaced repetition card in the quiz statistics. Each answer keeps the time it took and its grade (database schema 15);
+  both sync with the phone, and the phone and the desktop agree on the schedule.
+- **Timed quiz**: a countdown per position (5 seconds to 10 minutes); out of time counts as missed, with no equity lost in
+  the averages; "Include the results" decides whether it is kept. The clock stops while the window is minimized or
+  Preferences is open.
+- **My positions has a limit**, 1000 to start with (Settings → My positions); at the limit errors stay in New errors, and
+  saving or importing says why.
+- The quiz analyzes again positions below its standard also with PureTD's compact net.
+
+Desktop's own: the learning tools take the side panel instead of a separate screen; the grade buttons have no keyboard
+shortcuts.
+
+Not taken: nothing, except the phone's own layout parts.
+
 ## 0.5.4 (A0.10.17) — 2026-12-15
 
 Brought up to date with Android 0.10.17 (build 139), and the GitHub issues #10 to #12:

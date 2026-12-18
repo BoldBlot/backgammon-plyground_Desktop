@@ -28,6 +28,9 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.LibraryBooks
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -117,8 +120,29 @@ private fun Toolbar(shell: ShellState) {
                 ViewButton(cmds, Cmd.NEXT, Icons.AutoMirrored.Filled.NavigateNext, "Next", compactView)
                 ViewButton(cmds, Cmd.UNDO, Icons.AutoMirrored.Filled.Undo, "Undo", compactView)
                 ViewButton(cmds, Cmd.SAVE_POSITION, Icons.Default.BookmarkAdd, "Save to My positions", compactView)
+                LearningButton(shell, cmds, compactView)
                 Spacer(Modifier.weight(1f))
                 ToolButton(Icons.Default.Settings, "Preferences", iconOnly = compact) { shell.openPreferences() }
+            }
+        }
+    }
+}
+
+/** The open book: the learning tools of the view on the board (Settings → Learning tools can hide it). */
+@Composable
+private fun LearningButton(shell: ShellState, cmds: CommandBoard, compact: Boolean) {
+    val s by shell.app.settings.settings.collectAsState(initial = Settings())
+    val tools = listOf(
+        Cmd.MET_TABLE to "Match equity table", Cmd.TEMP_MAP to "Temperature map",
+        Cmd.TEMP_PRACTICE to "Practice good / bad rolls", Cmd.TEMP_HITS to "Mark the rolls that hit",
+    )
+    if (!s.learningButton || tools.none { cmds[it.first] != null }) return
+    var open by remember { mutableStateOf(false) }
+    Box {
+        ToolButton(Icons.AutoMirrored.Filled.MenuBook, "Learning tools", iconOnly = compact) { open = true }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            tools.forEach { (cmd, label) ->
+                DropdownMenuItem(text = { Text(label) }, enabled = cmds.enabled(cmd), onClick = { open = false; cmds.run(cmd) })
             }
         }
     }
@@ -298,10 +322,6 @@ fun FrameWindowScope.AppMenuBar(shell: ShellState, gameVm: GameViewModel, onFull
             CmdItem(cmds, Cmd.PREVIOUS, "Previous decision", KeyShortcut(Key.DirectionLeft))
             CmdItem(cmds, Cmd.NEXT, "Next decision", KeyShortcut(Key.DirectionRight))
             CmdItem(cmds, Cmd.REVIEW_STOPS, "Previous/Next stop at…")
-            Item("Match equity table…") {
-                // The view on the board knows the score; without one the table is shown as it is.
-                cmds[Cmd.MET_TABLE]?.run() ?: run { shell.met = com.boldblot.backgammonplyground.ui.components.MetRequest(null, false) }
-            }
             Separator()
             CmdItem(cmds, Cmd.SAVE_POSITION, "Save to My positions…")
             Item("Engine speed test…") { shell.speedTestOpen = true }
@@ -313,6 +333,16 @@ fun FrameWindowScope.AppMenuBar(shell: ShellState, gameVm: GameViewModel, onFull
             Separator()
             Item("Quiz…") { shell.quizSetup = QuizSetup() }
             Item("Quick quiz") { shell.quickQuiz() }
+            Separator()
+            Menu("Learning tools") {
+                Item("Match equity table…") {
+                    // The view on the board knows the score; without one the table is shown as it is.
+                    cmds[Cmd.MET_TABLE]?.run() ?: run { shell.met = com.boldblot.backgammonplyground.ui.components.MetRequest(null, false) }
+                }
+                CmdItem(cmds, Cmd.TEMP_MAP, "Temperature map")
+                CmdItem(cmds, Cmd.TEMP_PRACTICE, "Practice good / bad rolls")
+                CmdItem(cmds, Cmd.TEMP_HITS, "Mark the rolls that hit")
+            }
         }
         Menu("Windows", mnemonic = 'W') {
             CmdItem(cmds, Cmd.SUMMARY, "Summary")

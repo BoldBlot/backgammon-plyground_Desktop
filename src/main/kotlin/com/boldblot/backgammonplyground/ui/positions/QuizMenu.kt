@@ -42,6 +42,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import java.time.ZoneId
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -49,6 +50,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.boldblot.backgammonplyground.PlyGroundApp
+import com.boldblot.backgammonplyground.core.Fsrs
 import com.boldblot.backgammonplyground.core.Labels
 import com.boldblot.backgammonplyground.core.QuizFilter
 import com.boldblot.backgammonplyground.data.CategoryCount
@@ -56,6 +58,8 @@ import com.boldblot.backgammonplyground.data.PositionsRepository.Companion.UNCAT
 import com.boldblot.backgammonplyground.data.SavedPosition
 import com.boldblot.backgammonplyground.data.Settings
 import com.boldblot.backgammonplyground.ui.components.LabelFilterButton
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Remove
 
 /**
  * What a quiz asks: the positions of [folders] (empty = all positions; [UNCATEGORIZED] for those
@@ -68,10 +72,15 @@ data class QuizSpec(
     val order: QuizOrder = QuizOrder.RANDOM,
     /** Quiz a friend: the answers are judged and counted for the round, and nothing is written to the positions. */
     val friend: Boolean = false,
+    /** A timed quiz: the seconds each position has (0 = no clock). */
+    val seconds: Int = 0,
+    /** A timed quiz whose results are not included: nothing is written, as with [friend]. */
+    val record: Boolean = true,
 ) {
     /** For the quiz route (and the saved quick quiz). */
     fun encode(): String = listOf(
-        folders.joinToString(","), filter.joinToString("\n"), limit.toString(), order.code,
+        folders.joinToString(","), filter.joinToString("\n"), limit.toString(), order.code, if (friend) "1" else "",
+        seconds.toString(), if (record) "1" else "0",
     ).joinToString(";") { encodeUri(it) }
 
     /** The positions [all] (already those of [folders]) that the quiz asks, before [limit] and order. */
@@ -88,6 +97,8 @@ data class QuizSpec(
                 limit = p.getOrNull(2)?.toIntOrNull() ?: 0,
                 order = QuizOrder.entries.firstOrNull { it.code == p.getOrNull(3) } ?: QuizOrder.RANDOM,
                 friend = p.getOrNull(4) == "1",
+                seconds = p.getOrNull(5)?.toIntOrNull() ?: 0,
+                record = p.getOrNull(6) != "0",
             )
         }
 
@@ -99,13 +110,21 @@ data class QuizSpec(
     }
 }
 
+/** The times per position the quiz menu offers as chips; − and + step between [TIME_MIN] and [TIME_MAX]. */
+private val TIMES = listOf(15, 30, 60, 90)
+private const val TIME_STEP = 5
+private const val TIME_MIN = 5
+private const val TIME_MAX = 600
+
 /** The order of a quiz's questions; [code] is stored in the quiz route and the saved quick quiz. */
 enum class QuizOrder(val label: String, val code: String) {
-    RANDOM("Random", "random"), NEWEST("Newest first", "new"), WORST("Worst blunders", "worst");
+    RANDOM("Random", "random"), NEWEST("Newest first", "new"), WORST("Worst blunders", "worst"),
+    /** Spaced repetition (0.11.0): the positions that are due, then new ones; see [dueQueue]. */
+    DUE("Due", "due");
 
-    /** [ps] in this order. Worst blunders: the biggest error in the game first; positions without one last, in random order. */
+    /** [ps] in this order. Worst blunders: the biggest error in the game first; positions without one last, in random order. Due is made by [dueQueue]; here it is random. */
     fun sort(ps: List<SavedPosition>): List<SavedPosition> = when (this) {
-        RANDOM -> ps.shuffled()
+        RANDOM, DUE -> ps.shuffled()
         NEWEST -> ps.sortedByDescending { it.entity.savedAt }
         WORST -> {
             val err = ps.associate { sp -> sp.id to sp.played?.let { answerError(sp.position, sp.analysis, it) }?.takeIf { it > 0f } }
@@ -113,6 +132,21 @@ enum class QuizOrder(val label: String, val code: String) {
             known.sortedByDescending { err[it.id] } + unknown.shuffled()
         }
     }
+}
+
+/**
+ * The Due order: the positions of [positions] that are due, the ones about to be forgotten first, then new ones (never
+ * answered), the worst blunders first, up to what is left of today's cap ([Settings.srsNewPerDay]).
+ */
+suspend fun dueQueue(app: PlyGroundApp, positions: List<SavedPosition>, s: Settings, now: Long = System.currentTimeMillis()): Fsrs.Queue {
+    val states = app.positions.srsStates()
+    return Fsrs.queue(QuizOrder.WORST.sort(positions).map { it.id }, states, s.srsRetention, s.srsNewPerDay, now, ZoneId.systemDefault())
+}
+
+/** "3 due · 5 new today · 12 new waiting", for the quiz menu. */
+fun dueText(q: Fsrs.Queue): String = buildString {
+    append("${q.due.size} due · ${q.fresh.size} new")
+    if (q.newAvailable > q.fresh.size) append(" today · ${q.newAvailable - q.fresh.size} more new tomorrow")
 }
 
 /** The positions of [folders] (empty = all of them). */
@@ -138,6 +172,7 @@ fun QuizMenuScreen(
     var limit by rememberSaveable { mutableIntStateOf(10) }
     var order by rememberSaveable { mutableStateOf(QuizOrder.RANDOM) }
     var friend by rememberSaveable { mutableStateOf(false) }
+    var timed by rememberSaveable { mutableStateOf(false) }
     var savedNote by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     var matching by remember { mutableStateOf<Int?>(null) }
@@ -150,8 +185,14 @@ fun QuizMenuScreen(
     }
     val s = settings
     LaunchedEffect(folders) { pool = quizPositions(app, folders.toList()) }
-    LaunchedEffect(pool, filter, s) {
+    // The Due order: what is due and new for the ticked folders and labels.
+    var due by remember { mutableStateOf<Fsrs.Queue?>(null) }
+    LaunchedEffect(pool, filter, s, order) {
+        due = null
+        // A saved quick quiz can carry the Due order after spaced repetition was turned off: it falls back to random.
+        if (s != null && !s.srsEnabled && order == QuizOrder.DUE) order = QuizOrder.RANDOM
         if (s != null) matching = QuizSpec(folders.toList(), filter).pick(pool, s).size
+        due = if (s != null && s.srsEnabled && order == QuizOrder.DUE) dueQueue(app, QuizSpec(folders.toList(), filter).pick(pool, s), s) else null
     }
     Scaffold(
         topBar = {
@@ -160,8 +201,12 @@ fun QuizMenuScreen(
                 actions = {
                     IconButton(onClick = onStats) { Icon(Icons.Default.BarChart, "Quiz statistics") }
                     Button(
-                        onClick = { onStart(QuizSpec(folders.toList(), filter, limit, order, friend)) },
-                        enabled = (matching ?: 0) > 0, modifier = Modifier.padding(end = 8.dp),
+                        onClick = {
+                            s?.let {
+                                onStart(QuizSpec(folders.toList(), filter, limit, order, friend, if (timed) it.quizTimeSeconds else 0, !timed || it.quizTimedRecord))
+                            }
+                        },
+                        enabled = s != null && (matching ?: 0) > 0 && (order != QuizOrder.DUE || !s.srsEnabled || (due?.ids?.size ?: 0) > 0), modifier = Modifier.padding(end = 8.dp),
                     ) { Text("Start") }
                 },
             )
@@ -204,9 +249,15 @@ fun QuizMenuScreen(
             }
             Text("Order", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(ChipGapH), verticalArrangement = Arrangement.spacedBy(ChipGapV)) {
-                QuizOrder.entries.forEach { o ->
+                QuizOrder.entries.filter { it != QuizOrder.DUE || s.srsEnabled }.forEach { o ->
                     FilterChip(selected = order == o, onClick = { order = o }, label = { Text(o.label) })
                 }
+            }
+            if (order == QuizOrder.DUE && s.srsEnabled) {
+                Text(
+                    due?.let { q -> if (q.ids.isEmpty()) "Nothing is due" + (if (q.newAvailable > 0) " and today's new positions are done" else "") + "." else dueText(q) } ?: "…",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             Row(Modifier.fillMaxWidth().clickable { friend = !friend }.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -217,6 +268,41 @@ fun QuizMenuScreen(
                     )
                 }
                 Switch(checked = friend, onCheckedChange = { friend = it })
+            }
+            Row(Modifier.fillMaxWidth().clickable { timed = !timed }.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Timed quiz", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "A countdown on every position. Out of time, it counts as missed.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = timed, onCheckedChange = { timed = it })
+            }
+            if (timed) {
+                fun time(seconds: Int) = scope.launch { app.settings.update { it.copy(quizTimeSeconds = seconds.coerceIn(TIME_MIN, TIME_MAX)) } }
+                Text("Time per position", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 4.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                    TIMES.forEach { n -> FilterChip(selected = s.quizTimeSeconds == n, onClick = { time(n) }, label = { Text("$n s") }) }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { time(s.quizTimeSeconds - TIME_STEP) }, enabled = s.quizTimeSeconds > TIME_MIN) { Icon(Icons.Default.Remove, "Less time") }
+                        Text("${s.quizTimeSeconds} s", style = MaterialTheme.typography.titleMedium)
+                        IconButton(onClick = { time(s.quizTimeSeconds + TIME_STEP) }, enabled = s.quizTimeSeconds < TIME_MAX) { Icon(Icons.Default.Add, "More time") }
+                    }
+                }
+                Row(
+                    Modifier.fillMaxWidth().clickable(enabled = !friend) { scope.launch { app.settings.update { it.copy(quizTimedRecord = !it.quizTimedRecord) } } },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(checked = s.quizTimedRecord && !friend, onCheckedChange = null, enabled = !friend, modifier = Modifier.padding(8.dp))
+                    Column {
+                        Text("Include the results")
+                        Text(
+                            if (friend) "Quiz a friend saves nothing." else "Right and missed counts, last answers, Learned and the quiz statistics.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
             }
             Text("Game quiz", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
             Text(
@@ -231,7 +317,7 @@ fun QuizMenuScreen(
             )
             FlowRow(horizontalArrangement = Arrangement.spacedBy(ChipGapH), verticalArrangement = Arrangement.spacedBy(ChipGapV)) {
                 AssistChip(onClick = {
-                    val spec = QuizSpec(folders.toList(), filter, limit, order)
+                    val spec = QuizSpec(folders.toList(), filter, limit, order, seconds = if (timed) s.quizTimeSeconds else 0, record = !timed || s.quizTimedRecord)
                     scope.launch { app.settings.update { it.copy(quickQuiz = spec.encode()) } }
                     savedNote = "Saved as the quick quiz."
                 }, label = { Text("Save as quick quiz") })
@@ -240,6 +326,8 @@ fun QuizMenuScreen(
                     // Folders deleted since it was saved are left out.
                     val known = cats.map { it.id }.toSet() + UNCATEGORIZED
                     folders = q.folders.filter { it in known }.toSet(); filter = q.filter; limit = q.limit; order = q.order
+                    timed = q.seconds > 0
+                    if (q.seconds > 0) scope.launch { app.settings.update { it.copy(quizTimeSeconds = q.seconds, quizTimedRecord = q.record) } }
                     savedNote = if (s.quickQuiz.isBlank()) "No quick quiz saved yet: the default is loaded." else "Quick quiz loaded."
                 }, label = { Text("Load quick quiz") })
             }

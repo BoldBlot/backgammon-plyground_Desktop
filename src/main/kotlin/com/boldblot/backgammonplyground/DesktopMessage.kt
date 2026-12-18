@@ -30,3 +30,11 @@ fun cpuName(): String = runCatching {
 
 /** Reverses [encodeUri]; a literal "+" stays a "+" (as Android's Uri.decode). */
 fun decodeUri(s: String): String = java.net.URLDecoder.decode(s.replace("+", "%2B"), Charsets.UTF_8)
+
+/** What the main window is doing, for clocks that must stop (the timed quiz): set by Main.kt. */
+object WindowActivity {
+    var minimized: Boolean
+        get() = state.value
+        set(v) { state.value = v }
+    private val state = androidx.compose.runtime.mutableStateOf(false)
+}

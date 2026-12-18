@@ -105,6 +105,14 @@ import com.boldblot.backgammonplyground.ui.board.BoardWithNames
 import com.boldblot.backgammonplyground.ui.board.TurnMark
 import com.boldblot.backgammonplyground.ui.board.LocalPlayerName
 import com.boldblot.backgammonplyground.ui.board.positionNames
+import com.boldblot.backgammonplyground.ui.learning.RegisterLearning
+import com.boldblot.backgammonplyground.ui.learning.StudyBoard
+import com.boldblot.backgammonplyground.ui.learning.TempMapPanel
+import com.boldblot.backgammonplyground.ui.learning.TempMode
+import com.boldblot.backgammonplyground.ui.learning.TempRequest
+import com.boldblot.backgammonplyground.ui.learning.afterScene
+import com.boldblot.backgammonplyground.ui.learning.beforeScene
+import com.boldblot.backgammonplyground.ui.learning.rememberTempMap
 
 /**
  * Set up any position and analyze it: tap the board to place checkers, choose who is on
@@ -125,11 +133,21 @@ fun PositionScreen(vm: PositionViewModel) {
     var tab by remember { mutableStateOf(0) }
     LaunchedEffect(st.checker, st.cubeEval) { if (st.checker != null || st.cubeEval != null) tab = 1 }
     PositionCommands(vm, st, capture)
+    // Learning tools: the Temperature map takes the side panel; changing the position closes it.
+    val temp = rememberTempMap(vm.app)
+    LaunchedEffect(st.board, st.onRoll, st.dice, st.matchLength, st.score, st.cube) { temp.close() }
+    RegisterLearning(
+        temp, st.settings.tempDepth, positionRequest(st, TempMode.MAP), positionRequest(st, TempMode.PRACTICE), positionRequest(st, TempMode.HITS),
+    )
     BoardAndPanel(
         panelRight = st.settings.railRight,
-        board = { m -> EditorBoard(st, vm, colors, m.then(capture.modifier)) },
+        board = { m -> EditorBoard(st, vm, colors, m.then(capture.modifier), temp.board()) },
         under = { BrushRow(st, vm, colors) },
     ) {
+        if (temp.isOpen) {
+            TempMapPanel(temp, st.settings, Modifier.fillMaxSize())
+            return@BoardAndPanel
+        }
         com.boldblot.backgammonplyground.ui.components.PanelTitle("Analyze Position")
         Spacer(Modifier.height(4.dp))
         com.boldblot.backgammonplyground.ui.components.PanelTabs(listOf("Setup", "Analysis"), tab) { tab = it }
@@ -238,7 +256,18 @@ fun PositionIdImportDialog(onDismiss: () -> Unit, read: (String) -> String?) {
 }
 
 @Composable
-private fun EditorBoard(st: PositionState, vm: PositionViewModel, colors: BoardColors, modifier: Modifier) {
+private fun EditorBoard(st: PositionState, vm: PositionViewModel, colors: BoardColors, modifier: Modifier, study: StudyBoard? = null) {
+    if (study != null) {
+        // The Temperature map's position, or a roll's play: nothing to edit.
+        BoardWithNames(positionNames(LocalPlayerName.current), st.matchLength, st.score, colors, TurnMark(st.onRoll)) {
+            BoardView(
+                board = study.board, modifier = modifier, colors = colors, mirrored = st.settings.mirrorBoard,
+                dice = listOfNotNull(study.dice), cube = study.cube, crawford = study.crawford, crawfordSign = st.settings.crawfordSign,
+                dmp = study.dmp, pips = listOf(study.board.pipCount(Player.HUMAN), study.board.pipCount(Player.CPU)),
+            )
+        }
+        return
+    }
     val a = st.checker
     val play = st.play?.takeIf { !it.isEmpty }
     val arrows = if (a != null && a.candidates.isNotEmpty()) {
@@ -646,4 +675,16 @@ private fun ScoreStepper(label: String, value: Int, length: Int, onChange: (Int)
         IconButton(onClick = { onChange(value + 1) }, enabled = value < length - 1) { Icon(Icons.Default.Add, "More") }
         Text("(${length - value} away)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
+}
+
+/** What the Temperature map is about here: the position before its roll, and after the play entered or picked. */
+private fun positionRequest(st: PositionState, mode: TempMode): TempRequest? {
+    if (st.problem != null) return null
+    val ctx = st.ctx()
+    val rolled = if (st.hasDice) com.boldblot.backgammonplyground.core.Dice(st.dice[0]!!, st.dice[1]!!) else null
+    val move = if (st.hasDice) st.play ?: st.checker?.candidates?.getOrNull(st.selected)?.move else null
+    return TempRequest(
+        beforeScene(st.board, ctx, rolled, names = false), move?.let { afterScene(st.board, ctx, it, names = false) }, "Before roll",
+        "analyze position", startAfter = mode != TempMode.MAP || st.play != null, mode = mode,
+    )
 }

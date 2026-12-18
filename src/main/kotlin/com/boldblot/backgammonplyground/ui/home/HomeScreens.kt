@@ -45,6 +45,12 @@ import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.AssistChip
+import com.boldblot.backgammonplyground.data.SRS_EASY_MAX
+import com.boldblot.backgammonplyground.data.SRS_EASY_MIN
+import com.boldblot.backgammonplyground.data.SRS_HARD_MAX
+import com.boldblot.backgammonplyground.data.SRS_HARD_MIN
+import com.boldblot.backgammonplyground.data.SRS_RETENTION_MAX
+import com.boldblot.backgammonplyground.data.SRS_RETENTION_MIN
 import com.boldblot.backgammonplyground.data.LibraryFilter
 import com.boldblot.backgammonplyground.data.LibrarySort
 import com.boldblot.backgammonplyground.data.LibraryView
@@ -78,6 +84,7 @@ import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.LibraryAdd
@@ -921,6 +928,31 @@ private fun HistoryRow(
 
 /** Settings → Deep dive. */
 @Composable
+private fun LearningSettings(s: Settings, update: (f: (Settings) -> Settings) -> Unit) {
+    var table by remember { mutableStateOf(false) }
+    Toggle("Book button on the game screen", s.learningButton) { v -> update { it.copy(learningButton = v) } }
+    Note("The open book beside Share opens the learning tools. Off: they are under ⋮ → Learning tools.")
+    Chips("Temperature map depth", listOf(1, 2, 3), s.tempDepth, { "$it-ply" }) { v -> update { it.copy(tempDepth = v) } }
+    Chips("Joker: an equity swing of more than", listOf(0.2f, 0.3f, 0.4f), s.tempJoker, { "%.3f".format(java.util.Locale.US, it) }) { v -> update { it.copy(tempJoker = v) } }
+    Note("A roll this far above the average is a joker, this far below it an anti-joker (eXtreme Gammon's default: 0.300).")
+    Text("Temperature map colours", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
+    com.boldblot.backgammonplyground.ui.learning.HeatLegend(s, Modifier.padding(vertical = 4.dp))
+    Chips("Shades each way", listOf(1, 2, 3), s.tempSteps, { "$it" }) { v -> update { it.copy(tempSteps = v) } }
+    Note("1: only jokers are coloured. 2: also a pale shade for a little better or worse. 3: also a dark shade for the biggest swings. Jokers are always the solid colour or darker.")
+    val three = { v: Float -> "%.2f".format(java.util.Locale.US, v) }
+    if (s.tempSteps >= 2) Chips("Pale from", listOf(0.05f, 0.1f, 0.15f), s.tempPale, three) { v -> update { it.copy(tempPale = v) } }
+    if (s.tempSteps >= 3) Chips("Dark from", listOf(0.5f, 0.6f, 0.8f), s.tempDark, three) { v -> update { it.copy(tempDark = v) } }
+    Chips(
+        "Colours", com.boldblot.backgammonplyground.ui.learning.HeatPalette.entries.toList(), com.boldblot.backgammonplyground.ui.learning.HeatPalette.of(s), { it.label },
+    ) { v -> update { it.copy(tempPalette = v.ordinal) } }
+    Toggle("Numbers on the Temperature map", s.tempNumbers) { v -> update { it.copy(tempNumbers = v) } }
+    Chips("Practice: what you mark", listOf(false, true), s.practiceAllRolls, { if (it) "Every roll" else "Jokers and anti-jokers" }) { v -> update { it.copy(practiceAllRolls = v) } }
+    Note("\"Every roll\": each roll is good or bad by the average.")
+    val shell = com.boldblot.backgammonplyground.ui.shell.LocalShell.current
+    TextButton(onClick = { shell.met = com.boldblot.backgammonplyground.ui.components.MetRequest(null, false) }) { Text("Match equity table") }
+}
+
+@Composable
 private fun DeepDiveSettings(s: Settings, update: (f: (Settings) -> Settings) -> Unit) {
     Toggle("Follow the best plays automatically", s.deepDiveAutoBest) { v -> update { it.copy(deepDiveAutoBest = v) } }
     Note(
@@ -949,7 +981,7 @@ private fun DeepDiveSettings(s: Settings, update: (f: (Settings) -> Settings) ->
 /** The pages of Settings, each opened from the Settings list. */
 enum class SettingsGroup(val title: String) {
     TRAINING("Training"), ANALYSIS("Analysis"), ENGINE("Advanced engine settings"), PLAY("Play"), DISPLAY("Display"),
-    QUIZ("Quiz"), POSITIONS("My positions"), DEEP_DIVE("Deep dive"), DATA("Data and help"),
+    QUIZ("Quiz"), FSRS_QUIZ("FSRS Quiz"), POSITIONS("My positions"), DEEP_DIVE("Deep dive"), LEARNING("Learning tools"), DATA("Data and help"),
 }
 
 /** One line under a group's name in the Settings list: its main values. */
@@ -979,8 +1011,11 @@ private fun SettingsGroup.summary(s: Settings): String = when (this) {
         "errors in mEq".takeIf { s.errorUnit == ErrorUnit.MEQ },
     ).joinToString(" · ")
     SettingsGroup.QUIZ -> "Right answers, cube questions, repeating, Learned"
-    SettingsGroup.POSITIONS -> "New errors, labels (${s.labelKeys.size} in use), autofilters"
+    SettingsGroup.FSRS_QUIZ -> if (!s.srsEnabled) "Off" else
+        "${s.srsRetentionPct}% remembered · ${if (s.srsUseTime) "Easy under ${s.srsEasyUnderSec} s, Hard over ${s.srsHardOverSec} s" else "time ignored"} · ${if (s.srsNewPerDay == 0) "no limit" else "${s.srsNewPerDay}"} new a day"
+    SettingsGroup.POSITIONS -> "Limit ${s.positionsMax}, new errors, labels (${s.labelKeys.size} in use), autofilters"
     SettingsGroup.DEEP_DIVE -> if (s.deepDiveAutoBest) "Best plays followed automatically" else "Best plays listed under the legend"
+    SettingsGroup.LEARNING -> "Match equity table, Temperature map ${s.tempDepth}-ply, jokers from %.3f".format(java.util.Locale.US, s.tempJoker)
     SettingsGroup.DATA -> "Your name, clearing data, error report"
 }
 
@@ -1023,8 +1058,10 @@ fun PreferencesContent(app: PlyGroundApp, shell: com.boldblot.backgammonplygroun
                     SettingsGroup.PLAY -> PlaySettings(s, ::update)
                     SettingsGroup.DISPLAY -> DisplaySettings(s, ::update)
                     SettingsGroup.QUIZ -> QuizSettings(app, s, ::update)
+                    SettingsGroup.FSRS_QUIZ -> FsrsQuizSettings(s, ::update)
                     SettingsGroup.POSITIONS -> PositionsSettings(app, s, ::update) { clear = it }
                     SettingsGroup.DEEP_DIVE -> DeepDiveSettings(s, ::update)
+                    SettingsGroup.LEARNING -> LearningSettings(s, ::update)
                     SettingsGroup.DATA -> DataSettings(app, s, ::update) { clear = it }
                 }
             }
@@ -1103,7 +1140,89 @@ private fun TrainingSettings(s: Settings, update: (f: (Settings) -> Settings) ->
     Note("PR, rating, luck and errors for both players. The end of a match always shows it, and the Game menu has the last game's summary.")
 }
 
-/** Preferences → Quiz: what counts as a right answer, the cube questions, repeating missed positions, Learned. */
+/** A value with − and + buttons, for the FSRS Quiz page. */
+@Composable
+private fun SrsStepper(label: String, value: String, enabled: Boolean = true, canLess: Boolean, canMore: Boolean, onLess: () -> Unit, onMore: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
+            color = if (enabled) Color.Unspecified else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        IconButton(onClick = onLess, enabled = enabled && canLess) { Icon(Icons.Default.Remove, "Less") }
+        Text(value, style = MaterialTheme.typography.titleMedium, color = if (enabled) Color.Unspecified else MaterialTheme.colorScheme.onSurfaceVariant)
+        IconButton(onClick = onMore, enabled = enabled && canMore) { Icon(Icons.Default.Add, "More") }
+    }
+}
+
+/**
+ * Settings → FSRS Quiz (0.11.0): the Due order of the quiz, how often positions come back, and how an answer is graded.
+ * The grade is worked out when the answer is given and kept with it, so a change here affects only the answers to come.
+ */
+@Composable
+private fun FsrsQuizSettings(s: Settings, update: (f: (Settings) -> Settings) -> Unit) {
+    val on = s.srsEnabled
+    Toggle("Spaced repetition", on) { v -> update { it.copy(srsEnabled = v) } }
+    Note(
+        "The quiz order Due asks the positions that are about to slip from your memory, then new ones, with the FSRS scheduler. " +
+            "Each answer you give to a position in My positions moves its next review: a missed one comes back soon, " +
+            "an easy one after longer and longer. Learned positions are never asked.",
+    )
+    Header("How often positions come back")
+    Chips(
+        "Preset", com.boldblot.backgammonplyground.data.ReviewIntensity.entries,
+        com.boldblot.backgammonplyground.data.ReviewIntensity.entries.firstOrNull { it.percent == s.srsRetentionPct }, { it?.label ?: "" }, enabled = on,
+    ) { v -> update { it.copy(srsRetentionPct = v?.percent ?: it.srsRetentionPct) } }
+    SrsStepper(
+        "Remembered when it comes back", "${s.srsRetentionPct}%", on,
+        s.srsRetentionPct > SRS_RETENTION_MIN, s.srsRetentionPct < SRS_RETENTION_MAX,
+        { update { it.copy(srsRetentionPct = (it.srsRetentionPct - 1).coerceAtLeast(SRS_RETENTION_MIN)) } },
+        { update { it.copy(srsRetentionPct = (it.srsRetentionPct + 1).coerceAtMost(SRS_RETENTION_MAX)) } },
+    )
+    Note(
+        "How sure you want to be of a position when it returns. Higher: it comes back sooner and you review more (Intensive, 93%, is for a " +
+            "tournament); lower: later and fewer (Light, 82%). Balanced is 88%.",
+    )
+    Chips("New positions per day", listOf(5, 10, 20, 0), s.srsNewPerDay, { if (it == 0) "No limit" else it.toString() }, enabled = on) { v -> update { it.copy(srsNewPerDay = v) } }
+    Note("How many positions you have never answered the Due quiz serves in a day, so that five matches in a weekend do not pile up.")
+    Header("Grading an answer")
+    Note(
+        "Each answer is graded Again, Hard, Good or Easy, and the grade is kept with the answer: changing the rules below affects only the " +
+            "answers you give from now on, and the schedule on your phone and desktop stays the same. A missed answer is always Again. " +
+            "On the answer you can still say I guessed (Again), Felt hard or Easy.",
+    )
+    Toggle("The time you take decides Easy and Hard", s.srsUseTime, enabled = on) { v -> update { it.copy(srsUseTime = v) } }
+    val timed = on && s.srsUseTime
+    SrsStepper(
+        "Easy: right in under", "${s.srsEasyUnderSec} s", timed, s.srsEasyUnderSec > SRS_EASY_MIN, s.srsEasyUnderSec < SRS_EASY_MAX,
+        { update { it.copy(srsEasyUnderSec = (it.srsEasyUnderSec - 1).coerceAtLeast(SRS_EASY_MIN)) } },
+        { update { it.copy(srsEasyUnderSec = (it.srsEasyUnderSec + 1).coerceAtMost(SRS_EASY_MAX)) } },
+    )
+    SrsStepper(
+        "Hard: right in over", "${s.srsHardOverSec} s", timed, s.srsHardOverSec > SRS_HARD_MIN, s.srsHardOverSec < SRS_HARD_MAX,
+        { update { it.copy(srsHardOverSec = (it.srsHardOverSec - 5).coerceAtLeast(SRS_HARD_MIN)) } },
+        { update { it.copy(srsHardOverSec = (it.srsHardOverSec + 5).coerceAtMost(SRS_HARD_MAX)) } },
+    )
+    Note(
+        "A right answer in between is Good. The time counts only while the quiz is in front of you. Off: every right answer is Good. " +
+            "A timed quiz counts the time on its clock.",
+    )
+    Chips(
+        "A neutral answer counts as", listOf(com.boldblot.backgammonplyground.core.Fsrs.Rating.AGAIN, com.boldblot.backgammonplyground.core.Fsrs.Rating.HARD, com.boldblot.backgammonplyground.core.Fsrs.Rating.GOOD),
+        s.srsNeutralGrade, { it.label }, enabled = on,
+    ) { v -> update { it.copy(srsNeutralGrade = v) } }
+    Note("A neutral answer is not right but within the level set in Settings → Quiz. Hard (the default) brings it back sooner than Good.")
+    TextButton(onClick = {
+        val d = Settings()
+        update {
+            it.copy(
+                srsRetentionPct = d.srsRetentionPct, srsNewPerDay = d.srsNewPerDay, srsUseTime = d.srsUseTime,
+                srsEasyUnderSec = d.srsEasyUnderSec, srsHardOverSec = d.srsHardOverSec, srsNeutralGrade = d.srsNeutralGrade,
+            )
+        }
+    }, enabled = on) { Text("Reset to the defaults") }
+}
+
+/** Settings → Quiz: what counts as a right answer, the cube questions, repeating missed positions, Learned. */
 @Composable
 private fun QuizSettings(app: PlyGroundApp, s: Settings, update: (f: (Settings) -> Settings) -> Unit) {
     val scope = rememberCoroutineScope()
@@ -1249,6 +1368,15 @@ private fun PositionsSettings(app: PlyGroundApp, s: Settings, update: (f: (Setti
     val scope = rememberCoroutineScope()
     val unit = LocalErrorUnit.current
     val custom = s.trainingPlan == com.boldblot.backgammonplyground.data.TrainingPlan.CUSTOM
+    Header("Limit")
+    Chips("Positions kept", listOf(500, 1000, 2000, 5000, 10000), s.positionsMax, { it.toString() }) { v ->
+        com.boldblot.backgammonplyground.AppLog.i("Setting: My positions limit = $v")
+        update { it.copy(positionsMax = v) }
+    }
+    Note(
+        "My positions takes no new positions past this number (Learned ones do not count); errors then wait in New errors. " +
+            "Before you raise it, check the free disk space.",
+    )
     Header("New errors")
     Text("Training plan", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 4.dp))
     Chips("Plan", com.boldblot.backgammonplyground.data.TrainingPlan.entries, s.trainingPlan, { it.label }) { v -> update { it.withPlan(v) } }
