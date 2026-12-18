@@ -44,7 +44,8 @@ meson setup "$WORK/mpv/b" "$WORK/mpv" --prefix="$PREFIX" --libdir=lib --buildtyp
     -Dgpl=false -Dlibmpv=true -Dcplayer=false -Dtests=false \
     -Dmanpage-build=disabled -Dhtml-build=disabled -Dpdf-build=disabled \
     -Dvulkan=disabled -Dgl=disabled -Degl=disabled -Dd3d11=disabled -Dlua=disabled -Djavascript=disabled -Dzimg=disabled \
-    -Dlcms2=disabled -Drubberband=disabled -Dwin32-smtc=disabled
+    -Dlcms2=disabled -Drubberband=disabled -Dwin32-smtc=disabled \
+    -Dc_link_args=-lstdc++   # the static libplacebo has C++ in it, and mpv is linked as C
 ninja -C "$WORK/mpv/b" install
 
 # libmpv-2.dll, and every DLL of MSYS2's UCRT64 (not Windows') it needs, found by walking the imports.
