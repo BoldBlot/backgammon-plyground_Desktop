@@ -259,7 +259,7 @@ fun PositionIdImportDialog(onDismiss: () -> Unit, read: (String) -> String?) {
 private fun EditorBoard(st: PositionState, vm: PositionViewModel, colors: BoardColors, modifier: Modifier, study: StudyBoard? = null) {
     if (study != null) {
         // The Temperature map's position, or a roll's play: nothing to edit.
-        BoardWithNames(positionNames(LocalPlayerName.current), st.matchLength, st.score, colors, TurnMark(st.onRoll)) {
+        BoardWithNames("Player 1" to "Player 2", st.matchLength, st.score, colors, TurnMark(st.onRoll)) {
             BoardView(
                 board = study.board, modifier = modifier, colors = colors, mirrored = st.settings.mirrorBoard,
                 dice = listOfNotNull(study.dice), cube = study.cube, crawford = study.crawford, crawfordSign = st.settings.crawfordSign,
@@ -281,7 +281,7 @@ private fun EditorBoard(st: PositionState, vm: PositionViewModel, colors: BoardC
     val entering = st.playMode && st.hasDice && st.play == null
     val board = st.shownBoard
     // The cube decision is made on the board (chips over it); the panel only says so.
-    BoardWithNames(positionNames(LocalPlayerName.current), st.matchLength, st.score, colors, if (st.isOffered) TurnMark(Player.other(st.onRoll), answer = true) else TurnMark(st.onRoll)) {
+    BoardWithNames("Player 1" to "Player 2", st.matchLength, st.score, colors, if (st.isOffered) TurnMark(Player.other(st.onRoll), answer = true) else TurnMark(st.onRoll)) {
         Box(modifier) {
             BoardView(
                 board = board, modifier = Modifier.fillMaxSize(), colors = colors, mirrored = st.settings.mirrorBoard,
@@ -439,7 +439,7 @@ private fun Controls(st: PositionState, vm: PositionViewModel) {
         }
         Labelled("On roll") {
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                listOf(Player.HUMAN to "You", Player.CPU to "Opponent").forEachIndexed { i, (p, label) ->
+                listOf(Player.HUMAN to "Player 1", Player.CPU to "Player 2").forEachIndexed { i, (p, label) ->
                     SegmentedButton(selected = st.onRoll == p, onClick = { vm.setOnRoll(p) }, shape = SegmentedButtonDefaults.itemShape(i, 2)) { Text(label) }
                 }
             }
@@ -469,8 +469,8 @@ private fun Controls(st: PositionState, vm: PositionViewModel) {
                 }
                 if (st.matchLength > 0) {
                     FlowRow(verticalArrangement = Arrangement.Center, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        ScoreStepper("You", st.score[0], st.matchLength) { vm.setScore(Player.HUMAN, it) }
-                        ScoreStepper("Opponent", st.score[1], st.matchLength) { vm.setScore(Player.CPU, it) }
+                        ScoreStepper("Player 1", st.score[0], st.matchLength) { vm.setScore(Player.HUMAN, it) }
+                        ScoreStepper("Player 2", st.score[1], st.matchLength) { vm.setScore(Player.CPU, it) }
                     }
                     if (st.crawfordPossible) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -488,7 +488,7 @@ private fun Controls(st: PositionState, vm: PositionViewModel) {
                     Spacer(Modifier.width(8.dp))
                     if (st.cube.value > 1) {
                         SingleChoiceSegmentedButtonRow(Modifier.weight(1f)) {
-                            listOf(Player.HUMAN to "Yours", Player.CPU to "Opponent's").forEachIndexed { i, (p, label) ->
+                            listOf(Player.HUMAN to "Player 1's", Player.CPU to "Player 2's").forEachIndexed { i, (p, label) ->
                                 SegmentedButton(selected = st.cube.owner == p, onClick = { vm.setCube(st.cube.value, p) },
                                     shape = SegmentedButtonDefaults.itemShape(i, 2)) { Text(label) }
                             }
@@ -549,7 +549,7 @@ private fun Controls(st: PositionState, vm: PositionViewModel) {
 @Composable
 private fun Results(st: PositionState, vm: PositionViewModel, colors: BoardColors) {
     val factor = XgRules.errorFactor(st.matchLength)
-    val who = if (st.onRoll == Player.HUMAN) "You are" else "Your opponent is"
+    val who = if (st.onRoll == Player.HUMAN) "Player 1 is" else "Player 2 is"
     // Plays picked together for Evaluate; Esc drops them.
     val picked = remember(st.board, st.onRoll, st.dice) { com.boldblot.backgammonplyground.ui.components.PickedPlays() }
     com.boldblot.backgammonplyground.BackHandler(enabled = st.checker != null && picked.rows.selected.isNotEmpty()) { picked.clear() }
@@ -590,7 +590,7 @@ private fun Results(st: PositionState, vm: PositionViewModel, colors: BoardColor
         val choice = st.cubeChoice
         val situation = vm.study()?.let { CubeSituation(it.board, it.ctx()) }
         if (st.isOffered) {
-            Text(if (st.onRoll == Player.CPU) "Your opponent doubles: take or pass?" else "You double: does your opponent take or pass?", style = MaterialTheme.typography.titleSmall)
+            Text(if (st.onRoll == Player.CPU) "Player 2 doubles: take or pass?" else "Player 1 doubles: does Player 2 take or pass?", style = MaterialTheme.typography.titleSmall)
             CubeTable(
                 e, DecisionKind.TAKE, factor, mine = choice?.takeIf { it.isResponse }?.kind, mineLabel = "decision",
                 colors = boardColorsFor(st.settings), rollerHuman = st.onRoll == Player.HUMAN, situation = situation,
@@ -598,11 +598,11 @@ private fun Results(st: PositionState, vm: PositionViewModel, colors: BoardColor
             return
         }
         if (st.onRoll == Player.CPU) {
-            Text("If your opponent doubles: take or pass?", style = MaterialTheme.typography.titleSmall)
+            Text("If Player 2 doubles: take or pass?", style = MaterialTheme.typography.titleSmall)
             CubeTable(e, DecisionKind.TAKE, factor, colors = boardColorsFor(st.settings), rollerHuman = false, situation = situation)
-            Text("Your opponent's cube decision", style = MaterialTheme.typography.titleSmall)
+            Text("Player 2's cube decision", style = MaterialTheme.typography.titleSmall)
         } else {
-            Text("Your cube decision", style = MaterialTheme.typography.titleSmall)
+            Text("Player 1's cube decision", style = MaterialTheme.typography.titleSmall)
         }
         CubeTable(
             e, null, factor, mine = choice?.takeIf { !it.isResponse }?.kind, mineAnswer = choice?.answer, mineLabel = "decision",

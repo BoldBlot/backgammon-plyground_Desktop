@@ -93,6 +93,82 @@ fun ToolButton(icon: ImageVector, label: String, enabled: Boolean = true, select
     } else button()
 }
 
+/**
+ * Toolbar Quick quiz button matching [ToolButton]'s 32 dp height:
+ * [QuickQuizLook.PLAIN] = normal toolbar button; [QuickQuizLook.DUE] = solid [BrandRed] with white icon/text;
+ * [QuickQuizLook.CLEAR] = white with a 1 dp green border and green icon/text.
+ * When [count] is not null, shows the bold number in place of the [icon].
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+fun QuickQuizButton(
+    icon: ImageVector,
+    look: com.boldblot.backgammonplyground.ui.positions.QuickQuizLook,
+    toAsk: Int,
+    count: Int?,
+    iconOnly: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(6.dp)
+    val green = androidx.compose.ui.graphics.Color(0xFF2E7D32)
+    val tooltip = when (look) {
+        com.boldblot.backgammonplyground.ui.positions.QuickQuizLook.DUE -> "Quick quiz: $toAsk to review"
+        com.boldblot.backgammonplyground.ui.positions.QuickQuizLook.CLEAR -> "Quick quiz: nothing due"
+        com.boldblot.backgammonplyground.ui.positions.QuickQuizLook.PLAIN ->
+            if (count != null) "Quick quiz: $count to review" else "Quick quiz"
+    }
+    val bg = when (look) {
+        com.boldblot.backgammonplyground.ui.positions.QuickQuizLook.DUE -> com.boldblot.backgammonplyground.ui.theme.BrandRed
+        com.boldblot.backgammonplyground.ui.positions.QuickQuizLook.CLEAR -> androidx.compose.ui.graphics.Color.White
+        com.boldblot.backgammonplyground.ui.positions.QuickQuizLook.PLAIN -> androidx.compose.ui.graphics.Color.Transparent
+    }
+    val fg = when (look) {
+        com.boldblot.backgammonplyground.ui.positions.QuickQuizLook.DUE -> androidx.compose.ui.graphics.Color.White
+        com.boldblot.backgammonplyground.ui.positions.QuickQuizLook.CLEAR -> green
+        com.boldblot.backgammonplyground.ui.positions.QuickQuizLook.PLAIN -> androidx.compose.material3.LocalContentColor.current
+    }
+    val content: @Composable () -> Unit = {
+        Surface(
+            shape = shape,
+            color = bg,
+            border = if (look == com.boldblot.backgammonplyground.ui.positions.QuickQuizLook.CLEAR) {
+                androidx.compose.foundation.BorderStroke(1.dp, green)
+            } else null,
+            modifier = Modifier.height(32.dp).clickable(onClick = onClick),
+        ) {
+            Row(
+                Modifier.padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (count != null) {
+                    Text(
+                        count.toString(),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
+                        color = fg,
+                    )
+                } else {
+                    Icon(icon, tooltip, Modifier.size(18.dp), tint = fg)
+                }
+                if (!iconOnly) {
+                    Spacer(Modifier.width(5.dp))
+                    Text("Quick quiz", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false, color = fg)
+                }
+            }
+        }
+    }
+    androidx.compose.foundation.TooltipArea(
+        tooltip = {
+            Surface(shape = shape, color = MaterialTheme.colorScheme.inverseSurface) {
+                Text(tooltip, color = MaterialTheme.colorScheme.inverseOnSurface, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+            }
+        },
+        delayMillis = 300,
+    ) { content() }
+}
+
 /** Tabs at the top of the side panel. */
 @Composable
 fun PanelTabs(names: List<String>, selected: Int, onSelect: (Int) -> Unit) {

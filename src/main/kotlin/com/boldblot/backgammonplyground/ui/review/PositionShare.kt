@@ -248,8 +248,8 @@ fun ShareCommands(
     RegisterCommand(Cmd.COPY_XGID, enabled = xgid != null) { xgid?.let { PositionShare.text(it) } }
     RegisterCommand(Cmd.COPY_DIAGRAM, enabled = xgid != null) { xgid?.let { PositionShare.diagram(it) } }
     suspend fun board() = PositionShare.withAnalysis(capture.image().asSkiaBitmap(), title, emptyList(), null, unit, checkers = checkers)
-    RegisterCommand(Cmd.SAVE_BOARD) { scope.launch { PositionShare.image(board(), "board") } }
-    RegisterCommand(Cmd.COPY_BOARD) { scope.launch { PositionShare.copyImage(board()) } }
+    RegisterCommand(Cmd.SAVE_BOARD) { scope.launch { PositionShare.runShare("board") { PositionShare.image(board(), "board") } } }
+    RegisterCommand(Cmd.COPY_BOARD) { scope.launch { PositionShare.runShare("board") { PositionShare.copyImage(board()) } } }
     RegisterCommand(Cmd.SAVE_TOP5, enabled = lines.isNotEmpty() || noAnalysis != null) {
         if (lines.isEmpty()) noAnalysis?.invoke()
         else scope.launch { PositionShare.analysisImage(capture, title, lines, xgid, unit, playedTag, analysisLabel, checkers, chances) }
@@ -343,14 +343,28 @@ object PositionShare {
         showMessage("Saved ${file.name}.")
     }
 
+    /** Runs a share or copy action, logging and reporting any unexpected failure (rethrowing cancellation). */
+    suspend fun runShare(kind: String, notify: (String) -> Unit = ::showMessage, block: suspend () -> Unit) {
+        try {
+            block()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            AppLog.error("Share ($kind) failed", t)
+            notify("Could not share the picture.")
+        }
+    }
+
     /** Saves the board as [capture] shows it with [lines] (the top 5 or the cube actions) under it. */
     suspend fun analysisImage(
         capture: BoardCapture, title: String, lines: List<Line>, xgid: String?, unit: ErrorUnit,
         playedTag: String = "played", analysisLabel: String? = null, checkers: ScoreCheckers? = null, chances: Boolean = false,
         /** To the clipboard instead of a file. */
         copy: Boolean = false,
-    ) = withAnalysis(capture.image().asSkiaBitmap(), title, lines, xgid, unit, playedTag, analysisLabel, checkers, chances)
-        .let { if (copy) copyImage(it) else image(it, "analysis") }
+    ) = runShare("analysis") {
+        val img = withAnalysis(capture.image().asSkiaBitmap(), title, lines, xgid, unit, playedTag, analysisLabel, checkers, chances)
+        if (copy) copyImage(img) else image(img, "analysis")
+    }
 
     /** The analysis of decision [d] for a shared picture (see the other [analysisLines]). */
     fun analysisLines(d: DecisionRecord, factor: Float): List<Line> {
@@ -715,8 +729,8 @@ fun SharePositionItems(
     suspend fun board() = PositionShare.withAnalysis(capture.image().asSkiaBitmap(), title, emptyList(), null, unit, checkers = checkers)
     ShareItem(
         "Save the board as a picture…",
-        onShare = { onDone(); scope.launch { PositionShare.image(board(), "board") } },
-        onCopy = { onDone(); scope.launch { PositionShare.copyImage(board()) } },
+        onShare = { onDone(); scope.launch { PositionShare.runShare("board") { PositionShare.image(board(), "board") } } },
+        onCopy = { onDone(); scope.launch { PositionShare.runShare("board") { PositionShare.copyImage(board()) } } },
     )
     if (lines.isNotEmpty()) ShareItem(
         "Save the board with the top plays…",

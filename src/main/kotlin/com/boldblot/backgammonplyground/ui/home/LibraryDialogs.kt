@@ -255,6 +255,6 @@ fun LibraryFilterDialog(
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
-        dismissButton = { TextButton(onClick = { set(com.boldblot.backgammonplyground.data.LibraryFilter.NONE) }) { Text("Clear all") } },
+        dismissButton = { TextButton(enabled = f.active, onClick = { set(com.boldblot.backgammonplyground.data.LibraryFilter.NONE) }) { Text("Clear all") } },
     )
 }

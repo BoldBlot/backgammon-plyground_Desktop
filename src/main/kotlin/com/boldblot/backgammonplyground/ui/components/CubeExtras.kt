@@ -16,8 +16,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -122,6 +124,8 @@ fun CubeExtras(
         val wide = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() } >= 600.dp
         AlertDialog(
             onDismissRequest = { onInfoShown(false) },
+            properties = DialogProperties(usePlatformDefaultWidth = !wide),
+            modifier = if (wide) Modifier.widthIn(max = 780.dp).fillMaxWidth(0.94f) else Modifier,
             title = { Text("Cube information") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {

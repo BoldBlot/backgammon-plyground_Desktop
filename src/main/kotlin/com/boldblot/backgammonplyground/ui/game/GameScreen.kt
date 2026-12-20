@@ -285,7 +285,7 @@ private fun ManualDicePicker(r: DiceRequest, opponent: String, onDone: (Pair<Int
             Text(
                 when {
                     r.opening -> "Opening roll"
-                    r.player == Player.HUMAN -> "Your roll"
+                    r.player == Player.HUMAN -> "${LocalPlayerName.current}'s roll"
                     else -> "$opponent's roll"
                 },
                 style = MaterialTheme.typography.titleSmall,
@@ -1385,7 +1385,7 @@ private fun FeedbackCard(st: GameUiState, m: MatchState, vm: GameViewModel) {
                             (played?.let { arrowsFor(Player.HUMAN, it.move, ArrowColors.forSeverity(fb.severity)) } ?: emptyList()),
                         -1,
                     )
-                    if (played != null && best != null) {
+                    if (st.settings.showPlayedBest && played != null && best != null) {
                         PlayedBestBar(
                             playedText = MoveNotation.format(d.board, Player.HUMAN, played.move),
                             playedError = fb.weightedError / factor, playedSeverity = fb.severity,
@@ -1509,8 +1509,8 @@ private fun GameOverDialog(
 ) {
     val (title, subtitle) = gameOverText(info, opponent)
     val shell = com.boldblot.backgammonplyground.ui.shell.LocalShell.current
-
     val uiState by vm.state.collectAsState()
+
     val colors: BoardColors = boardColorsFor(uiState.settings)
     val railRight = uiState.settings.railRight
 
@@ -1573,7 +1573,7 @@ private fun GameOverDialog(
         val effectiveStartWithMatch = if (savedMode == -1) startWithMatch else (savedMode == 1 && allowMatchSwitch)
         val effectiveGameNumber = savedGame.takeIf { n -> a.games.any { it.gameNumber == n } } ?: info.gameNumber
         val effectiveView = SummaryViewKind.entries.getOrElse(savedViewOrdinal) { SummaryViewKind.SUMMARY }
-        val youLabel = uiState.settings.chosenName ?: "You"
+        val youLabel = uiState.settings.chosenName ?: "Player"
         val cpuLabel = opponent
         val winnerName = info.matchWinner?.let { if (it == Player.HUMAN) youLabel else cpuLabel }
         val reviewIsMistakes = info.afterMatch && (info.mistakes > 0 || analysisLeft > 0)

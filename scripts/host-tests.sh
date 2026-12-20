@@ -12,4 +12,7 @@ export JAVA_HOME
 cmake -S "$ROOT/engine" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBG_MARCH="$MARCH" >/dev/null
 cmake --build "$BUILD"
 test -f "$BUILD/libbgjni-$MARCH.so" || { echo "libbgjni-$MARCH.so was not built (JAVA_HOME=$JAVA_HOME)" >&2; exit 1; }
+"$BUILD/ptd_check" "$ROOT/engine-data/puretd"
+# Persistent worker pool keeps priority classes separate.
+BUILD_DIR="$BUILD/pool-prio-check" sh "$ROOT/engine/puretd/pool_prio_check.sh" "$ROOT/engine-data/puretd"
 "$ROOT/gradlew" -p "$ROOT" test -PbgHostLib="$BUILD/libbgjni-$MARCH.so" --console=plain

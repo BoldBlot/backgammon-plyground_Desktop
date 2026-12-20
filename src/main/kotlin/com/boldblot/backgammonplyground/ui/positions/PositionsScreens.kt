@@ -949,7 +949,7 @@ fun PositionDetailScreen(
                 if (i >= 0) selected = i else com.boldblot.backgammonplyground.showMessage("That play is not in the analysis.")
             }
             val playedBest: @Composable () -> Unit = {
-                if (ch0 != null && ch0.candidates.isNotEmpty()) {
+                if (settings.showPlayedBest && ch0 != null && ch0.candidates.isNotEmpty()) {
                     val best = ch0.candidates.first()
                     val pc = playedIdx?.let { ch0.candidates[it] }
                     com.boldblot.backgammonplyground.ui.components.PlayedBestBar(
@@ -1509,13 +1509,17 @@ private fun QuizSummary(st: QuizState, vm: QuizViewModel, onBack: () -> Unit, on
             "${st.total} position${if (st.total == 1) "" else "s"}, ${st.answered} answer${if (st.answered == 1) "" else "s"}" +
                 if (st.stoppedEarly) " (finished early)." else ".",
         )
-        Text("Right: ${st.right} of ${st.answered}" + if (st.neutral > 0) " · neutral: ${st.neutral} · missed: ${st.answered - st.right - st.neutral}" else "")
+        Text(
+            "Right: ${st.right} of ${st.answered}" +
+                (if (st.neutral > 0) " · neutral: ${st.neutral} · missed: ${st.answered - st.right - st.neutral}" else "") +
+                (if (st.repeats > 0) " · ${st.repeats} repeat${if (st.repeats == 1) "" else "s"}" else ""),
+        )
         if (st.timedOut > 0) Text("Timed out: ${st.timedOut}")
         // Cards that ran out have no play to value.
         val valued = st.answered - st.timedOut
         if (valued > 0) {
             // Beside it, what the original decisions (played in the game) lost on the same cards, where known.
-            val original = st.history.mapNotNull { c -> c.position.played?.let { answerError(c.position.position, c.result.analysis, it) }?.div(factorOf(c.position.position)) }
+            val original = st.history.filter { !it.result.practice }.mapNotNull { c -> c.position.played?.let { answerError(c.position.position, c.result.analysis, it) }?.div(factorOf(c.position.position)) }
             Text(
                 "Average error: ${errWithUnit(st.totalError.toDouble() / valued, LocalErrorUnit.current)}" +
                     if (original.isNotEmpty()) " · original decisions: ${errWithUnit(original.average(), LocalErrorUnit.current)}" + (if (original.size < st.answered) " (${original.size} known)" else "") else "",
@@ -1585,15 +1589,19 @@ private fun QuizContent(st: QuizState, vm: QuizViewModel) {
         }
         right?.let { addAll(arrowsFor(side, it, ArrowColors.best)) }
         val played = r.move
-        if (played != null && (right == null || p.board.applyMove(Player.HUMAN, played) != p.board.applyMove(Player.HUMAN, right))) {
-            addAll(arrowsFor(side, played, ArrowColors.forSeverity(r.severity.takeIf { it != Severity.NONE } ?: Severity.INACCURACY)))
+        if (played != null) {
+            val playedBoard = p.board.applyMoveOrNull(Player.HUMAN, played)
+            val rightBoard = right?.let { p.board.applyMoveOrNull(Player.HUMAN, it) }
+            if (right == null || playedBoard != rightBoard) {
+                addAll(arrowsFor(side, played, ArrowColors.forSeverity(r.severity.takeIf { it != Severity.NONE } ?: Severity.INACCURACY)))
+            }
         }
     }
     val interactive = r == null && !st.busy && p.dice != null
     val diceOrder = if (past != null) p.dice?.highFirst ?: emptyList() else st.diceOrder
     val board: @Composable (Modifier) -> Unit = { m ->
         val decider = when {
-            afterMove != null -> p.board.applyMove(Player.HUMAN, afterMove)
+            afterMove != null -> p.board.applyMoveOrNull(Player.HUMAN, afterMove) ?: p.board
             r != null -> p.board
             else -> st.board
         }
@@ -1696,7 +1704,9 @@ private fun QuizContent(st: QuizState, vm: QuizViewModel) {
             )
         }
         Text(
-            "${st.queue.size - if (r != null) 1 else 0} left · right ${st.right} of ${st.answered}" + if (st.neutral > 0) " · neutral ${st.neutral}" else "",
+            "${st.queue.size - if (r != null) 1 else 0} left · right ${st.right} of ${st.answered}" +
+                (if (st.neutral > 0) " · neutral ${st.neutral}" else "") +
+                (if (!st.countRepeats && st.repeats > 0) " · ${st.repeats} repeat${if (st.repeats == 1) "" else "s"}" else ""),
             style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp),
         )
     }
@@ -1708,7 +1718,11 @@ private fun QuizContent(st: QuizState, vm: QuizViewModel) {
     }
     BoardAndPanel(panelRight = st.settings.railRight, board = { m -> board(m) }) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) { com.boldblot.backgammonplyground.ui.components.PanelTitle("${if (st.timeLimitMs > 0) "Timed quiz" else "Quiz"} · ${st.answered + if (st.result == null) 1 else 0}") }
+            Box(Modifier.weight(1f)) {
+                val baseTitle = if (st.timeLimitMs > 0) "Timed quiz" else "Quiz"
+                val shownNumber = st.history.size + if (st.result == null) 1 else 0
+                com.boldblot.backgammonplyground.ui.components.PanelTitle("$baseTitle · $shownNumber")
+            }
             // Ends the quiz early with its summary.
             if (st.answered > 0) FilterChip(selected = false, onClick = vm::finish, label = { Text("Finish") })
         }
@@ -1739,8 +1753,8 @@ private fun QuizResultCard(
     allMoves: com.boldblot.backgammonplyground.core.CheckerAnalysis? = r.analysis.checker,
 ) {
     val p = sp.position
-    var filing by remember { mutableStateOf(false) }
-    var puttingBack by remember { mutableStateOf(false) }
+    var filing by remember(sp.id) { mutableStateOf(false) }
+    var puttingBack by remember(sp.id) { mutableStateOf(false) }
     if (puttingBack) {
         PutBackDialog(1, onDismiss = { puttingBack = false }) { reset -> puttingBack = false; vm.toggleLearned(reset) }
     }
@@ -1753,10 +1767,10 @@ private fun QuizResultCard(
             vm.moveToFolders(sp.id, ids)
         }
     }
-    val answerIndex = r.move?.let { m -> r.analysis.checker?.candidates?.indexOfFirst { p.board.applyMove(Player.HUMAN, it.move) == p.board.applyMove(Player.HUMAN, m) }?.takeIf { it >= 0 } }
+    val answerIndex = candidateIndexFor(p.board, r.analysis.checker?.candidates.orEmpty(), r.move)
     ShareCommands(p, r.analysis, answerIndex, r.cube, capture, friend = st.friend)
     /** The row of [move] in the list. */
-    fun listed(move: Move): Int? = allMoves?.candidates?.indexOfFirst { p.board.applyMove(Player.HUMAN, it.move) == p.board.applyMove(Player.HUMAN, move) }?.takeIf { it >= 0 }
+    fun listed(move: Move): Int? = candidateIndexFor(p.board, allMoves?.candidates.orEmpty(), move)
     Card(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             // The verdict, then the actions and Next. The verdict takes what is left after them, so it never squeezes Next.
@@ -1811,6 +1825,7 @@ private fun QuizResultCard(
                 )
             }
             if (r.counts != null) Text("This position: ${r.counts}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (r.practice) Text("Repeat: practice, not in the score", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             // Spaced repetition: when it comes back, and the player's say in the grade (a lucky guess, a hard one).
             r.srs?.let { line ->
                 val whenText = if (line.days == 1) "tomorrow" else "in ${line.days} days"
@@ -1872,11 +1887,13 @@ private fun QuizResultCard(
                 }
             }
             // Every answer given to it before, with how often; a tap shows that play on the board and in the list.
-            val earlier by produceState<List<Pair<com.boldblot.backgammonplyground.data.QuizAnswerEntity, MyAnswer?>>>(emptyList(), sp.id, r) {
-                value = if (st.detached && st.setQuiz) emptyList() else vm.app.positions.answersOf(sp.id)
+            val earlier by produceState<Pair<Long, List<Pair<com.boldblot.backgammonplyground.data.QuizAnswerEntity, MyAnswer?>>>?>(null, sp.id, r) {
+                val rows = if (!shouldLoadEarlierAnswers(sp.id, st.detached, st.setQuiz)) emptyList() else vm.app.positions.answersOf(sp.id)
+                illegalAnswerLogs(sp.id, p, rows).forEach { com.boldblot.backgammonplyground.AppLog.w(it) }
+                value = sp.id to rows
             }
-            if (earlier.isNotEmpty()) {
-                val groups = earlier.groupBy { (_, a) -> a?.let { if (it.timedOut) answerText(p, it) else decisionText(p, it.move, it.cube) } }
+            val groups = answerGroups(p, sp.id, earlier)
+            if (groups.isNotEmpty()) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(2.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                     Text("Your answers:", style = MaterialTheme.typography.labelMedium)
                     for ((text, list) in groups.entries.sortedByDescending { it.value.size }) {
@@ -1884,7 +1901,7 @@ private fun QuizResultCard(
                         val v = runCatching { QuizVerdict.valueOf(list.last().first.verdict) }.getOrDefault(QuizVerdict.NEUTRAL)
                         val idx = a?.move?.let(::listed)
                         androidx.compose.material3.AssistChip(
-                            onClick = { idx?.let { vm.selectCandidate(it) } }, enabled = text != null,
+                            onClick = { idx?.let { vm.selectCandidate(it) } }, enabled = text != null && idx != null,
                             label = { Text((text ?: "earlier (not recorded)") + " ×${list.size}", style = MaterialTheme.typography.labelMedium, color = if (text != null) verdictColor(v) else MaterialTheme.colorScheme.onSurfaceVariant) },
                             modifier = Modifier.height(30.dp),
                         )
@@ -1940,9 +1957,9 @@ private fun QuizResultCard(
             if (checker != null && playedMove != null) {
                 // The played and best plays as in the match review: a tap shows that play on the board and in the list.
                 com.boldblot.backgammonplyground.ui.components.PlayedBestBar(
-                    playedText = com.boldblot.backgammonplyground.core.MoveNotation.format(p.board, Player.HUMAN, playedMove),
+                    playedText = decisionText(p, playedMove, null),
                     playedError = r.error / r.factor, playedSeverity = r.severity,
-                    bestText = com.boldblot.backgammonplyground.core.MoveNotation.format(p.board, Player.HUMAN, checker.candidates.first().move),
+                    bestText = decisionText(p, checker.candidates.first().move, null),
                     bestEquity = checker.candidates.first().equity,
                     onPlayed = { listed(playedMove)?.let { vm.selectCandidate(it) } },
                     onBest = { listed(checker.candidates.first().move)?.let { vm.selectCandidate(it) } },
@@ -1961,7 +1978,7 @@ private fun QuizResultCard(
                 Text("Equity: yours ${eq(r.equity)}, best ${eq(r.bestEquity)}", style = MaterialTheme.typography.labelMedium)
             }
             // The analysis behind the verdict, and another one at other depths or with another engine.
-            var asking by remember { mutableStateOf(false) }
+            var asking by remember(sp.id) { mutableStateOf(false) }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     "Analysis: ${r.analysis.shownLabel.ifBlank { UNKNOWN_ENGINE }}",

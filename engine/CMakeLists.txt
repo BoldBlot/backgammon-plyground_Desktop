@@ -85,3 +85,13 @@ if(VULKAN_LIB AND JNI_FOUND)
 else()
     message(STATUS "vkgames not built (needs libvulkan and JNI): the GPU games stay off")
 endif()
+
+add_executable(ptd_check puretd/ptd_check.c)
+target_link_libraries(ptd_check PRIVATE ptdengine)
+set_target_properties(ptd_check PROPERTIES C_STANDARD 11)
+
+if(NOT WIN32)
+    add_executable(pool_prio_check puretd/pool_prio_check.c)
+    target_link_libraries(pool_prio_check PRIVATE ptdengine)
+    set_target_properties(pool_prio_check PROPERTIES C_STANDARD 11)
+endif()

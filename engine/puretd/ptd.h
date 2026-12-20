@@ -62,6 +62,14 @@ typedef struct {
  */
 void ptd_post_probs(const ptd_engine *e, const BoardState *s, int n, int plies, float *out);
 
+/*
+ * The search keeps the networks' outputs for positions it has evaluated (a cache shared by all threads, 32 MB, allocated empty), which
+ * changes no result. ptd_cache_clear forgets them (tests and benchmarks that want a cold start).
+ */
+void ptd_cache_clear(void);
+/* Tests: 1 = the speed-ups on (the default), 0 = the plain reference code (one position at a time, no tiled kernel, no cache). Same results. */
+void ptd_set_fast(int on);
+
 /* Equity of a pre-roll position for the player on roll, cubeless, 1-ply. */
 float ptd_eval(const ptd_engine *e, const BoardState *s, float probs[5]);
 
@@ -81,6 +89,8 @@ int ptd_best_move(const ptd_engine *e, const BoardState *s, int d1, int d2, int 
  * cubeless pre-roll probabilities for the player on roll at the same depth. Jacoby applies while
  * the cube is centred. Returns 0, or -1 without a cubeful net.
  */
+/* Cubeful network values of n positions for the three cube states (centred, side on roll's, opponent's): out[3 k + view]. */
+int ptd_cubeful_views(const ptd_engine *e, const BoardState *s, int n, float *out);
 int ptd_cube(const ptd_engine *e, const BoardState *s, int plies, int owner, int jacoby,
              float *nd, float *dt, float probs[5]);
 

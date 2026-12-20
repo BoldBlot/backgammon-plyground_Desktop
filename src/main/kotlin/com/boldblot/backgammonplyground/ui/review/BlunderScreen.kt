@@ -467,7 +467,54 @@ private fun Board(st: BlunderState, d: DecisionRecord, modifier: Modifier) {
 
 /** The played / best line (a cube error or one not analyzed keeps it too, so nothing jumps). */
 @Composable
+private fun blunderStrips(st: BlunderState, b: SavedBlunder): Pair<com.boldblot.backgammonplyground.ui.board.PlayerStripInfo, com.boldblot.backgammonplyground.ui.board.PlayerStripInfo> {
+    val d = b.decision
+    val e = b.entity
+    val colors = boardColorsFor(st.settings)
+    val watched = Opponent.watchedNames(e.cpuLevel)
+    val meName = st.settings.playerName.ifBlank { "Player" }
+    val oppName = Opponent.displayName(e.cpuLevel).ifBlank { "Computer" }
+    val bottomName = when {
+        watched != null -> if (e.opponent) watched.second else watched.first
+        e.opponent -> oppName
+        else -> meName
+    }
+    val topName = when {
+        watched != null -> if (e.opponent) watched.first else watched.second
+        e.opponent -> meName
+        else -> oppName
+    }
+    val detail = if (e.matchLength == 0) "Unlimited" else "${e.matchLength}-pt match"
+    val top = com.boldblot.backgammonplyground.ui.board.playerStripInfo(
+        name = topName,
+        score = d.score.getOrElse(Player.CPU) { 0 },
+        oppScore = d.score.getOrElse(Player.HUMAN) { 0 },
+        matchLength = e.matchLength,
+        scoreAway = st.settings.scoreAway,
+        crawford = d.crawford,
+        checker = colors.cpu,
+        rim = colors.cpuRim,
+        onRoll = false,
+        detail = Opponent.displayName(e.cpuLevel),
+    )
+    val bottom = com.boldblot.backgammonplyground.ui.board.playerStripInfo(
+        name = bottomName,
+        score = d.score.getOrElse(Player.HUMAN) { 0 },
+        oppScore = d.score.getOrElse(Player.CPU) { 0 },
+        matchLength = e.matchLength,
+        scoreAway = st.settings.scoreAway,
+        crawford = d.crawford,
+        checker = colors.human,
+        rim = colors.humanRim,
+        onRoll = true,
+        detail = detail,
+    )
+    return top to bottom
+}
+
+@Composable
 private fun PlayedBest(st: BlunderState, d: DecisionRecord, vm: BlunderViewModel) {
+    if (!st.settings.showPlayedBest) return
     val a = d.checker
     if (a != null && a.candidates.isNotEmpty()) {
         val played = a.candidates.getOrNull(a.playedIndex)

@@ -30,6 +30,7 @@ enum class FeedbackLevel(val label: String, val minSeverity: Severity?) {
     BLUNDERS("Blunders only", Severity.BLUNDER),
     ERRORS("Errors and blunders", Severity.ERROR),
     ALL("Any non-best move", Severity.INACCURACY),
+    CUSTOM("Custom", null),
 }
 
 /** When and how the player learns about a mistake. */
@@ -288,6 +289,11 @@ data class Settings(
     val cubePlies: Int = 4,
     /** Unlimited games' cube decisions: the fast version of [cubePlies] (3-ply first, deeper only when close). */
     val cubeFast: Boolean = false,
+    /**
+     * Fast T-Roller (Advanced engine settings, 0.11.10; approximate): the cube games stop early once the decision is clear and the luck term of each
+     * turn comes from the compact net. Cube decisions only; on the processor and on the GPU alike.
+     */
+    val fastTRoller: Boolean = false,
     /** T-Roller's games on the GPU (experimental, Advanced engine settings); used only with a passing [gpuCheck]. */
     val gpuGames: Boolean = false,
     /** During a game the GPU games belong to the background analysis (Advanced engine settings, 0.9.22). */
@@ -467,6 +473,18 @@ data class Settings(
     val quickQuiz: String = "",
     /** Android's Quick quiz button beside My positions; the desktop has none, the value just stays stored. */
     val quickQuizRight: Boolean = true,
+    /**
+     * Align Quick Quiz (0.11.7): with spaced repetition on, the Quick quiz button asks the Due order
+     * ([com.boldblot.backgammonplyground.ui.positions.QuizSpec.ALIGNED]) instead of the saved quick quiz. On for new installs
+     * only (decided when the key is first read); off for existing users.
+     */
+    val srsAlignQuick: Boolean = false,
+    /** While aligned, the Quick quiz button shows what is due: red with a white bolt, or white with a green one when nothing is. */
+    val srsQuickColours: Boolean = true,
+    /** While aligned, the Quick quiz button shows how many positions are waiting instead of the bolt (0.11.8). */
+    val srsQuickCount: Boolean = false,
+    /** When false, only the first answer to each card in a round counts in the quiz score and statistics; repeats are practice. */
+    val srsCountRepeats: Boolean = false,
     /** The timed quiz's time per position, as last chosen in the quiz menu. */
     val quizTimeSeconds: Int = 60,
     /** Whether a timed quiz's results are kept (counts, last answers, Learned, statistics), as last chosen. */
@@ -538,10 +556,14 @@ data class Settings(
     val librarySort: LibrarySort = LibrarySort.NEWEST,
     /** The game quiz's choices as last started ([com.boldblot.backgammonplyground.ui.positions.GameQuizSpec.encode], without the match). */
     val gameQuiz: String = "",
+    /** Minimum weighted equity error for [FeedbackLevel.CUSTOM] (default 0.050 = 50 mEq). */
+    val feedbackCustomError: Float = 0.05f,
     /** Match scores in My positions, the quiz and exports as "2-away, 3-away" instead of the score and the match length. */
     val scoreAway: Boolean = false,
     /** The size of the players' names by the board, in percent of the app's normal size. */
     val namesScale: Int = 200,
+    /** Show the Played/Best action bar in games, reviews, New errors and My positions (quiz results always show it). */
+    val showPlayedBest: Boolean = false,
     /** The game screen has arrows to look at (and mark) the positions of earlier turns. */
     val pastPositions: Boolean = true,
     /** Learning tools: the Temperature map's depth (XG plies 1-3) and the equity swing that makes a joker. */
@@ -567,6 +589,9 @@ data class Settings(
     /** When [myLabels] and [customBoards] last changed, so that sync keeps the newer lists (0 = not since sync came). */
     val syncLabelsAt: Long = 0,
     val syncBoardsAt: Long = 0,
+    /** Stored player profiles as JSON ([com.boldblot.backgammonplyground.core.Profiles]), and when they last changed here. */
+    val playerProfilesJson: String = "[]",
+    val syncProfilesAt: Long = 0,
     /** The blunder list's filter (label keys). */
     val blunderFilter: Set<String> = emptySet(),
     /** The filter of the folders of My positions (one for all of them) and of Learned, kept between visits. */
@@ -725,12 +750,21 @@ private const val GPU_CODE_102_107 = "17056f7bc687"
 /**
  * GPU code that plays the games exactly as [GPU_CODE_102_107] does, so its checks stay valid: 0.9.27 (3f23f7f327da) only
  * added the GPU load limit's pauses between steps (same values, same timings per step); 0.10.0 (7da79f923330) only took
- * an unused function out of PureTD's bg_engine.c and updated its licence and version files.
+ * an unused function out of PureTD's bg_engine.c and updated its licence and version files; 0.11.9 (217bcdd55329) made the
+ * CPU search faster with bit-identical results (the GPU parity tests pass unchanged); 0.11.10 (395a78682b4e) made the games share work
+ * between games and kept a pool of workers, with the same values as before (the GPU parity tests pass unchanged; its Fast T-Roller option
+ * is off by default and has its own luck net, which the network check does not use); the build after 0.11.10 (463741a59569) played the roll thrown low die first
+ * on the processor and in the check, as the GPU does (build 155's check compared the other order and failed at random on ties, see
+ * [GPU_CODE_FLAKY_CHECK]); splitting the persistent worker pool by priority class (d6f32f8c3f8f) keeps bit-identical results (the GPU
+ * parity tests pass unchanged).
  */
-private val GPU_CODE_SAME_GAMES = setOf(GPU_CODE_102_107, "3f23f7f327da", "7da79f923330")
+private val GPU_CODE_SAME_GAMES = setOf(GPU_CODE_102_107, "3f23f7f327da", "7da79f923330", "217bcdd55329", "395a78682b4e", "463741a59569", "d6f32f8c3f8f")
 
-/** Whether a stored check [key] is valid now ([gpuCheckKey], or a key of builds 102 on while the games are unchanged). */
-fun gpuCheckValid(key: String, net: PureTdNet): Boolean {
+/**
+ * Whether a stored check [key] is valid now ([gpuCheckKey], or a key of builds 102 on while the games are unchanged).
+ * The optional [result] parameter matches Android's signature; desktop never shipped Android build 155 so it has no flaky-check rule.
+ */
+fun gpuCheckValid(key: String, net: PureTdNet, result: String = ""): Boolean {
     if (key == gpuCheckKey(net)) return true
     if (com.boldblot.backgammonplyground.BuildConfig.GPU_CODE !in GPU_CODE_SAME_GAMES) return false
     if (key.substringAfter('/') != gpuCheckKey(net).substringAfter('/')) return false
@@ -745,7 +779,7 @@ fun Settings.gpuOffReason(net: PureTdNet = puretdNet): String? {
     val key = gpuCheck.substringAfter('|', "")
     return when {
         gpuCheck.isEmpty() -> "never checked"
-        !gpuCheckValid(key, net) -> "the last check was for other GPU code, network or computer ($key)"
+        !gpuCheckValid(key, net, gpuCheck.substringBefore('|')) -> "the last check was for other GPU code, network or computer ($key)"
         else -> "the last check found no exact setting faster than the processor"
     }
 }
@@ -753,7 +787,7 @@ fun Settings.gpuOffReason(net: PureTdNet = puretdNet): String? {
 /** The setting the last GPU check chose for [net] here, or null (none passed, never run, or run for another version, net or phone). */
 fun Settings.gpuSetting(net: PureTdNet = puretdNet): com.boldblot.backgammonplyground.engine.EngineService.GpuSetting? {
     val (r, key) = gpuCheck.split('|', limit = 2).takeIf { it.size == 2 } ?: return null
-    if (!gpuCheckValid(key, net)) return null
+    if (!gpuCheckValid(key, net, r)) return null
     val p = r.split(' ').takeIf { it.size == 2 } ?: return null
     return com.boldblot.backgammonplyground.engine.EngineService.GpuSetting(p[0] == "1", p[1])
 }
@@ -796,6 +830,7 @@ class SettingsStore(file: File) {
         val cubePlies = intPreferencesKey("cube_plies")
         val cubeFast = booleanPreferencesKey("cube_fast")
         val gpuGames = booleanPreferencesKey("gpu_games")
+        val fastTRoller = booleanPreferencesKey("fast_troller")
         val gpuBackground = booleanPreferencesKey("gpu_background")
         val gpuLoad = intPreferencesKey("gpu_load")
         val analysisBudget = intPreferencesKey("analysis_budget")
@@ -899,6 +934,10 @@ class SettingsStore(file: File) {
         val learnedKeep = intPreferencesKey("learned_keep")
         val quickQuiz = stringPreferencesKey("quick_quiz")
         val quickQuizRight = booleanPreferencesKey("quick_quiz_right")
+        val srsAlignQuick = booleanPreferencesKey("srs_align_quick")
+        val srsQuickColours = booleanPreferencesKey("srs_quick_colours")
+        val srsQuickCount = booleanPreferencesKey("srs_quick_count")
+        val srsCountRepeats = booleanPreferencesKey("srs_count_repeats")
         val quizTimeSeconds = intPreferencesKey("quiz_time_seconds")
         val quizTimedRecord = booleanPreferencesKey("quiz_timed_record")
         val srsEnabled = booleanPreferencesKey("srs_enabled")
@@ -943,6 +982,8 @@ class SettingsStore(file: File) {
         val gameQuiz = stringPreferencesKey("game_quiz")
         val scoreAway = booleanPreferencesKey("score_away")
         val namesScale = intPreferencesKey("names_scale")
+        val showPlayedBest = booleanPreferencesKey("show_played_best")
+        val feedbackCustomError = floatPreferencesKey("feedback_custom_error")
         val tempDepth = intPreferencesKey("temp_depth")
         val tempJoker = floatPreferencesKey("temp_joker")
         val tempNumbers = booleanPreferencesKey("temp_numbers")
@@ -958,6 +999,8 @@ class SettingsStore(file: File) {
         val syncDeviceId = stringPreferencesKey("sync_device_id")
         val syncLabelsAt = androidx.datastore.preferences.core.longPreferencesKey("sync_labels_at")
         val syncBoardsAt = androidx.datastore.preferences.core.longPreferencesKey("sync_boards_at")
+        val playerProfiles = stringPreferencesKey("player_profiles")
+        val syncProfilesAt = androidx.datastore.preferences.core.longPreferencesKey("sync_profiles_at")
         val blunderFilter = stringPreferencesKey("blunder_filter")
         val positionsFilter = stringPreferencesKey("positions_filter")
         val learnedFilter = stringPreferencesKey("learned_filter")
@@ -1011,6 +1054,7 @@ class SettingsStore(file: File) {
             cubePlies = (p[Keys.cubePlies] ?: d.cubePlies).coerceIn(1, Depth.MAX_SEARCH_PLIES),
             cubeFast = p[Keys.cubeFast] ?: d.cubeFast,
             gpuGames = p[Keys.gpuGames] ?: d.gpuGames,
+            fastTRoller = p[Keys.fastTRoller] ?: d.fastTRoller,
             gpuBackground = p[Keys.gpuBackground] ?: d.gpuBackground,
             gpuLoad = (p[Keys.gpuLoad] ?: d.gpuLoad).coerceIn(30, 100),
             analysisBudget = p[Keys.analysisBudget] ?: d.analysisBudget,
@@ -1107,6 +1151,11 @@ class SettingsStore(file: File) {
             quizLearned = p[Keys.quizLearned] ?: d.quizLearned,
             learnedKeep = p[Keys.learnedKeep] ?: d.learnedKeep,
             quickQuiz = p[Keys.quickQuiz] ?: d.quickQuiz,
+            // A fresh install (no welcome screen seen yet) starts aligned; the save routine then keeps the choice.
+            srsAlignQuick = p[Keys.srsAlignQuick] ?: (p[Keys.welcomeSeen] == null),
+            srsQuickColours = p[Keys.srsQuickColours] ?: d.srsQuickColours,
+            srsQuickCount = p[Keys.srsQuickCount] ?: d.srsQuickCount,
+            srsCountRepeats = p[Keys.srsCountRepeats] ?: d.srsCountRepeats,
             quickQuizRight = p[Keys.quickQuizRight] ?: d.quickQuizRight,
             quizTimeSeconds = p[Keys.quizTimeSeconds] ?: d.quizTimeSeconds,
             quizTimedRecord = p[Keys.quizTimedRecord] ?: d.quizTimedRecord,
@@ -1154,6 +1203,8 @@ class SettingsStore(file: File) {
             gameQuiz = p[Keys.gameQuiz] ?: d.gameQuiz,
             scoreAway = p[Keys.scoreAway] ?: d.scoreAway,
             namesScale = p[Keys.namesScale] ?: d.namesScale,
+            showPlayedBest = p[Keys.showPlayedBest] ?: d.showPlayedBest,
+            feedbackCustomError = (p[Keys.feedbackCustomError] ?: d.feedbackCustomError).coerceIn(0.005f, 0.3f),
             tempDepth = (p[Keys.tempDepth] ?: d.tempDepth).coerceIn(1, 3),
             tempJoker = p[Keys.tempJoker] ?: d.tempJoker,
             tempNumbers = p[Keys.tempNumbers] ?: d.tempNumbers,
@@ -1169,6 +1220,8 @@ class SettingsStore(file: File) {
             syncDeviceId = p[Keys.syncDeviceId] ?: d.syncDeviceId,
             syncLabelsAt = p[Keys.syncLabelsAt] ?: d.syncLabelsAt,
             syncBoardsAt = p[Keys.syncBoardsAt] ?: d.syncBoardsAt,
+            playerProfilesJson = p[Keys.playerProfiles] ?: d.playerProfilesJson,
+            syncProfilesAt = p[Keys.syncProfilesAt] ?: d.syncProfilesAt,
             blunderFilter = lines(p[Keys.blunderFilter]).toSet(),
             positionsFilter = lines(p[Keys.positionsFilter]).toSet(),
             learnedFilter = lines(p[Keys.learnedFilter]).toSet(),
@@ -1191,7 +1244,27 @@ class SettingsStore(file: File) {
         var s = new
         if (s.myLabels != old.myLabels && s.syncLabelsAt == old.syncLabelsAt) s = s.copy(syncLabelsAt = System.currentTimeMillis())
         if (s.customBoards != old.customBoards && s.syncBoardsAt == old.syncBoardsAt) s = s.copy(syncBoardsAt = System.currentTimeMillis())
+        if (s.playerProfilesJson != old.playerProfilesJson && s.syncProfilesAt == old.syncProfilesAt) s = s.copy(syncProfilesAt = System.currentTimeMillis())
         return s
+    }
+
+    /** Writes synced preferences without stamping local edit times (so a merge never looks like a fresh edit). */
+    suspend fun saveSyncedPrefs(
+        labels: List<String>,
+        labelsAt: Long,
+        boards: List<CustomBoard?>,
+        boardsAt: Long,
+        profilesJson: String,
+        profilesAt: Long,
+    ) {
+        dataStore.edit { p ->
+            p[Keys.myLabels] = labels.joinToString("\n")
+            p[Keys.syncLabelsAt] = labelsAt
+            p[Keys.customBoards] = AppJson.encodeToString(boards)
+            p[Keys.syncBoardsAt] = boardsAt
+            p[Keys.playerProfiles] = profilesJson
+            p[Keys.syncProfilesAt] = profilesAt
+        }
     }
 
     suspend fun update(transform: (Settings) -> Settings) {
@@ -1225,6 +1298,7 @@ class SettingsStore(file: File) {
             p[Keys.cubePlies] = s.cubePlies
             p[Keys.cubeFast] = s.cubeFast
             p[Keys.gpuGames] = s.gpuGames
+            p[Keys.fastTRoller] = s.fastTRoller
             p[Keys.gpuBackground] = s.gpuBackground
             p[Keys.gpuLoad] = s.gpuLoad
             p[Keys.analysisBudget] = s.analysisBudget
@@ -1319,6 +1393,10 @@ class SettingsStore(file: File) {
             p[Keys.learnedKeep] = s.learnedKeep
             p[Keys.quickQuiz] = s.quickQuiz
             p[Keys.quickQuizRight] = s.quickQuizRight
+            p[Keys.srsAlignQuick] = s.srsAlignQuick
+            p[Keys.srsQuickColours] = s.srsQuickColours
+            p[Keys.srsQuickCount] = s.srsQuickCount
+            p[Keys.srsCountRepeats] = s.srsCountRepeats
             p[Keys.quizTimeSeconds] = s.quizTimeSeconds
             p[Keys.quizTimedRecord] = s.quizTimedRecord
             p[Keys.srsEnabled] = s.srsEnabled
@@ -1362,6 +1440,8 @@ class SettingsStore(file: File) {
             p[Keys.gameQuiz] = s.gameQuiz
             p[Keys.scoreAway] = s.scoreAway
             p[Keys.namesScale] = s.namesScale
+            p[Keys.showPlayedBest] = s.showPlayedBest
+            p[Keys.feedbackCustomError] = s.feedbackCustomError
             p[Keys.tempDepth] = s.tempDepth
             p[Keys.tempJoker] = s.tempJoker
             p[Keys.tempNumbers] = s.tempNumbers
@@ -1377,6 +1457,8 @@ class SettingsStore(file: File) {
             p[Keys.syncDeviceId] = s.syncDeviceId
             p[Keys.syncLabelsAt] = s.syncLabelsAt
             p[Keys.syncBoardsAt] = s.syncBoardsAt
+            p[Keys.playerProfiles] = s.playerProfilesJson
+            p[Keys.syncProfilesAt] = s.syncProfilesAt
             p[Keys.blunderFilter] = s.blunderFilter.joinToString("\n")
             p[Keys.positionsFilter] = s.positionsFilter.joinToString("\n")
             p[Keys.learnedFilter] = s.learnedFilter.joinToString("\n")
@@ -1401,7 +1483,9 @@ fun settingsReport(s: Settings): String {
     var start = 0
     fun field(end: Int) {
         val f = text.substring(start, end).trim()
-        if (f.isNotEmpty() && !f.startsWith("playerName=")) out.append(f.replaceFirst("=", " = ")).append('\n')
+        if (f.isNotEmpty() && !f.startsWith("playerName=") && !f.startsWith("playerProfilesJson=") && !f.startsWith("syncProfilesAt=")) {
+            out.append(f.replaceFirst("=", " = ")).append('\n')
+        }
     }
     for (i in text.indices) {
         when (text[i]) {

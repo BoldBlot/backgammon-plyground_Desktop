@@ -536,4 +536,44 @@ class SyncTest {
             db.close()
         }
     }
+
+    @Test
+    fun schema16PlayedAtRoundTripsAndOldPeerPreservesItAndProfiles() = runBlocking {
+        val a = Device("s16-a")
+        val id = a.db.matches().insertMatch(
+            MatchEntity(
+                startedAt = 1_700_000_000_000L, finishedAt = 1_700_000_060_000L,
+                playedAt = 1_699_000_000_000L,
+                length = 5, cpuLevel = "Alice|Bob", useCube = true, jacoby = false,
+                crawford = true, status = MatchStatus.FINISHED, winner = 0, games = 1,
+                inStats = false, imported = true,
+            ),
+        )
+        assertEquals(1_699_000_000_000L, a.db.matches().match(id)?.playedAt)
+
+        // An update from a v15-style peer (playedAt = null) keeps the local playedAt intact.
+        val store = SyncStore(a.db.sync())
+        val uid = store.manifest().rows.first { it.kind == Kind.MATCH }.uid
+        val v15Match = a.db.matches().match(id)!!.copy(playedAt = null, favourite = true, status = MatchStatus.FINISHED)
+        val ref = Ref(Kind.MATCH, uid)
+        store.apply(
+            plan = Plan(fetch = listOf(ref)),
+            rows = listOf(RowData(kind = Kind.MATCH, uid = uid, times = mapOf(Field.FAVOURITE to 1_700_000_120_000L, Field.BODY to 1_700_000_120_000L), match = v15Match)),
+            offset = 0L,
+        )
+        val after = a.db.matches().match(id)!!
+        assertEquals(1_699_000_000_000L, after.playedAt)
+        assertTrue(after.favourite)
+
+        // Prefs.profiles merges cleanly with an older peer whose Prefs has no profiles fields.
+        val profileJson = """{"id":"p1","name":"Alice","aliases":[],"isMe":false}"""
+        val local = Prefs(
+            profiles = listOf(profileJson),
+            profilesAt = 100L,
+        )
+        val oldPeer = Prefs()
+        val merged = SyncPlan.prefs(local, oldPeer, offset = 0L)
+        assertEquals(local.profiles, merged.profiles)
+        assertEquals(local.profilesAt, merged.profilesAt)
+    }
 }

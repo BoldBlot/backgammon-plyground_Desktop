@@ -2,6 +2,22 @@
 
 The bracket is the Android version this one was last brought up to date with.
 
+## 0.6.3 (A0.11.17) — 2026-12-20
+
+Linux and Windows. Brought up to date with Android 0.11.17 (builds 152 to 162):
+
+- **Background analysis no longer slows foreground work**: the search's worker pool is kept per priority class, so background (lower-priority) analysis and foreground analysis each use workers at their own priority (same results).
+- **Faster search with the same numbers**: tiled forward pass, level-by-level search trees, repeated positions expanded once, a shared cache of network outputs, and a persistent worker pool (bit-for-bit identical results, verified by `ptd_check` at both CPU levels).
+- **T-Roller speed-ups and Fast T-Roller**: closed-form match cash point, shared first-two-turn trees, batched 3-view cubeful net evaluation, GPU group sharing and persistent GPU worker pool, plus the opt-in **Faster cube decisions with T-Roller** setting (early stopping once the decision is clear, compact-net luck term; marked in the analysis label).
+- **GPU check tie fix**: the thrown roll is always played low die first on the processor and in the GPU self-test, so exact-value ties agree.
+- **Align Quick Quiz & waiting count** (Settings → FSRS Quiz): Quick quiz asks the Due order while aligned; the toolbar button shows solid red (`BrandRed`) when positions are waiting, white with a green outline when clear, and can optionally show the waiting count in place of the bolt.
+- **Quiz first-answer scoring & statistics**: only your first answer to each card in a round counts in the score and statistics (repeats are marked as practice; optional toggle to include repeats).
+- **Quiz answers crash fix**: safe move application and answer-group lookup for earlier answers and detached/set quizzes.
+- **Player profiles** (Statistics → Players, schema 16 `playedAt`): searchable two-pane list with rating, PR, statistics, alias/merge editing, and import name recognition. Sync stays on protocol 1.
+- **Statistics, Training & Display**: last 100/500 XP period filters and rolling XP PR chart; Custom feedback error threshold; unlimited games vs 4-ply accuracy; Unlimited/Custom positions kept; **Show Played/Best buttons** setting (off by default in games, reviews, New errors and My positions; always shown in quiz results); player names used in place of "You" / "Opponent" where appropriate.
+- **Safer image sharing**: share and copy actions log and report failures cleanly without crashing.
+- **Filter & resize fixes**: Match Library Filter disables "Clear all" when no filter is active; Deep dive menus and dialogs stay open when resizing the window across its layout breakpoint.
+
 ## 0.6.2 (A0.11.6) — 2026-12-18
 
 Linux and Windows. Brought up to date with Android 0.11.6 (builds 147 to 151), and the desktop issues on the board's Reviewed list (#15 to #23):

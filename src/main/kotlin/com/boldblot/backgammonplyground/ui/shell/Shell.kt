@@ -150,19 +150,38 @@ class ShellState(val app: PlyGroundApp) {
     /** The view on the main board, to refresh what depends on it (the Quick quiz button). Set by the navigation. */
     var route by mutableStateOf<String?>(null)
 
-    /** FSRS on and today's quota of new positions not met: the Quick quiz button is red. */
-    var quickQuizBehind by mutableStateOf(false)
+    /** Align Quick Quiz on: the Quick quiz button is red (DUE), white with green outline (CLEAR), or plain. */
+    var quickQuizLook by mutableStateOf(com.boldblot.backgammonplyground.ui.positions.QuickQuizLook.PLAIN)
+    /** How many positions the aligned quick quiz would ask now (for tooltips). */
+    var quickQuizToAsk by mutableStateOf(0)
+    /** When not null (aligned + srsQuickCount + >0 waiting), shown as a bold number in place of the bolt. */
+    var quickQuizCount by mutableStateOf<Int?>(null)
 
-    /** Works out [quickQuizBehind] from the settings and the answers so far. */
-    suspend fun refreshQuickQuizBehind() {
+    /** Works out the Quick quiz button's look and waiting count from the settings and the answers so far. */
+    suspend fun refreshQuickQuiz() {
         val s = app.settings.settings.first()
-        val behind = if (!s.srsEnabled || s.srsNewPerDay <= 0) false else {
-            val q = com.boldblot.backgammonplyground.ui.positions.dueQueue(app, com.boldblot.backgammonplyground.ui.positions.quizPositions(app, emptyList()), s)
-            q.fresh.isNotEmpty().also {
-                if (it != quickQuizBehind) com.boldblot.backgammonplyground.AppLog.i("Toolbar: Quick quiz ${if (it) "red" else "normal"}: ${q.fresh.size} new left to ask today, ${q.capLeft} left of ${s.srsNewPerDay}, ${q.newAvailable} never answered")
-            }
+        val aligned = QuizSpec.aligned(s)
+        val wantQueue = aligned && (s.srsQuickColours || s.srsQuickCount)
+        if (!wantQueue) {
+            quickQuizLook = com.boldblot.backgammonplyground.ui.positions.QuickQuizLook.PLAIN
+            quickQuizToAsk = 0
+            quickQuizCount = null
+            return
         }
-        quickQuizBehind = behind
+        val q = com.boldblot.backgammonplyground.ui.positions.dueQueue(
+            app, com.boldblot.backgammonplyground.ui.positions.quizPositions(app, emptyList()), s,
+        )
+        val toAsk = q.ids.size
+        val look = com.boldblot.backgammonplyground.ui.positions.quickQuizLook(aligned, s.srsQuickColours, toAsk)
+        val count = if (s.srsQuickCount && toAsk > 0) toAsk else null
+        if (look != quickQuizLook || count != quickQuizCount) {
+            com.boldblot.backgammonplyground.AppLog.i(
+                "Toolbar: Quick quiz $look: ${q.due.size} due, ${q.fresh.size} new to ask today, ${q.capLeft} left of ${s.srsNewPerDay}",
+            )
+        }
+        quickQuizLook = look
+        quickQuizToAsk = toAsk
+        quickQuizCount = count
     }
 
     /** The saved quick quiz, without its deleted folders. */

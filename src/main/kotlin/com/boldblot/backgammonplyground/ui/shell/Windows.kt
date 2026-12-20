@@ -166,7 +166,7 @@ fun ShellWindows(shell: ShellState, gameVm: GameViewModel) {
         }
     }
     if (shell.statisticsOpen) {
-        SeparateWindow("statistics", "Statistics", 780, 760, raise = shell.statisticsWindow.requests, onClose = { shell.statisticsOpen = false; shell.statisticsQuiz = false }) {
+        SeparateWindow("statistics", "Statistics", 960, 760, raise = shell.statisticsWindow.requests, onClose = { shell.statisticsOpen = false; shell.statisticsQuiz = false }) {
             val vm: StatsViewModel = viewModel { StatsViewModel(app) }
             val scope = androidx.compose.runtime.rememberCoroutineScope()
             StatsScreen(
@@ -176,6 +176,7 @@ fun ShellWindows(shell: ShellState, gameVm: GameViewModel) {
                     scope.launch { app.settings.update { it.copy(positionsFilter = setOf(label)) } }
                     shell.openPositions(PositionsPane.Folder(null))
                 },
+                onOpenMatch = { id -> shell.open("review/$id?game=1") },
             )
         }
     }

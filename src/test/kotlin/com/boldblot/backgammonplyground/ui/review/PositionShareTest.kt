@@ -110,4 +110,25 @@ class PositionShareTest {
             assertTrue(org.jetbrains.skia.Font(PositionShare.pictureFace(style), 30f).measureTextWidth("13/7 8/7") > 0f)
         }
     }
+
+    @Test
+    fun `runShare runs normally on success`() = kotlinx.coroutines.runBlocking {
+        var ran = false
+        val messages = mutableListOf<String>()
+        PositionShare.runShare("board", notify = { messages += it }) { ran = true }
+        assertTrue(ran)
+        assertTrue(messages.isEmpty())
+    }
+
+    @Test
+    fun `runShare swallows failures and notifies`() = kotlinx.coroutines.runBlocking {
+        val messages = mutableListOf<String>()
+        PositionShare.runShare("board", notify = { messages += it }) { error("boom") }
+        assertEquals(listOf("Could not share the picture."), messages)
+    }
+
+    @Test(expected = kotlinx.coroutines.CancellationException::class)
+    fun `runShare rethrows cancellation`() = kotlinx.coroutines.runBlocking {
+        PositionShare.runShare("board", notify = {}) { throw kotlinx.coroutines.CancellationException("cancelled") }
+    }
 }
