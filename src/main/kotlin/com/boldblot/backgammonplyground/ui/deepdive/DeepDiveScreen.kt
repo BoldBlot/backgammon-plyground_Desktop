@@ -318,14 +318,17 @@ fun DeepDiveScreen(vm: DeepDiveViewModel, onBack: () -> Unit, onSettings: () -> 
                     }
                     Spacer(Modifier.width(8.dp))
                     Column(Modifier.weight(1.2f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
-                        DiveBoard(st, vm, colors, settings.mirrorBoard, Modifier.weight(1f).fillMaxWidth())
+                        // The name strips lay the board out themselves, so it gets its size here, as in BoardAndPanel.
+                        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            DiveBoard(st, vm, colors, settings.mirrorBoard, Modifier.aspectRatio(com.boldblot.backgammonplyground.ui.shell.BOARD_ASPECT))
+                        }
                         Legend(st, vm, legendOpen, { legendOpen = it }, Modifier.padding(top = 6.dp), singleRow = true)
                     }
                 }
             } else {
                 Column(Modifier.fillMaxSize().padding(horizontal = 6.dp)) {
                     top()
-                    DiveBoard(st, vm, colors, settings.mirrorBoard, Modifier.fillMaxWidth())
+                    DiveBoard(st, vm, colors, settings.mirrorBoard, Modifier.fillMaxWidth().aspectRatio(com.boldblot.backgammonplyground.ui.shell.BOARD_ASPECT))
                     // Everything under the board scrolls together.
                     Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
                         Legend(st, vm, legendOpen, { legendOpen = it }, Modifier.padding(vertical = 4.dp), singleRow = false)

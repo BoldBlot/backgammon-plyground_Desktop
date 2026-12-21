@@ -2,6 +2,18 @@
 
 The bracket is the Android version this one was last brought up to date with.
 
+## 0.6.4 (A0.11.18) — 2026-12-21
+
+Brought up to date with Android 0.11.18 (build 163), and one fix:
+
+- **Deep dive board fix**: opened from a match review, Analyze Position or My positions, the Deep dive showed no board (the name strips above and below it left the board no height). The board is sized as in the other views.
+- **Faster fast searches (2-ply, 3-ply and 4-ply "fast")** for checker plays: the funnels keep fewer candidate plays, and the 4-ply stage skips the least likely branches. On 4,600 checker positions, 4-ply fast is about 2.5× faster and 2-ply and 3-ply fast about 1.5× faster, with the same pick on 98% to 99.6% of positions.
+- **Fast 3-ply and 4-ply cube decisions in matches are more accurate and 4-ply is faster**: they no longer go through 2-ply, whose results were off in a way the 1-ply and 3-ply results are not.
+- **Cube decisions at T-Roller 48 are about 1.4× faster** and slightly more accurate: clear decisions are settled sooner.
+- **Checker plays at T-Roller 48, 144 and 288 are about 1.27× faster**: plays that are clearly behind after a batch of 36 games stop being played out.
+- Games that are the same on both sides are evaluated once, which saves a few percent at every deep depth. Results are unchanged.
+- The GPU self-test runs once more after this update (the engine's code changed).
+
 ## 0.6.3 (A0.11.17) — 2026-12-20
 
 Linux and Windows. Brought up to date with Android 0.11.17 (builds 152 to 162):
