@@ -675,7 +675,7 @@ class DeepDiveViewModel(val app: PlyGroundApp, private val request: DeepDiveRequ
                 val s = when {
                     b.count(Player.HUMAN, t) > 0 -> Slot(Player.HUMAN, t, listOf(t))
                     b.count(Player.CPU, 23 - t) > 0 -> Slot(Player.CPU, 23 - t, listOf(23 - t))
-                    else -> return@update st.copy(message = "Tap a checker first: yours or your opponent's.")
+                    else -> return@update st.copy(message = "Click a checker first: yours or your opponent's.")
                 }
                 if (used(st, s.player, s.from) >= b.count(s.player, s.from)) return@update st.copy(message = "Every checker on that point is already moving.")
                 val dims = st.dims.toMutableList().also { it[d] = dim.copy(slots = dim.slots + s) }

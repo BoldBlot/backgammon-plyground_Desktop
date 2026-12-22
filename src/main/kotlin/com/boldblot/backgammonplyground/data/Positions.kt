@@ -592,6 +592,9 @@ class PositionsRepository(private val db: AppDatabase, scope: kotlinx.coroutines
         return n
     }
 
+    /** Every position, learned ones too: what [removeAll] deletes. */
+    suspend fun countAll(): Int = dao.countAllPositions()
+
     /** Deletes every position; folders, autofilters and labels stay. */
     suspend fun removeAll() {
         dao.unlinkAll()

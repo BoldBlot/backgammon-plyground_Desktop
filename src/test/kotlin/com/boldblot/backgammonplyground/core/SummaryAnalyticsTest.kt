@@ -285,6 +285,26 @@ class SummaryAnalyticsTest {
         assertEquals(Player.CPU, passPt.player)
         assertEquals(0.30f, passPt.probs!![0], 1e-4f)
         assertEquals(0.045, passPt.takeError[Player.HUMAN], 1e-6)
+
+        // Where a click on each point goes: the play (or the last cube decision), and the worst cube error.
+        assertEquals(listOf(2, 4, 5, 6), ga.halfMoves.map { it.decision })
+        assertEquals(listOf(1, 3, -1, 6), ga.halfMoves.map { it.cubeDecision })
+        assertEquals(1, ga.halfMoves[0].errorDecision(moves = true, doubles = true, takes = true))
+        assertEquals(2, ga.halfMoves[0].errorDecision(moves = true, doubles = false, takes = false))
+        assertEquals(3, ga.halfMoves[1].errorDecision(moves = true, doubles = true, takes = true))
+        assertEquals(5, ga.halfMoves[2].errorDecision(moves = true, doubles = true, takes = true))
+        // The column marked for a decision on the board.
+        assertEquals(listOf(0, 0, 0, 1, 1, 2, 3), (0..6).map { ga.halfMoveOf(it) })
+        assertEquals(listOf(2, 4, 5), ga.luckRolls.map { it.decision })
+        assertEquals(1, ga.rollOf(3))
+        assertNull(ga.rollOf(6))
+
+        val input = GameRecordInput(1, score, summary, state)
+        val match = SummaryAnalytics.analyzeMatch(matchLen, listOf(input, input.copy(gameNumber = 2)))
+        assertEquals(1 to 2, match.progressionAt(0))
+        assertEquals(2 to 2, match.progressionAt(4))
+        assertEquals(2 to 6, match.progressionAt(7))
+        assertNull(match.progressionAt(8))
     }
 
     @Test

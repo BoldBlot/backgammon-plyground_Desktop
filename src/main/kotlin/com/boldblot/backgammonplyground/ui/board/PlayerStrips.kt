@@ -1,6 +1,9 @@
 package com.boldblot.backgammonplyground.ui.board
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -89,6 +92,11 @@ fun BoardWithNames(
     score: List<Int>?,
     colors: BoardColors,
     mark: TurnMark?,
+    /** Pip counts by player, after the scores. */
+    pips: List<Int>? = null,
+    /** Position editing: a click on a player's name, or on the score; the mouse is a hand over them. */
+    onName: ((player: Int) -> Unit)? = null,
+    onScore: ((player: Int) -> Unit)? = null,
     board: @Composable () -> Unit,
 ) {
     val away = LocalScoreAway.current
@@ -98,7 +106,7 @@ fun BoardWithNames(
     val stripHeight = with(scaled) { STRIP_HEIGHT.roundToPx() }
     @Composable
     fun strip(name: String, player: Int) = CompositionLocalProvider(LocalDensity provides scaled) {
-        NameStrip(name, player, score?.let { scoreText(matchLength, it, player, away) }, colors, mark)
+        NameStrip(name, player, score?.let { scoreText(matchLength, it, player, away) }, colors, mark, pips?.get(player), onName?.let { f -> { f(player) } }, onScore?.let { f -> { f(player) } })
     }
     Layout(content = {
         strip(names.second, Player.CPU)
@@ -122,7 +130,10 @@ fun BoardWithNames(
 private val STRIP_HEIGHT = 24.dp
 
 @Composable
-private fun NameStrip(name: String, player: Int, score: String?, colors: BoardColors, mark: TurnMark?) {
+private fun NameStrip(
+    name: String, player: Int, score: String?, colors: BoardColors, mark: TurnMark?, pips: Int?, onName: (() -> Unit)?, onScore: (() -> Unit)?,
+) {
+    fun Modifier.click(action: (() -> Unit)?) = if (action == null) this else pointerHoverIcon(PointerIcon.Hand).clickable(onClick = action)
     val mine = mark?.takeIf { it.player == player }
     val weight = if (mine != null) FontWeight.Bold else FontWeight.Normal
     Row(
@@ -150,12 +161,16 @@ private fun NameStrip(name: String, player: Int, score: String?, colors: BoardCo
         Box(Modifier.size(12.dp).background(if (player == Player.HUMAN) colors.human else colors.cpu, CircleShape))
         Spacer(Modifier.width(6.dp))
         Text(
-            name, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface,
+            name, Modifier.weight(1f, fill = false).click(onName), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface,
             fontWeight = weight, maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
         if (score != null) {
             Spacer(Modifier.width(10.dp))
-            Text(score, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold, maxLines = 1)
+            Text(score, Modifier.click(onScore), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold, maxLines = 1)
+        }
+        if (pips != null) {
+            Spacer(Modifier.width(10.dp))
+            Text("$pips pips", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Normal, maxLines = 1)
         }
     }
 }

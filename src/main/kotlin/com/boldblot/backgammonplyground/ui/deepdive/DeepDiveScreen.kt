@@ -1,5 +1,21 @@
 package com.boldblot.backgammonplyground.ui.deepdive
 
+import com.boldblot.backgammonplyground.ui.learning.afterScene
+import com.boldblot.backgammonplyground.ui.learning.beforeScene
+import com.boldblot.backgammonplyground.ui.learning.TempRequest
+import com.boldblot.backgammonplyground.ui.learning.OfferTempMap
+import com.boldblot.backgammonplyground.ui.shell.Cmd
+import com.boldblot.backgammonplyground.ui.shell.RegisterCommand
+import com.boldblot.backgammonplyground.ui.shell.ShowPosition
+import com.boldblot.backgammonplyground.ui.shell.LocalShell
+import com.boldblot.backgammonplyground.ui.shell.LocalTab
+import com.boldblot.backgammonplyground.ui.shell.BoardAndPanel
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import com.boldblot.backgammonplyground.ui.components.desktopVerticalScroll
+import com.boldblot.backgammonplyground.ui.components.RowSelection
+import com.boldblot.backgammonplyground.ui.components.listKeys
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -40,7 +56,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Remove
@@ -52,22 +67,22 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.ui.graphics.asSkiaBitmap
 import kotlinx.coroutines.launch
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
+import com.boldblot.backgammonplyground.ui.controls.AlertDialog
+import com.boldblot.backgammonplyground.ui.controls.Button
+import com.boldblot.backgammonplyground.ui.controls.DropdownMenu
+import com.boldblot.backgammonplyground.ui.controls.DropdownMenuItem
+import com.boldblot.backgammonplyground.ui.controls.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.boldblot.backgammonplyground.ui.controls.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import com.boldblot.backgammonplyground.ui.controls.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.boldblot.backgammonplyground.ui.controls.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -264,89 +279,92 @@ fun DeepDiveScreen(vm: DeepDiveViewModel, onBack: () -> Unit, onSettings: () -> 
             ) { versionSaving = null }
         }
     }
+    DiveViewOffers(st)
     androidx.compose.runtime.CompositionLocalProvider(
         LocalDiveCapture provides boardCapture,
         LocalDivePlayerName provides settings.playerName.ifBlank { "Player" },
     ) {
     Box(Modifier.fillMaxSize()) {
-        BoxWithConstraints(Modifier.fillMaxSize()) {
-            val top: @Composable () -> Unit = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
-                    Text("Deep dive", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                    if (st.hasResults && !st.running) TextButton(onClick = { saving = true }) { Text("Save to set") }
-                    Box {
-                        IconButton(onClick = { topMenu = true }) { Icon(Icons.Default.MoreVert, "More") }
-                        DropdownMenu(topMenu, onDismissRequest = { topMenu = false }) {
-                            if (st.hasResults) com.boldblot.backgammonplyground.ui.review.ShareItem(
-                                if (st.secondary != null) "Save the chart (one slice)…" else "Save the chart…",
-                                onShare = { topMenu = false; share(chartCapture, "chart") }, onCopy = { topMenu = false; share(chartCapture, "chart", copy = true) },
-                                leading = { Icon(Icons.Default.Share, null) },
-                            )
-                            if (st.hasResults && st.secondary != null) com.boldblot.backgammonplyground.ui.review.ShareItem(
-                                "Save the grid…",
-                                onShare = { topMenu = false; share(gridCapture, "grid") }, onCopy = { topMenu = false; share(gridCapture, "grid", copy = true) },
-                                leading = { Icon(Icons.Default.Share, null) },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Edit position") }, leadingIcon = { Icon(Icons.Default.Edit, null) },
-                                onClick = { topMenu = false; vm.editPosition() },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Settings") }, leadingIcon = { Icon(Icons.Default.Settings, null) },
-                                onClick = { topMenu = false; onSettings() },
-                            )
-                        }
-                    }
-                }
-            }
-            if (maxWidth > maxHeight) {
-                Row(Modifier.fillMaxSize().padding(6.dp)) {
-                    // The side panel holds everything but the play pickers, which stay under the board.
-                    Column(Modifier.weight(1f).fillMaxHeight()) {
-                        top()
-                        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                            LegendExtras(st, vm, Modifier.padding(bottom = 4.dp))
-                            Panel(
-                                st, vm, chartCapture, gridCapture,
-                                onChangeAnalysis = { analysisOpen = true },
-                                onSaveVersion = { versionSaving = it },
-                                sharingVersion = versionSharing,
-                                onShareVersion = { versionSharing = it },
-                            )
-                        }
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    Column(Modifier.weight(1.2f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
-                        // The name strips lay the board out themselves, so it gets its size here, as in BoardAndPanel.
-                        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            DiveBoard(st, vm, colors, settings.mirrorBoard, Modifier.aspectRatio(com.boldblot.backgammonplyground.ui.shell.BOARD_ASPECT))
-                        }
-                        Legend(st, vm, legendOpen, { legendOpen = it }, Modifier.padding(top = 6.dp), singleRow = true)
-                    }
-                }
-            } else {
-                Column(Modifier.fillMaxSize().padding(horizontal = 6.dp)) {
-                    top()
-                    DiveBoard(st, vm, colors, settings.mirrorBoard, Modifier.fillMaxWidth().aspectRatio(com.boldblot.backgammonplyground.ui.shell.BOARD_ASPECT))
-                    // Everything under the board scrolls together.
-                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                        Legend(st, vm, legendOpen, { legendOpen = it }, Modifier.padding(vertical = 4.dp), singleRow = false)
-                        LegendExtras(st, vm)
-                        Panel(
-                            st, vm, chartCapture, gridCapture,
-                            onChangeAnalysis = { analysisOpen = true },
-                            onSaveVersion = { versionSaving = it },
-                            sharingVersion = versionSharing,
-                            onShareVersion = { versionSharing = it },
+        BoardAndPanel(
+            panelRight = settings.railRight,
+            board = { m -> DiveBoard(st, vm, colors, settings.mirrorBoard, m) },
+            under = { Legend(st, vm, legendOpen, { legendOpen = it }, Modifier.padding(top = 6.dp), singleRow = true) },
+            underHeight = 52.dp,
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { com.boldblot.backgammonplyground.ui.components.PanelTitle(if (st.hasResults) "Results" else "Set-up") }
+                if (st.hasResults && !st.running) TextButton(onClick = { saving = true }) { Text("Save to set") }
+                Box {
+                    IconButton(onClick = { topMenu = true }) { Icon(Icons.Default.MoreVert, "More") }
+                    DropdownMenu(topMenu, onDismissRequest = { topMenu = false }) {
+                        if (st.hasResults) com.boldblot.backgammonplyground.ui.review.ShareItem(
+                            if (st.secondary != null) "Save the chart (one slice)…" else "Save the chart…",
+                            onShare = { topMenu = false; share(chartCapture, "chart") }, onCopy = { topMenu = false; share(chartCapture, "chart", copy = true) },
+                            leading = { Icon(Icons.Default.Share, null) },
+                        )
+                        if (st.hasResults && st.secondary != null) com.boldblot.backgammonplyground.ui.review.ShareItem(
+                            "Save the grid…",
+                            onShare = { topMenu = false; share(gridCapture, "grid") }, onCopy = { topMenu = false; share(gridCapture, "grid", copy = true) },
+                            leading = { Icon(Icons.Default.Share, null) },
+                        )
+                        if (st.hasResults) DropdownMenuItem(text = { Text("Analysis…") }, onClick = { topMenu = false; analysisOpen = true })
+                        DropdownMenuItem(
+                            text = { Text("Edit position") }, leadingIcon = { Icon(Icons.Default.Edit, null) },
+                            onClick = { topMenu = false; vm.editPosition() },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Settings") }, leadingIcon = { Icon(Icons.Default.Settings, null) },
+                            onClick = { topMenu = false; onSettings() },
                         )
                     }
                 }
+            }
+            val scroll = rememberScrollState()
+            // The results open at the grid; the list below takes the keys, which would otherwise scroll down to it.
+            LaunchedEffect(st.hasResults) {
+                if (st.hasResults) {
+                    repeat(3) { androidx.compose.runtime.withFrameNanos {} }
+                    scroll.scrollTo(0)
+                }
+            }
+            Column(Modifier.weight(1f).desktopVerticalScroll(scroll).padding(end = 10.dp)) {
+                LegendExtras(st, vm, Modifier.padding(bottom = 4.dp))
+                Panel(
+                    st, vm, chartCapture, gridCapture,
+                    onChangeAnalysis = { analysisOpen = true },
+                    onSaveVersion = { versionSaving = it },
+                    sharingVersion = versionSharing,
+                    onShareVersion = { versionSharing = it },
+                )
             }
         }
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
     }
     }
+}
+
+/** What the rest of the app learns from the view: its tab's name, and the position on the board. */
+@Composable
+private fun DiveViewOffers(st: DeepDiveState) {
+    val tab = LocalTab.current
+    val dice = st.base.dice?.highFirst?.joinToString("")
+    val followed = (st.tracked.getOrNull(0) as? Tracked.Play)?.let { st.text(it) }
+    val title = "Deep dive: " + if (st.base.isChecker) listOfNotNull(dice, followed).joinToString(", ") else "cube"
+    androidx.compose.runtime.SideEffect { tab?.title = title }
+    val v = st.versions.getOrNull(st.selected)
+    val p = v?.position ?: st.base
+    ShowPosition(com.boldblot.backgammonplyground.core.PositionIds.toXgid(p.setup.copy(doubled = p.doubled)))
+    val s = p.setup
+    val move = p.dice?.let { st.results.getOrNull(st.selected)?.analysis?.checker?.candidates?.firstOrNull()?.move }
+    val ctx = com.boldblot.backgammonplyground.core.CubeContext(s.matchLength, s.score, s.crawford, s.jacoby, s.cube, Player.HUMAN)
+    OfferTempMap(
+        TempRequest(
+            beforeScene(p.board, ctx, p.dice, names = false), move?.let { afterScene(p.board, ctx, it, names = false) },
+            "Before roll", "deep dive", startAfter = false,
+        ),
+    )
+    val shell = LocalShell.current
+    RegisterCommand(Cmd.TEMP_MAP) { shell.openTempMap() }
 }
 
 /** The board's picture (the version shown), for a version's Share. */
@@ -423,7 +441,7 @@ private fun Legend(
     }
 }
 
-/** Show all / Show best and Best elsewhere: under the legend in portrait, at the top of the side panel in landscape. */
+/** Show all / Show best and Best elsewhere, at the top of the side panel. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LegendExtras(st: DeepDiveState, vm: DeepDiveViewModel, modifier: Modifier = Modifier) {
@@ -438,7 +456,7 @@ private fun LegendExtras(st: DeepDiveState, vm: DeepDiveViewModel, modifier: Mod
     val free = st.tracked.indexOfFirst { it == null }
     if (missing.isNotEmpty()) FlowRow(modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text("Best elsewhere:", style = MaterialTheme.typography.labelMedium, modifier = Modifier.align(Alignment.CenterVertically))
-        for ((m, n) in missing.take(4)) androidx.compose.material3.AssistChip(
+        for ((m, n) in missing.take(4)) com.boldblot.backgammonplyground.ui.controls.AssistChip(
             enabled = free >= 0,
             onClick = { if (free >= 0) vm.setTracked(free, Tracked.Play(m)) },
             label = { Text("${st.playText(m)} ($n)", fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelMedium) },
@@ -513,8 +531,7 @@ private fun Panel(
     onShareVersion: (Int?) -> Unit,
 ) {
     Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        AnalysisLine(st, onChangeAnalysis)
-        if (!st.hasResults) Setup(st, vm) else Results(st, vm, chartCapture, gridCapture, onSaveVersion, sharingVersion, onShareVersion)
+        if (!st.hasResults) { AnalysisLine(st, onChangeAnalysis); Setup(st, vm) } else Results(st, vm, chartCapture, gridCapture, onSaveVersion, sharingVersion, onShareVersion)
     }
 }
 
@@ -537,7 +554,7 @@ private fun AnalysisLine(st: DeepDiveState, onChange: () -> Unit) {
 @Composable
 private fun Setup(st: DeepDiveState, vm: DeepDiveViewModel) {
     Text(
-        "The decisions followed are under the board: tap a colour to pick another, + Add to follow more.",
+        "The decisions followed are under the board: click a colour to pick another, + Add to follow more.",
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
     // The two changes on tabs: one at a time, and the board's taps edit the one open.
@@ -553,8 +570,8 @@ private fun Setup(st: DeepDiveState, vm: DeepDiveViewModel) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         for (m in DiveMode.offered) FilterChip(selected = dim.mode == m || (m == DiveMode.CHECKERS && dim.checkers), onClick = { vm.setMode(d, m) }, label = { Text(m.label) })
         // One tap: your score along one change, the opponent's along the other.
-        if (d == 0 && st.base.setup.matchLength > 0) androidx.compose.material3.AssistChip(onClick = vm::bothScores, label = { Text("Your score × opponent's") })
-        if (two && d == 1) androidx.compose.material3.AssistChip(
+        if (d == 0 && st.base.setup.matchLength > 0) com.boldblot.backgammonplyground.ui.controls.AssistChip(onClick = vm::bothScores, label = { Text("Your score × opponent's") })
+        if (two && d == 1) com.boldblot.backgammonplyground.ui.controls.AssistChip(
             onClick = vm::removeDim, label = { Text("Remove") },
             leadingIcon = { Icon(Icons.Default.Delete, null, Modifier.size(androidx.compose.material3.AssistChipDefaults.IconSize)) },
         )
@@ -583,8 +600,8 @@ private fun Setup(st: DeepDiveState, vm: DeepDiveViewModel) {
         val scope = rememberCoroutineScope()
         fun update(f: (com.boldblot.backgammonplyground.data.Settings) -> com.boldblot.backgammonplyground.data.Settings) { scope.launch { vm.app.settings.update(f) } }
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
+            com.boldblot.backgammonplyground.ui.controls.Switch(checked = s.deepDiveCompare, onCheckedChange = { v -> update { it.copy(deepDiveCompare = v) } }, modifier = Modifier.padding(end = 10.dp))
             Text("Compare only the followed plays", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-            androidx.compose.material3.Switch(checked = s.deepDiveCompare, onCheckedChange = { v -> update { it.copy(deepDiveCompare = v) } })
         }
         if (s.deepDiveCompare) {
             Text("Deepest level: ${s.deepDiveCompareMax}-ply", style = MaterialTheme.typography.bodySmall)
@@ -645,8 +662,8 @@ private fun ScoreRange(st: DeepDiveState, vm: DeepDiveViewModel, d: Int) {
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
     if (!twoScores) Row(verticalAlignment = Alignment.CenterVertically) {
+        com.boldblot.backgammonplyground.ui.controls.Switch(checked = dim.money, onCheckedChange = { vm.setScoreRange(d, from, to, it) }, modifier = Modifier.padding(end = 10.dp))
         Text("And an unlimited game", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-        androidx.compose.material3.Switch(checked = dim.money, onCheckedChange = { vm.setScoreRange(d, from, to, it) })
     }
     Text(
         "Pre-Crawford: 2-away and more. The Crawford game and post-Crawford: 1-away (the range must reach it). " +
@@ -685,15 +702,15 @@ private fun SlotsEditor(st: DeepDiveState, vm: DeepDiveViewModel, d: Int) {
     val current = if (editingHere) dim.slots.getOrNull(st.editing) else null
     when {
         dim.slots.isEmpty() || (editingHere && st.editing == dim.slots.size) -> Text(
-            "Tap a checker on the board: yours or your opponent's. Tap the stack again to move more of its checkers together " +
-                "(each tap one more; after all of them, back to one).",
+            "Click a checker on the board: yours or your opponent's. Click the stack again to move more of its checkers together " +
+                "(each click one more; with all of them picked, another click lets them go).",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.clickable { vm.addSlot(d) },
         )
         current != null -> {
             Text(
-                "Tap the points the checkers may stand on. A tap on the stack moves one more checker with it (with all of them, back " +
-                    "to one); − and + do the same.",
+                "Click the points the checkers may stand on. A click on the stack moves one more checker with it (with all of them picked, " +
+                    "it lets them go); − and + change the number.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -704,6 +721,21 @@ private fun SlotsEditor(st: DeepDiveState, vm: DeepDiveViewModel, d: Int) {
         }
         else -> TextButton(onClick = { vm.editSlotAt(d, maxOf(0, dim.slots.lastIndex)) }) { Text("Edit on the board") }
     }
+}
+
+/** The settings of a run in a line: what changes, how many versions and how deep. */
+private fun runLine(st: DeepDiveState): String {
+    val what = if (st.dims.size == 2 && st.dims.all { it.mode == DiveMode.SCORE }) "Your score × opponent's"
+    else st.dims.joinToString(" × ") { d ->
+        when {
+            d.mode == DiveMode.SCORE -> if (d.scorePlayer == Player.HUMAN) "Your score" else "Opponent's score"
+            d.mode == DiveMode.CUBE -> "Cube"
+            d.slots.size == 1 -> "One checker"
+            else -> "Checkers"
+        }
+    }
+    val depth = if (st.base.isChecker) st.checkerDepth?.label() else st.cubeDepth?.label(cube = true)
+    return listOfNotNull(what, "${st.versions.size} versions", depth).joinToString(", ")
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -720,6 +752,10 @@ private fun Results(
     val unit = LocalErrorUnit.current
     val n = st.versions.size
     Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(runLine(st), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f, fill = false))
+        TextButton(onClick = vm::reset) { Text("Change") }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
         val legal = st.losses.count { it.getOrNull(0) != Loss.Illegal }
         val best = st.versions.indices.count { st.focusBest(it) }
         Text(
@@ -727,10 +763,13 @@ private fun Results(
             else "${st.focusText} is best in $best of $legal versions" + if (legal < n) " (not legal in ${n - legal})" else "",
             style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f),
         )
-        if (st.running) TextButton(onClick = vm::stop) { Text("Stop") } else TextButton(onClick = vm::reset) { Text("Change") }
+        if (st.running) TextButton(onClick = vm::stop) { Text("Stop") }
     }
+    ViewChips(st, vm)
     val sec = st.secondary
     if (sec != null) {
+        GridOptions(st, vm)
+        BestGrid(st, vm::select)
         // Two changes: which one runs along the chart, and the value of the other it shows.
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -745,12 +784,10 @@ private fun Results(
             }
         }
     }
-    ViewChips(st, vm)
-    if (st.ranked) RankedBars(st, vm, unit, onSaveVersion, sharingVersion, onShareVersion) else LossChart(st, vm::select, unit)
-    if (sec != null) {
-        GridOptions(st, vm)
-        BestGrid(st, vm::select)
-    }
+    // The list has the arrows, so that they step through the versions on the board.
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    if (!st.ranked) LossChart(st, vm::select, unit)
     // Hidden copies in the colours of shared pictures (Display, "Shared pictures"), recorded for Share and never drawn:
     // zero height and clipped, so they take no room and no taps. Square corners: no rounded shape around them.
     androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().height(0.dp).clipToBounds()) {
@@ -766,25 +803,55 @@ private fun Results(
             }
         }
     }
-    if (!st.ranked) {
-        HorizontalDivider()
-        for (i in st.row.filterNotNull()) {
-            val ver = st.versions[i]
-            Row(
-                Modifier.fillMaxWidth()
-                    .background(if (i == st.selected) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent, RoundedCornerShape(10.dp))
-                    .clickable { vm.tapRow(i) }.padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(ver.label + if (ver.isBase) " (as it is)" else "", style = MaterialTheme.typography.bodySmall)
-                    Text(st.bestText(i) + (st.cubeLeadOf(i)?.let { " · ${leadText(it, unit)} to the next" } ?: ""), style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                TrackedPills(st, i, unit)
+    if (st.ranked) RankedBars(st, vm, unit, onSaveVersion, sharingVersion, onShareVersion, focus)
+    else {
+        val ids = st.row.filterNotNull()
+        Column(Modifier.versionKeys(focus, ids, st, vm)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp)) {
+                Text("Version and best play", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                Text("Followed", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (i == st.selected && st.detailsOpen) VersionDetails(st, vm, i, unit, onSave = { onSaveVersion(i) }, sharing = sharingVersion == i, onSharing = { onShareVersion(if (it) i else null) })
+            HorizontalDivider()
+            for (i in ids) {
+                val ver = st.versions[i]
+                Row(
+                    Modifier.fillMaxWidth().shownInView(i == st.selected)
+                        .background(if (i == st.selected) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent, RoundedCornerShape(6.dp))
+                        .clickable { runCatching { focus.requestFocus() }; vm.tapRow(i) }.padding(horizontal = 8.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(ver.label + if (ver.isBase) " (as it is)" else "", style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                        Text(st.bestText(i) + (st.cubeLeadOf(i)?.let { " · ${leadText(it, unit)} to the next" } ?: ""), style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    TrackedPills(st, i, unit)
+                }
+                if (i == st.selected && st.detailsOpen) VersionDetails(st, vm, i, unit, onSave = { onSaveVersion(i) }, sharing = sharingVersion == i, onSharing = { onShareVersion(if (it) i else null) })
+            }
         }
     }
+}
+
+/** The keys of the list of versions: the arrows show one on the board, Enter folds or unfolds its details. */
+@Composable
+private fun Modifier.versionKeys(focus: FocusRequester, ids: List<Int>, st: DeepDiveState, vm: DeepDiveViewModel): Modifier =
+    listKeys(
+        focus, ids, RowSelection(setOf(st.selected), st.selected),
+        onSelect = { sel -> sel.cursor?.let(vm::select) }, onOpen = vm::tapRow, clears = false,
+    )
+
+/** Scrolls to the row while it is the [shown] one. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun Modifier.shownInView(shown: Boolean): Modifier {
+    val view = remember { BringIntoViewRequester() }
+    var first by remember { mutableStateOf(true) }
+    LaunchedEffect(shown) {
+        // Not when the list appears: then the grid above it is what to look at.
+        if (shown && !first) view.bringIntoView()
+        first = false
+    }
+    return bringIntoViewRequester(view)
 }
 
 /** A cube verdict's distance to the next ([DeepDive.cubeLead]): ".034", or "34" in mEq. */
@@ -842,9 +909,13 @@ private fun VersionDetails(
                 if (probs == null || probs.size < 5) return
                 val w = probs[0]; val wg = probs[1]; val wb = probs[2]; val lg = probs[3]; val lb = probs[4]
                 val me = com.boldblot.backgammonplyground.ui.board.shortPlayerName(LocalPlayerName.current)
-                Text(
-                    "      $me ${pctText(w.toDouble())} / ${pctText(wg.toDouble())} / ${pctText(wb.toDouble())} · Opp ${pctText((1 - w).toDouble())} / ${pctText(lg.toDouble())} / ${pctText(lb.toDouble())}",
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+                // A line for each side: together they don't fit the side panel.
+                for (line in listOf(
+                    "$me ${pctText(w.toDouble())} / ${pctText(wg.toDouble())} / ${pctText(wb.toDouble())}",
+                    "Opp ${pctText((1 - w).toDouble())} / ${pctText(lg.toDouble())} / ${pctText(lb.toDouble())}",
+                )) Text(
+                    line, Modifier.padding(start = 24.dp), style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
                 )
             }
             val best = st.bestText(i)
@@ -869,7 +940,7 @@ private fun VersionDetails(
             val capture = LocalDiveCapture.current
             // Save as the review's chip, Share as its icon.
             Row(verticalAlignment = Alignment.CenterVertically) {
-                androidx.compose.material3.AssistChip(
+                com.boldblot.backgammonplyground.ui.controls.AssistChip(
                     onClick = onSave, label = { Text("Save") },
                     leadingIcon = { Icon(Icons.Default.BookmarkAdd, null, Modifier.size(androidx.compose.material3.AssistChipDefaults.IconSize)) },
                 )
@@ -1090,6 +1161,8 @@ private fun LossChart(st: DeepDiveState, onSelect: (Int) -> Unit, unit: ErrorUni
     val n = row.size
     val playerName = LocalDivePlayerName.current
     val axis = st.axes.getOrNull(st.primary).orEmpty().map { axisLabel(st, st.primary, it, playerName) }
+    // A label has a line per word: "Opp 1a post" needs three.
+    val labelLines = axis.maxOfOrNull { l -> l.count { it == ' ' } + 1 } ?: 1
     val measurer = rememberTextMeasurer()
     val ink = MaterialTheme.colorScheme.onSurface
     val faint = MaterialTheme.colorScheme.outlineVariant
@@ -1115,7 +1188,7 @@ private fun LossChart(st: DeepDiveState, onSelect: (Int) -> Unit, unit: ErrorUni
         style = MaterialTheme.typography.labelMedium, color = muted,
     )
     Canvas(
-        Modifier.fillMaxWidth().height(208.dp).pointerInput(row) {
+        Modifier.fillMaxWidth().height(if (labelLines > 2) 228.dp else 208.dp).pointerInput(row) {
             detectTapGestures { pos ->
                 val left = 56.dp.toPx(); val right = size.width - 12.dp.toPx()
                 val step = if (n > 1) (right - left) / (n - 1) else 0f
@@ -1126,7 +1199,7 @@ private fun LossChart(st: DeepDiveState, onSelect: (Int) -> Unit, unit: ErrorUni
     ) {
         if (n == 0) return@Canvas
         val left = 56.dp.toPx(); val right = size.width - 12.dp.toPx()
-        val top = 18.dp.toPx(); val bottom = size.height - 32.dp.toPx()
+        val top = 18.dp.toPx(); val bottom = size.height - (if (labelLines > 2) 52 else 32).dp.toPx()
         val step = if (n > 1) (right - left) / (n - 1) else 0f
         fun x(j: Int) = left + j * step
         fun y(v: Float) = if (abs) top + ((yMax - v) / (yMax - yMin)).coerceIn(0f, 1f) * (bottom - top)
@@ -1183,11 +1256,19 @@ private fun LossChart(st: DeepDiveState, onSelect: (Int) -> Unit, unit: ErrorUni
             }
         }
         val every = maxOf(1, ceil(n / 12f).toInt())
-        for (j in 0 until n) {
-            if (j % every != 0 && j != selJ) continue
+        val labels = (0 until n).filter { it % every == 0 || it == selJ }.map { j ->
             val base = row[j]?.let { st.versions[it].isBase } == true
             val t = measurer.measure(axis.getOrElse(j) { "" }.replace(" ", "\n"), TextStyle(color = if (j == selJ || base) ink else muted, fontSize = 14.sp, fontWeight = if (base) FontWeight.Bold else FontWeight.Normal))
-            drawText(t, topLeft = Offset(x(j) - t.size.width / 2, bottom + 4.dp.toPx()))
+            // Kept inside the graph: the last one would otherwise run over the board.
+            Triple(j, t, (x(j) - t.size.width / 2).coerceAtMost(size.width - t.size.width).coerceAtLeast(0f))
+        }
+        // The last label, moved in from the edge, takes its neighbour's room; the selected one's label wins over it.
+        val last = labels.lastOrNull()?.takeIf { (j, t, at) -> at < x(j) - t.size.width / 2 }
+        val crowded = last?.let { l -> labels.filter { it !== l && it.third + it.second.size.width > l.third } }.orEmpty()
+        val dropLast = last != null && last.first != selJ && crowded.any { it.first == selJ }
+        for (label in labels) {
+            if (if (label === last) dropLast else !dropLast && label in crowded) continue
+            drawText(label.second, topLeft = Offset(label.third, bottom + 4.dp.toPx()))
         }
     }
 }
@@ -1200,8 +1281,11 @@ private fun LossChart(st: DeepDiveState, onSelect: (Int) -> Unit, unit: ErrorUni
 private fun BestGrid(st: DeepDiveState, onSelect: (Int) -> Unit) {
     val sec = st.secondary ?: return
     val playerName = LocalDivePlayerName.current
-    val cols = st.axes[st.primary].map { axisLabel(st, st.primary, it, playerName) }
-    val rows = st.axes[sec].map { axisLabel(st, sec, it, playerName) }
+    // The line above the grid names the axes, so a score needs no name here; the Crawford game is "1a Cr.".
+    fun gridLabel(d: Int, label: String) =
+        if (st.dims.getOrNull(d)?.mode == DiveMode.SCORE) label.replace("Crawford", "Cr.") else axisLabel(st, d, label, playerName)
+    val cols = st.axes[st.primary].map { gridLabel(st.primary, it) }
+    val rows = st.axes[sec].map { gridLabel(sec, it) }
     val at = HashMap<Pair<Int, Int>, Int>()
     st.versions.forEachIndexed { i, v -> at[v.coords[st.primary] to v.coords[sec]] = i }
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1351,20 +1435,22 @@ private fun RankedBars(
     onSaveVersion: (Int) -> Unit,
     sharingVersion: Int?,
     onShareVersion: (Int?) -> Unit,
+    /** The list's keys, when it is the one on the screen (not the copy drawn for Share). */
+    focus: FocusRequester? = null,
 ) {
     val ids = st.row.filterNotNull()
     fun first(i: Int) = st.losses.getOrNull(i)?.getOrNull(0)
     val order = ids.sortedWith(compareBy({ first(it) !is Loss.Value }, { (first(it) as? Loss.Value)?.v ?: Float.MAX_VALUE }))
     val max = axisMax(ids.mapNotNull { (first(it) as? Loss.Value)?.v }.maxOrNull() ?: 0f)
     Text("Loss of ${st.firstText}, smallest first", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Column(if (focus != null) Modifier.versionKeys(focus, order, st, vm) else Modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         for (i in order) {
             val l = first(i)
             val v = st.versions[i]
             Column(
-                Modifier.fillMaxWidth()
+                Modifier.fillMaxWidth().then(if (focus != null) Modifier.shownInView(i == st.selected) else Modifier)
                     .background(if (i == st.selected) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent, RoundedCornerShape(10.dp))
-                    .clickable { vm.tapRow(i) }.padding(horizontal = 8.dp, vertical = 6.dp),
+                    .clickable { focus?.let { runCatching { it.requestFocus() } }; vm.tapRow(i) }.padding(horizontal = 8.dp, vertical = 6.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(

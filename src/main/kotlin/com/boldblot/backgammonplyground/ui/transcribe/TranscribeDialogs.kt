@@ -9,15 +9,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
+import com.boldblot.backgammonplyground.ui.controls.AlertDialog
+import com.boldblot.backgammonplyground.ui.controls.Button
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
+import com.boldblot.backgammonplyground.ui.controls.FilledTonalButton
+import com.boldblot.backgammonplyground.ui.controls.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import com.boldblot.backgammonplyground.ui.controls.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.boldblot.backgammonplyground.ui.controls.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,7 +50,7 @@ fun TranscribeStart(shell: ShellState) {
             Text("Starting a new one replaces this unsaved transcription.", style = MaterialTheme.typography.labelMedium)
         }
         FilledTonalButton(onClick = {
-            val files = FileDialogs.openMany("The match's video (one file or several)").sortedBy { it.name }.map { it.path }
+            val files = FileDialogs.openMany("The match's video (one file or several)", com.boldblot.backgammonplyground.FileTypes.VIDEO).sortedBy { it.name }.map { it.path }
             if (files.isNotEmpty()) open(files, true)
         }, modifier = Modifier.fillMaxWidth()) { Text("Basic video…") }
         Text(

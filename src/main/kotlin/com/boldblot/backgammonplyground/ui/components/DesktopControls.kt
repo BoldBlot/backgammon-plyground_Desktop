@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -61,12 +62,33 @@ fun DesktopBar(
     }
 }
 
-/** A small button of a toolbar: an icon with its name, or the icon alone when [iconOnly], which shows the name on hover. */
+/** [content] with [text] shown while the mouse points at it. */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-fun ToolButton(icon: ImageVector, label: String, enabled: Boolean = true, selected: Boolean = false, iconOnly: Boolean = false, warn: Boolean = false, onClick: () -> Unit) {
+fun Tooltip(text: String, content: @Composable () -> Unit) {
+    androidx.compose.foundation.TooltipArea(
+        tooltip = {
+            Surface(shape = RoundedCornerShape(6.dp), color = MaterialTheme.colorScheme.inverseSurface) {
+                Text(text, color = MaterialTheme.colorScheme.inverseOnSurface, style = MaterialTheme.typography.labelMedium, modifier = Modifier.widthIn(max = 420.dp).padding(horizontal = 8.dp, vertical = 4.dp))
+            }
+        },
+        delayMillis = 300, content = content,
+    )
+}
+
+/** The size of the icons of a toolbar's buttons, in dp. */
+val LocalToolIcons = androidx.compose.runtime.compositionLocalOf { 18 }
+
+/**
+ * A small button of a toolbar: an icon with its name, or the icon alone when [iconOnly]. Hovering shows the name, with its
+ * shortcut [keys]; a button with its name visible and no shortcut shows nothing.
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+fun ToolButton(icon: ImageVector, label: String, enabled: Boolean = true, selected: Boolean = false, iconOnly: Boolean = false, warn: Boolean = false, keys: String? = null, tint: androidx.compose.ui.graphics.Color? = null, onClick: () -> Unit) {
     val shape = RoundedCornerShape(6.dp)
-    var m = Modifier.height(32.dp)
+    val icons = LocalToolIcons.current
+    var m = Modifier.height((icons + 14).dp)
     if (selected) m = m.background(MaterialTheme.colorScheme.secondaryContainer, shape)
     if (warn) m = m.background(MaterialTheme.colorScheme.error, shape)
     val button: @Composable () -> Unit = {
@@ -74,18 +96,18 @@ fun ToolButton(icon: ImageVector, label: String, enabled: Boolean = true, select
             m.then(Modifier.clickable(enabled = enabled, onClick = onClick)).alpha(if (enabled) 1f else 0.38f).padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(icon, label, Modifier.size(18.dp), tint = if (warn) MaterialTheme.colorScheme.onError else androidx.compose.material3.LocalContentColor.current)
+            Icon(icon, label, Modifier.size(icons.dp), tint = if (warn) MaterialTheme.colorScheme.onError else tint ?: androidx.compose.material3.LocalContentColor.current)
             if (!iconOnly) {
                 Spacer(Modifier.width(5.dp))
                 Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false, color = if (warn) MaterialTheme.colorScheme.onError else androidx.compose.ui.graphics.Color.Unspecified)
             }
         }
     }
-    if (iconOnly) {
+    if (iconOnly || keys != null) {
         androidx.compose.foundation.TooltipArea(
             tooltip = {
                 Surface(shape = shape, color = MaterialTheme.colorScheme.inverseSurface) {
-                    Text(label, color = MaterialTheme.colorScheme.inverseOnSurface, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+                    Text(if (keys != null) "$label ($keys)" else label, color = MaterialTheme.colorScheme.inverseOnSurface, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
                 }
             },
             delayMillis = 300,
@@ -94,10 +116,8 @@ fun ToolButton(icon: ImageVector, label: String, enabled: Boolean = true, select
 }
 
 /**
- * Toolbar Quick quiz button matching [ToolButton]'s 32 dp height:
- * [QuickQuizLook.PLAIN] = normal toolbar button; [QuickQuizLook.DUE] = solid [BrandRed] with white icon/text;
- * [QuickQuizLook.CLEAR] = white with a 1 dp green border and green icon/text.
- * When [count] is not null, shows the bold number in place of the [icon].
+ * The toolbar's Quick quiz button: like the others, with a small red number while positions are due ([QuickQuizLook.DUE], or [count] when
+ * the number is asked for).
  */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
@@ -107,58 +127,18 @@ fun QuickQuizButton(
     toAsk: Int,
     count: Int?,
     iconOnly: Boolean = false,
+    /** The right button: a number of positions for one quiz (null: no menu). */
+    onMenu: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
+    val icons = LocalToolIcons.current
     val shape = RoundedCornerShape(6.dp)
-    val green = androidx.compose.ui.graphics.Color(0xFF2E7D32)
-    val tooltip = when (look) {
-        com.boldblot.backgammonplyground.ui.positions.QuickQuizLook.DUE -> "Quick quiz: $toAsk to review"
-        com.boldblot.backgammonplyground.ui.positions.QuickQuizLook.CLEAR -> "Quick quiz: nothing due"
-        com.boldblot.backgammonplyground.ui.positions.QuickQuizLook.PLAIN ->
-            if (count != null) "Quick quiz: $count to review" else "Quick quiz"
-    }
-    val bg = when (look) {
-        com.boldblot.backgammonplyground.ui.positions.QuickQuizLook.DUE -> com.boldblot.backgammonplyground.ui.theme.BrandRed
-        com.boldblot.backgammonplyground.ui.positions.QuickQuizLook.CLEAR -> androidx.compose.ui.graphics.Color.White
-        com.boldblot.backgammonplyground.ui.positions.QuickQuizLook.PLAIN -> androidx.compose.ui.graphics.Color.Transparent
-    }
-    val fg = when (look) {
-        com.boldblot.backgammonplyground.ui.positions.QuickQuizLook.DUE -> androidx.compose.ui.graphics.Color.White
-        com.boldblot.backgammonplyground.ui.positions.QuickQuizLook.CLEAR -> green
-        com.boldblot.backgammonplyground.ui.positions.QuickQuizLook.PLAIN -> androidx.compose.material3.LocalContentColor.current
-    }
-    val content: @Composable () -> Unit = {
-        Surface(
-            shape = shape,
-            color = bg,
-            border = if (look == com.boldblot.backgammonplyground.ui.positions.QuickQuizLook.CLEAR) {
-                androidx.compose.foundation.BorderStroke(1.dp, green)
-            } else null,
-            modifier = Modifier.height(32.dp).clickable(onClick = onClick),
-        ) {
-            Row(
-                Modifier.padding(horizontal = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (count != null) {
-                    Text(
-                        count.toString(),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        softWrap = false,
-                        color = fg,
-                    )
-                } else {
-                    Icon(icon, tooltip, Modifier.size(18.dp), tint = fg)
-                }
-                if (!iconOnly) {
-                    Spacer(Modifier.width(5.dp))
-                    Text("Quick quiz", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false, color = fg)
-                }
-            }
-        }
-    }
+    val waiting = count ?: toAsk.takeIf { look == com.boldblot.backgammonplyground.ui.positions.QuickQuizLook.DUE && it > 0 }
+    val tooltip = when {
+        waiting != null -> "Quick quiz: $waiting to review"
+        look == com.boldblot.backgammonplyground.ui.positions.QuickQuizLook.CLEAR -> "Quick quiz: nothing due"
+        else -> "Quick quiz"
+    } + if (onMenu != null) " (right-click for the number of positions)" else ""
     androidx.compose.foundation.TooltipArea(
         tooltip = {
             Surface(shape = shape, color = MaterialTheme.colorScheme.inverseSurface) {
@@ -166,7 +146,27 @@ fun QuickQuizButton(
             }
         },
         delayMillis = 300,
-    ) { content() }
+    ) {
+        Row(
+            Modifier.height((icons + 14).dp).clickable(onClick = onClick)
+                .then(if (onMenu != null) Modifier.rowPointer(onPress = { _, _ -> }, onMenu = onMenu) else Modifier).padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(icon, tooltip, Modifier.size(icons.dp))
+            if (!iconOnly) {
+                Spacer(Modifier.width(5.dp))
+                Text("Quick quiz", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+            }
+            if (waiting != null) {
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    "$waiting", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false,
+                    color = androidx.compose.ui.graphics.Color.White,
+                    modifier = Modifier.background(com.boldblot.backgammonplyground.ui.theme.BrandRed, RoundedCornerShape(9.dp)).padding(horizontal = 6.dp),
+                )
+            }
+        }
+    }
 }
 
 /** Tabs at the top of the side panel. */
@@ -217,8 +217,8 @@ fun Modifier.rowPointer(onPress: (ctrl: Boolean, shift: Boolean) -> Unit, onOpen
         }
     }
 
-/** The selection after a press on a row, as desktop lists do it; [anchor] is where a Shift range starts. */
-data class RowSelection<T>(val selected: Set<T> = emptySet(), val anchor: T? = null) {
+/** The selection after a press on a row, as desktop lists do it; [anchor] is where a Shift range starts, [cursor] the row last gone to. */
+data class RowSelection<T>(val selected: Set<T> = emptySet(), val anchor: T? = null, val cursor: T? = anchor) {
     /** [clicked] pressed with these keys, the rows being in [order]. */
     fun press(clicked: T, order: List<T>, ctrl: Boolean, shift: Boolean): RowSelection<T> {
         val from = anchor?.let(order::indexOf) ?: -1
@@ -226,7 +226,7 @@ data class RowSelection<T>(val selected: Set<T> = emptySet(), val anchor: T? = n
         return when {
             shift && from >= 0 && to >= 0 -> {
                 val range = order.subList(minOf(from, to), maxOf(from, to) + 1).toSet()
-                RowSelection(if (ctrl) selected + range else range, anchor)
+                RowSelection(if (ctrl) selected + range else range, anchor, clicked)
             }
             ctrl -> RowSelection(if (clicked in selected) selected - clicked else selected + clicked, clicked)
             else -> RowSelection(setOf(clicked), clicked)
@@ -238,7 +238,7 @@ data class RowSelection<T>(val selected: Set<T> = emptySet(), val anchor: T? = n
 
     /** Selected rows that no longer exist are dropped. */
     fun keepOnly(rows: Collection<T>): RowSelection<T> =
-        RowSelection(selected.intersect(rows.toSet()), anchor?.takeIf { it in rows })
+        RowSelection(selected.intersect(rows.toSet()), anchor?.takeIf { it in rows }, cursor?.takeIf { it in rows })
 }
 
 /** The surface of the side panel. */

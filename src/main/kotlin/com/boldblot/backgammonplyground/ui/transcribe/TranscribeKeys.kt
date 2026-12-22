@@ -20,8 +20,14 @@ enum class TAction(val label: String, val key: Key? = null, val ctrl: Boolean = 
     FAN("Fan…", Key.F),
     RANDOM("Random dice", Key.R),
     HINT("Help for this decision", Key.H),
-    PREVIOUS("Previous turn", Key.PageDown, group = true),
-    NEXT("Next turn", Key.PageUp),
+    INSERT("Insert a turn before", Key.Insert, group = true),
+    DELETE("Delete turn", Key.Delete),
+    DELETE_FROM("Delete from here", Key.Delete, ctrl = true),
+    END_NOW("END = now", Key.N, group = true),
+    GAME_STARTS("Game starts here", Key.G),
+    ADD_VIDEO("Add video…"),
+    PREVIOUS("Previous turn", Key.PageUp, group = true),
+    NEXT("Next turn", Key.PageDown),
     GAME_START("Start of game", Key.MoveHome),
     GAME_END("End of game", Key.MoveEnd),
     MATCH_START("Start of match", Key.MoveHome, ctrl = true),
@@ -31,6 +37,7 @@ enum class TAction(val label: String, val key: Key? = null, val ctrl: Boolean = 
     BEARS_OFF_LEFT("Home boards on the left", Key.DirectionLeft, ctrl = true, group = true),
     BEARS_OFF_RIGHT("Home boards on the right", Key.DirectionRight, ctrl = true),
     PIPS("Pip count", Key.RightBracket, ctrl = true),
+    DETAILS("Match details…", Key.I, ctrl = true),
     NEW("New transcription…", Key.T, ctrl = true, group = true),
     SAVE("Save to library", Key.S, ctrl = true),
 }
@@ -56,3 +63,55 @@ private val digitKeys = listOf(
 
 /** The number on [key], or null. */
 fun digitOf(key: Key): Int? = digitKeys.indexOfFirst { key in it }.takeIf { it >= 0 }
+
+/** The keys of the transcription view, for the list of shortcuts: keys to description. [editing]: a position is being set up. */
+fun transcriptionKeyHelp(video: Boolean, editing: Boolean): List<Pair<String, String>> {
+    val edit = if (!editing) emptyList() else listOf(
+        "0 to 9" to "Checkers on the point", "+, -" to "One checker more or less", "Delete" to "Clear the board",
+        "Insert" to "Starting position", "E, Enter" to "Finish editing", "Esc, Backspace" to "Cancel editing",
+    )
+    val dice = if (editing) emptyList() else listOf("1 to 6" to "Type the dice")
+    val actions = TAction.entries.filter { video || (it != TAction.END_NOW && it != TAction.GAME_STARTS) }
+        .mapNotNull { a -> transcriptionKeys(a, editing)?.let { it to a.label } }
+    val player = if (!video || editing) emptyList() else listOf(
+        "Space" to "Play or pause the video", "Left, Right" to "One frame back or forward", "Shift+Left, Shift+Right" to "One second back or forward",
+    )
+    return edit + dice + actions + player
+}
+
+/** The keys of [a], with its other ones; null without any. While [editing], only those with Ctrl reach the actions. */
+fun transcriptionKeys(a: TAction, editing: Boolean = false): String? =
+    (listOfNotNull(a.key?.let { it to a.ctrl }) + aliases.filter { it.third == a }.map { it.first to it.second })
+        .filter { !editing || it.second }.joinToString(", ") { keyName(it.first, it.second) }.ifEmpty { null }
+
+private fun keyName(key: Key, ctrl: Boolean): String = (if (ctrl) "Ctrl+" else "") + when (key) {
+    Key.Enter -> "Enter"
+    Key.NumPadEnter -> "Keypad Enter"
+    Key.Backspace -> "Backspace"
+    Key.Insert -> "Insert"
+    Key.Delete -> "Delete"
+    Key.PageUp -> "Page Up"
+    Key.PageDown -> "Page Down"
+    Key.MoveHome -> "Home"
+    Key.MoveEnd -> "End"
+    Key.DirectionUp -> "Up"
+    Key.DirectionDown -> "Down"
+    Key.DirectionLeft -> "Left"
+    Key.DirectionRight -> "Right"
+    Key.RightBracket -> "]"
+    Key.A -> "A"
+    Key.B -> "B"
+    Key.D -> "D"
+    Key.E -> "E"
+    Key.F -> "F"
+    Key.G -> "G"
+    Key.H -> "H"
+    Key.I -> "I"
+    Key.N -> "N"
+    Key.P -> "P"
+    Key.R -> "R"
+    Key.S -> "S"
+    Key.T -> "T"
+    Key.Z -> "Z"
+    else -> key.toString()
+}

@@ -31,15 +31,15 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.automirrored.filled.RotateRight
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
+import com.boldblot.backgammonplyground.ui.controls.AlertDialog
+import com.boldblot.backgammonplyground.ui.controls.DropdownMenu
+import com.boldblot.backgammonplyground.ui.controls.DropdownMenuItem
+import com.boldblot.backgammonplyground.ui.controls.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.boldblot.backgammonplyground.ui.controls.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.boldblot.backgammonplyground.ui.controls.TextButton
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
@@ -450,7 +450,7 @@ private fun FilesDialog(session: VideoSession, onDismiss: () -> Unit) {
                         Control(i < files.lastIndex, { move(i, 1) }) { Icon(Icons.Default.ArrowDownward, "Later") }
                         // A file that moved: chosen again in its place, so the timestamps stay with it.
                         TextButton(onClick = {
-                            FileDialogs.open("Locate ${File(path).name}")?.let { session.relocate(i, it.path) }
+                            FileDialogs.open("Locate ${File(path).name}", com.boldblot.backgammonplyground.FileTypes.VIDEO)?.let { session.relocate(i, it.path) }
                         }) { Text("Locate") }
                         Control(true, { session.changeFiles(files.filterIndexed { k, _ -> k != i }) }) { Icon(Icons.Default.Close, "Remove") }
                     }
@@ -460,7 +460,7 @@ private fun FilesDialog(session: VideoSession, onDismiss: () -> Unit) {
         confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
         dismissButton = {
             TextButton(onClick = {
-                val more = FileDialogs.openMany("Video files").sortedBy { it.name }.map { it.path }.filterNot { it in files }
+                val more = FileDialogs.openMany("Video files", com.boldblot.backgammonplyground.FileTypes.VIDEO).sortedBy { it.name }.map { it.path }.filterNot { it in files }
                 if (more.isNotEmpty()) session.changeFiles(files + more)
             }) { Text("Add files…") }
         },

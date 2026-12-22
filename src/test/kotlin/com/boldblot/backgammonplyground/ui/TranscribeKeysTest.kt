@@ -21,9 +21,9 @@ class TranscribeKeysTest {
         assertEquals(TAction.RESIGN, transcriptionAction(Key.R, true))
         assertEquals(TAction.HINT, transcriptionAction(Key.H, true))
         assertEquals(TAction.DOUBLE, transcriptionAction(Key.D, true))
-        // XG's way round: Page Down goes back.
-        assertEquals(TAction.PREVIOUS, transcriptionAction(Key.PageDown, false))
-        assertEquals(TAction.NEXT, transcriptionAction(Key.PageUp, false))
+        // XG's way round: Page Down goes on.
+        assertEquals(TAction.PREVIOUS, transcriptionAction(Key.PageUp, false))
+        assertEquals(TAction.NEXT, transcriptionAction(Key.PageDown, false))
         assertEquals(TAction.MATCH_START, transcriptionAction(Key.MoveHome, true))
         assertNull(transcriptionAction(Key.Spacebar, false))
         assertNull(transcriptionAction(Key.DirectionLeft, false))

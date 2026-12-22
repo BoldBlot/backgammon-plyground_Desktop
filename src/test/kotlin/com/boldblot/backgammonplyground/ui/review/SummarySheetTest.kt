@@ -7,7 +7,7 @@ import com.boldblot.backgammonplyground.core.PlayerDiceStats
 import com.boldblot.backgammonplyground.core.PlayerSummaryStats
 import com.boldblot.backgammonplyground.core.WinType
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -41,107 +41,6 @@ class SummarySheetTest {
     )
 
     @Test
-    fun `bottom bar shows all actions when they fit`() {
-        // Delete (70) + Quiz (130) + Review (80) + Done (90) + 3 gaps (12) = 382 <= 400.
-        val res = decideBottomBarOverflow(
-            availableWidth = 400,
-            spacing = 4,
-            overflowButtonWidth = 48,
-            deleteWidth = 70,
-            quizWidth = 130,
-            reviewMarkedWidth = null,
-            fixedWidths = listOf(80, 90),
-        )
-        assertFalse(res.hasOverflow)
-        assertFalse(res.deleteInOverflow)
-        assertFalse(res.quizInOverflow)
-        assertFalse(res.reviewMarkedInOverflow)
-    }
-
-    @Test
-    fun `bottom bar moves Delete to overflow first, keeping Quiz in the row`() {
-        // Total with Delete = 382 > 370.
-        // Without Delete, with overflow (48): 48 + 130 + 80 + 90 + 12 = 360 <= 370.
-        val res = decideBottomBarOverflow(
-            availableWidth = 370,
-            spacing = 4,
-            overflowButtonWidth = 48,
-            deleteWidth = 70,
-            quizWidth = 130,
-            reviewMarkedWidth = null,
-            fixedWidths = listOf(80, 90),
-        )
-        assertTrue(res.hasOverflow)
-        assertTrue(res.deleteInOverflow)
-        assertFalse(res.quizInOverflow)
-        assertFalse(res.reviewMarkedInOverflow)
-    }
-
-    @Test
-    fun `bottom bar moves Quiz to overflow second when Delete alone is not enough`() {
-        // With Delete out: 360 > 300.
-        // With Delete and Quiz out: 48 + 80 + 90 + 8 = 226 <= 300.
-        val res = decideBottomBarOverflow(
-            availableWidth = 300,
-            spacing = 4,
-            overflowButtonWidth = 48,
-            deleteWidth = 70,
-            quizWidth = 130,
-            reviewMarkedWidth = null,
-            fixedWidths = listOf(80, 90),
-        )
-        assertTrue(res.hasOverflow)
-        assertTrue(res.deleteInOverflow)
-        assertTrue(res.quizInOverflow)
-        assertFalse(res.reviewMarkedInOverflow)
-    }
-
-    @Test
-    fun `bottom bar moves Review marked only if Delete and Quiz out still do not fit`() {
-        val res = decideBottomBarOverflow(
-            availableWidth = 280,
-            spacing = 4,
-            overflowButtonWidth = 48,
-            deleteWidth = 70,
-            quizWidth = 130,
-            reviewMarkedWidth = 110,
-            fixedWidths = listOf(80, 90),
-        )
-        assertTrue(res.deleteInOverflow)
-        assertTrue(res.quizInOverflow)
-        assertTrue(res.reviewMarkedInOverflow)
-    }
-
-    @Test
-    fun `bottom bar moves Quiz when Delete is absent and row does not fit`() {
-        val res = decideBottomBarOverflow(
-            availableWidth = 280,
-            spacing = 4,
-            overflowButtonWidth = 48,
-            deleteWidth = null,
-            quizWidth = 130,
-            reviewMarkedWidth = null,
-            fixedWidths = listOf(80, 90),
-        )
-        assertFalse(res.deleteInOverflow)
-        assertTrue(res.quizInOverflow)
-    }
-
-    @Test
-    fun `bottom bar has no overflow when no overflowable actions exist`() {
-        val res = decideBottomBarOverflow(
-            availableWidth = 150,
-            spacing = 4,
-            overflowButtonWidth = 48,
-            deleteWidth = null,
-            quizWidth = null,
-            reviewMarkedWidth = null,
-            fixedWidths = listOf(80, 90),
-        )
-        assertFalse(res.hasOverflow)
-    }
-
-    @Test
     fun `game menu labels format game number, score before, result and PRs`() {
         val entry = formatGameMenuEntry(
             game(number = 3, scoreBefore = listOf(2, 1), winner = Player.HUMAN, points = 2),
@@ -162,10 +61,27 @@ class SummarySheetTest {
     }
 
     @Test
-    fun `summary type label formats match, session and game counts`() {
-        assertEquals("MATCH · to 7", summaryTypeLabel(showMatch = true, matchLength = 7, gameNumber = 2, totalGames = 4))
-        assertEquals("SESSION", summaryTypeLabel(showMatch = true, matchLength = 0, gameNumber = 2, totalGames = 4))
-        assertEquals("GAME 2/4", summaryTypeLabel(showMatch = false, matchLength = 7, gameNumber = 2, totalGames = 4))
-        assertEquals("GAME 1", summaryTypeLabel(showMatch = false, matchLength = 7, gameNumber = 1, totalGames = 1))
+    fun `table text aligns the label left and the values right`() {
+        val text = tableText(listOf(listOf("", "Alice", "Bob"), listOf("Rolls", "7", "1234"), listOf("Doubles ratio", "12.50%", "0")))
+        assertEquals(
+            "                Alice   Bob\n" +
+                "Rolls               7  1234\n" +
+                "Doubles ratio  12.50%     0",
+            text,
+        )
+    }
+
+    @Test
+    fun `summary and dice tables copy with the players' names and the dice total`() {
+        val g = game(number = 1, scoreBefore = listOf(0, 0), winner = Player.HUMAN, points = 1)
+        val summary = summaryText(false, null, g, 7, "Alice", "Bob")!!.lines()
+        assertTrue(summary.first().trim().startsWith("Alice"))
+        assertTrue(summary.first().endsWith("Bob"))
+        assertTrue(summary.any { it.startsWith("• Performance Rating") && it.contains("5.00") && it.endsWith("10.00") })
+        assertNull(summaryText(false, null, null, 7, "Alice", "Bob"))
+
+        val dice = diceText(PlayerDiceStats(rolls = 3), PlayerDiceStats(rolls = 4), PlayerDiceStats(rolls = 7), "Alice", "Bob").lines()
+        assertEquals(listOf("Statistic", "Alice", "Bob", "Total"), dice[0].split(Regex("\\s{2,}")))
+        assertEquals(listOf("Total Dice", "3", "4", "7"), dice[1].split(Regex("\\s{2,}")))
     }
 }

@@ -37,17 +37,22 @@ val AppJson = Json {
 
 enum class MatchTypeFilter(val label: String) { ALL("All"), MATCHES("Matches"), MONEY("Unlimited") }
 
-enum class PeriodFilter(val label: String, val days: Int?, val xp: Int? = null) {
+enum class PeriodFilter(val label: String, val days: Int?, val xp: Int? = null, val matches: Int? = null) {
     ALL("All time", null),
     DAYS_30("30 days", 30),
     DAYS_7("7 days", 7),
     LAST_100_XP("Last 100 XP", null, xp = 100),
     LAST_500_XP("Last 500 XP", null, xp = 500),
+    LAST_10("Last 10 matches", null, matches = 10),
+    LAST_25("Last 25 matches", null, matches = 25),
+    LAST_50("Last 50 matches", null, matches = 50),
 }
 
 data class StatsFilter(
     val type: MatchTypeFilter = MatchTypeFilter.ALL,
     val period: PeriodFilter = PeriodFilter.ALL,
+    /** Only these matches (those against one opponent); null: any. */
+    val only: Set<Long>? = null,
 )
 
 /** PR of one finished match / session: total, checker play and cube (null without such decisions). */
@@ -58,6 +63,7 @@ data class PrPoint(
     val cubePr: Double?,
     val length: Int,
     val totals: PerformanceTotals? = null,
+    val matchId: Long = 0,
 )
 
 data class StatsReport(
@@ -80,6 +86,8 @@ data class StatsReport(
     val elo: Double,
     val eloHistory: List<Pair<Long, Double>>,
     val experience: Int,
+    /** The match behind each point of [eloHistory]. */
+    val eloMatches: List<Long> = emptyList(),
     /** PR of each finished match/session in the filter, oldest first. */
     val prHistory: List<PrPoint>,
     /** Luck-adjusted results per game: match games (match-winning chance) and money games (points), over the games that have it. */
@@ -190,7 +198,8 @@ class Repository(private val db: AppDatabase) {
     var onMatchFinished: (suspend (Long) -> Unit)? = null
 
     /** Marks the match as finished (or a money session as ended) and updates the rating. */
-    suspend fun finishMatch(m: MatchState, abandoned: Boolean = false) {
+    /** [practice]: a practice game, whose errors aren't filed. */
+    suspend fun finishMatch(m: MatchState, abandoned: Boolean = false, practice: Boolean = false) {
         val entity = dao.match(m.id) ?: return
         val games = dao.games(m.id).map { AppJson.decodeFromString<GameSummary>(it.summary) }
         if (games.isEmpty()) {
@@ -217,9 +226,13 @@ class Repository(private val db: AppDatabase) {
             updated = updated.copy(eloBefore = rating, eloAfter = after)
         }
         dao.upsertMatch(updated)
-        onMatchFinished?.invoke(m.id)
+        if (!practice) onMatchFinished?.invoke(m.id)
         enforceLibraryLimit()
     }
+
+    /** Practice games left unfinished when the app closed: started, out of the statistics, without a game, and not the match in progress ([current]). */
+    suspend fun dropUnfinishedPractice(current: Long?) =
+        dao.allMatches().filter { it.status == MatchStatus.IN_PROGRESS && !it.inStats && it.games == 0 && it.id != current }.forEach { dao.deleteMatch(it.id) }
 
     /** Whether match [id] is over (finished, ended or abandoned). */
     suspend fun matchOver(id: Long): Boolean = dao.match(id)?.let { it.status != MatchStatus.IN_PROGRESS } ?: true
@@ -245,7 +258,12 @@ class Repository(private val db: AppDatabase) {
         )
     }
 
-    suspend fun history(): List<MatchEntity> = dao.history()
+    /** Deleted matches that can still be undone ([MatchDeletions.hidden]): in no list and no statistics. */
+    var hidden: () -> Set<Long> = { emptySet() }
+
+    private suspend fun allMatches(): List<MatchEntity> = hidden().let { h -> dao.allMatches().filter { it.id !in h } }
+
+    suspend fun history(): List<MatchEntity> = hidden().let { h -> dao.history().filter { it.id !in h } }
 
     suspend fun games(matchId: Long): List<Pair<GameEntity, GameState>> =
         dao.games(matchId).mapNotNull { e ->
@@ -253,6 +271,13 @@ class Repository(private val db: AppDatabase) {
         }
 
     suspend fun match(id: Long): MatchEntity? = dao.match(id)
+
+    /** The finished matches of [opened] that still exist, in that order, then the newest others: [n] in all. */
+    suspend fun recentMatches(opened: List<Long>, n: Int): List<MatchEntity> {
+        val all = allMatches().filter { it.status != MatchStatus.IN_PROGRESS }
+        val byId = all.associateBy { it.id }
+        return (opened.mapNotNull(byId::get) + all.sortedByDescending { it.startedAt }).distinctBy { it.id }.take(n)
+    }
 
     /** The user's name in the file match [matchId] was imported from ([GameState.importedPlayer]); null for any other match. */
     suspend fun importedPlayer(matchId: Long): String? = games(matchId).firstNotNullOfOrNull { it.second.importedPlayer }
@@ -320,6 +345,19 @@ class Repository(private val db: AppDatabase) {
         return updated
     }
 
+    /**
+     * Stores [new] in place of decision [index] of game [key], as the game is stored now (other decisions may have been analyzed meanwhile).
+     * False when that decision is no longer the one that was analyzed ([old]).
+     */
+    suspend fun saveDecision(key: GameKey, index: Int, old: DecisionRecord, new: DecisionRecord): Boolean = db.withTransaction {
+        val (e, g) = savedGame(key.matchId, key.number) ?: return@withTransaction false
+        val now = g.decisions.getOrNull(index)
+        if (now == null || now.kind != old.kind || now.player != old.player || now.board != old.board || now.dice != old.dice || now.move != old.move) return@withTransaction false
+        val length = dao.match(key.matchId)?.length ?: return@withTransaction false
+        saveReanalyzedGame(e, g.copy(decisions = g.decisions.toMutableList().also { it[index] = new }), length)
+        true
+    }
+
     /** Games with rolls still without their luck (see [LuckFill]), oldest first; not those whose record was cleared. */
     suspend fun gamesMissingLuck(): List<GameKey> = dao.gamesWithoutLuckAdjusted().filter { k ->
         savedGame(k.matchId, k.number)?.let { LuckFill.missing(it.second) } == true
@@ -374,9 +412,9 @@ class Repository(private val db: AppDatabase) {
 
     suspend fun deleteMatch(id: Long) = dao.deleteMatchWithGames(id)
 
-    /** Deletes all finished matches and games, and with them the statistics and rating (not the blunder list). */
+    /** Deletes all finished matches with their games, and with them the statistics and rating (not the blunder list). */
     suspend fun clearMatchHistory() {
-        dao.deleteAllGames()
+        dao.deleteFinishedGames()
         dao.deleteFinishedMatches()
     }
 
@@ -389,6 +427,12 @@ class Repository(private val db: AppDatabase) {
         val before = olderThanDays?.let { System.currentTimeMillis() - it * 86_400_000L } ?: Long.MAX_VALUE
         dao.clearRecords(before)
         db.useWriterConnection { it.usePrepared("VACUUM") { s -> s.step() } }
+    }
+
+    /** How many finished matches "Clear game records" with this age, "Clear statistics" and "Delete all matches" would touch. */
+    suspend fun clearCounts(olderThanDays: Int?): Triple<Int, Int, Int> {
+        val before = olderThanDays?.let { System.currentTimeMillis() - it * 86_400_000L } ?: Long.MAX_VALUE
+        return Triple(dao.countWithRecords(before), dao.countInStats(), dao.countFinished())
     }
 
     /** Statistics and rating start again: every finished match is left out (they stay in the Match Library). */
@@ -716,12 +760,12 @@ class Repository(private val db: AppDatabase) {
 
     suspend fun stats(filter: StatsFilter): StatsReport {
         val since = filter.period.days?.let { System.currentTimeMillis() - it * 86_400_000L }
-        val matches = dao.allMatches().associateBy { it.id }
-        val xpIds = filter.period.xp?.let { xp ->
-            matchesInLastXp(matches.values.filter { it.inStats }, xp)
-        }
+        val matches = allMatches().associateBy { it.id }
+        fun chosen(m: MatchEntity) = filter.only == null || m.id in filter.only
+        val pool = matches.values.filter { it.inStats && chosen(it) }
+        val xpIds = filter.period.xp?.let { matchesInLastXp(pool, it) } ?: filter.period.matches?.let { lastMatches(pool, it) }
         fun included(m: MatchEntity): Boolean {
-            if (!m.inStats) return false
+            if (!m.inStats || !chosen(m)) return false
             if (filter.type == MatchTypeFilter.MATCHES && m.length == 0) return false
             if (filter.type == MatchTypeFilter.MONEY && m.length != 0) return false
             if (xpIds != null && m.id !in xpIds) return false
@@ -745,10 +789,10 @@ class Repository(private val db: AppDatabase) {
         val prHistory = finished.mapNotNull { m ->
             val p = m.humanPerformance?.let { runCatching { AppJson.decodeFromString<PerformanceTotals>(it) }.getOrNull() }
             val pr = p?.pr ?: return@mapNotNull null
-            PrPoint(m.finishedAt ?: m.startedAt, pr, p.checkerPr, p.cubePr, m.length, totals = p)
+            PrPoint(m.finishedAt ?: m.startedAt, pr, p.checkerPr, p.cubePr, m.length, totals = p, matchId = m.id)
         }
 
-        val rated = dao.ratedMatchesChronological().filter { it.eloAfter != null }
+        val rated = dao.ratedMatchesChronological().filter { it.eloAfter != null && it.id !in hidden() }
         val eloHistory = rated.map { (it.finishedAt ?: it.startedAt) to it.eloAfter!! }
 
         return StatsReport(
@@ -761,6 +805,7 @@ class Repository(private val db: AppDatabase) {
             human = agg.player, cpu = agg.opponent, humanDice = agg.playerDice, cpuDice = agg.opponentDice,
             elo = eloHistory.lastOrNull()?.second ?: Elo.START,
             eloHistory = eloHistory,
+            eloMatches = rated.map { it.id },
             experience = rated.sumOf { it.length },
             prHistory = prHistory,
             adjustedMatchGames = agg.adjustedMatchGames, adjustedMatchSum = agg.adjustedMatchSum,
@@ -770,9 +815,9 @@ class Repository(private val db: AppDatabase) {
 
     /** Raw match and game summary rows for player profile statistics and rating replay. */
     suspend fun profileRawData(): Triple<List<MatchEntity>, List<GameEntity>, Pair<Double, Int>> {
-        val matches = dao.allMatches()
+        val matches = allMatches()
         val summaries = dao.allGameSummaries()
-        val rated = dao.ratedMatchesChronological().filter { it.eloAfter != null }
+        val rated = dao.ratedMatchesChronological().filter { it.eloAfter != null && it.id !in hidden() }
         val elo = rated.lastOrNull()?.eloAfter ?: Elo.START
         val exp = rated.sumOf { it.length }
         return Triple(matches, summaries, elo to exp)
@@ -885,13 +930,23 @@ fun matchesInLastXp(matches: Collection<MatchEntity>, xp: Int, timeOf: (MatchEnt
     return keep
 }
 
+/** The [n] most recent finished matches (unlimited sessions skipped). */
+fun lastMatches(matches: Collection<MatchEntity>, n: Int, timeOf: (MatchEntity) -> Long = { it.finishedAt ?: it.startedAt }): Set<Long> =
+    matches.filter { it.status == MatchStatus.FINISHED && it.length > 0 }
+        .sortedWith(compareByDescending<MatchEntity> { timeOf(it) }.thenByDescending { it.id })
+        .take(n).mapTo(HashSet()) { it.id }
+
 /**
  * Decision-weighted rolling PR over the last [windowXp] match points up to each match (unlimited sessions skipped).
  * [kind] selects Total (0), Checker (1), or Cube (2).
  */
-fun rollingXpPr(points: List<PrPoint>, windowXp: Int, kind: Int = 0): List<Pair<Long, Double>> {
+fun rollingXpPr(points: List<PrPoint>, windowXp: Int, kind: Int = 0): List<Pair<Long, Double>> =
+    rollingXpPrPoints(points, windowXp, kind).map { it.first.time to it.second }
+
+/** [rollingXpPr] with the match each value is taken at. */
+fun rollingXpPrPoints(points: List<PrPoint>, windowXp: Int, kind: Int = 0): List<Pair<PrPoint, Double>> {
     val matches = points.filter { it.length > 0 && it.totals != null }
-    val out = ArrayList<Pair<Long, Double>>(matches.size)
+    val out = ArrayList<Pair<PrPoint, Double>>(matches.size)
     for (i in matches.indices) {
         var xp = 0
         var error = 0.0
@@ -907,7 +962,7 @@ fun rollingXpPr(points: List<PrPoint>, windowXp: Int, kind: Int = 0): List<Pair<
             xp += pt.length
             if (xp >= windowXp) break
         }
-        if (decisions > 0) out += matches[i].time to (XgRules.PR_SCALE * error / decisions)
+        if (decisions > 0) out += matches[i] to (XgRules.PR_SCALE * error / decisions)
     }
     return out
 }

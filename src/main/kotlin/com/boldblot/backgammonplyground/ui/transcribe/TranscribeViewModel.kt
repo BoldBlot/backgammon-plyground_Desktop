@@ -285,6 +285,13 @@ class TranscribeViewModel(
 
     // ---- entering a turn -------------------------------------------------------------
 
+    /** Both dice at once, from the grid of rolls; a die typed before is forgotten. */
+    fun enterRoll(first: Int, second: Int) {
+        if (_state.value.entry.dice.size == 1) _state.update { it.copy(entry = EntryState()) }
+        typeDie(first)
+        typeDie(second)
+    }
+
     fun typeDie(value: Int) {
         var st = _state.value
         // The play is finished: the next number ends the turn and is the first die of the next one.
@@ -543,23 +550,7 @@ class TranscribeViewModel(
     }
 
     /** A click while editing: [player]'s checkers on the point, as many as the slot clicked (as Analyze Position does). */
-    fun editTap(target: Int, slot: Int, barPlayer: Int, player: Int) = editBoard { b ->
-        if (target == BAR) {
-            val n = b.bar(barPlayer)
-            setChecked(b, barPlayer, BAR, if (slot < n) slot else n + 1)
-        } else {
-            val idx = if (player == Player.HUMAN) target else 23 - target
-            val n = b.count(player, idx)
-            val there = b.count(Player.other(player), 23 - idx)
-            val want = when {
-                there > 0 -> slot + 1
-                slot >= 4 && n >= 5 -> n + 1
-                n == slot + 1 -> slot
-                else -> slot + 1
-            }
-            setChecked(b, player, idx, want)
-        }
-    }
+    fun editTap(target: Int, slot: Int, barPlayer: Int, player: Int) = editBoard { b -> PositionViewModel.clicked(b, target, slot, barPlayer, player).board }
 
     fun editHover(at: Pair<Int, Int>?) { editAt = at }
 

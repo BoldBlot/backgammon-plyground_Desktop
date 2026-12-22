@@ -1,12 +1,8 @@
 package com.boldblot.backgammonplyground.ui.shell
 
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.Icon
+import androidx.compose.foundation.clickable
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -21,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
@@ -40,11 +37,14 @@ const val BOARD_ASPECT = 1.38f
 
 private val MIN_PANEL = 340.dp
 private val MAX_PANEL = 440.dp
+/** The board keeps at least this width when the side panel is dragged wider. */
+private val MIN_BOARD = 480.dp
+private val DIVIDER = 7.dp
 /** The room [BoardAndPanel] leaves under the board when it has something there. */
 private val UNDER_BOARD = 96.dp
 
 /**
- * The main window's one layout: the board, the largest that fits, with the side panel beside it. Every view (start, play,
+ * The main window's one layout: the board, the largest that fits, with the side panel beside it. Every view with a board (play,
  * review, position, quiz) uses it, so the board stays where it is when the view changes. [board] gets the modifier that
  * gives it its size. View → Side panel hides the panel and the board takes the room.
  */
@@ -53,12 +53,15 @@ fun BoardAndPanel(
     panelRight: Boolean,
     board: @Composable (Modifier) -> Unit,
     under: (@Composable ColumnScope.() -> Unit)? = null,
+    /** The room [under] needs. */
+    underHeight: Dp = UNDER_BOARD,
     /** The view's video: its panel in the middle, between the board and the side panel, or in its own window. */
     video: VideoSession? = null,
     panel: @Composable ColumnScope.() -> Unit,
 ) {
     val shell = LocalShell.current
-    val showPanel = shell.panelVisible
+    val showPanel = shell.panelVisible && !shell.boardOnly
+    val kind = LocalTab.current?.kind ?: TabKind.PLAY
     // The window the video can be undocked into is the shell's; a view that leaves takes its video with it.
     DisposableEffect(video) {
         shell.video = video
@@ -68,22 +71,22 @@ fun BoardAndPanel(
         }
     }
     val docked = video != null && !shell.videoUndocked
-    val back = LocalCommands.current[Cmd.CLOSE_VIEW]
+    val path = LocalPath.current
     val content: @Composable ColumnScope.() -> Unit = {
-        if (back != null) {
-            FilledTonalButton(onClick = { back.run() }, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, null, Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(back.label ?: "Back")
-            }
-        }
+        if (path.isNotEmpty()) PathLine(path)
         panel()
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val boardHeight: Dp = maxHeight - 12.dp - if (under != null) UNDER_BOARD else 0.dp
+        val boardHeight: Dp = maxHeight - 12.dp - if (under != null) underHeight else 0.dp
         // With the video beside the board the side panel is at its narrowest.
-        val width = if (docked) MIN_PANEL else (maxWidth - boardHeight * BOARD_ASPECT - 13.dp).coerceIn(MIN_PANEL, MAX_PANEL)
-        val middle: Dp = maxWidth - if (showPanel) width + 1.dp else 0.dp
+        // Its width: as the user dragged it in this kind of view, else what the largest board leaves.
+        val most = (maxWidth - MIN_BOARD).coerceAtLeast(MIN_PANEL)
+        val dragged = shell.panelWidths[kind.name]?.dp?.coerceIn(MIN_PANEL, most)
+        val width = if (docked) MIN_PANEL else dragged ?: (maxWidth - boardHeight * BOARD_ASPECT - 13.dp).coerceIn(MIN_PANEL, MAX_PANEL)
+        val divider: @Composable () -> Unit = {
+            if (docked) VerticalDivider() else PanelDivider(shell, kind, width, panelRight, MIN_PANEL, most)
+        }
+        val middle: Dp = maxWidth - if (showPanel) width + (if (docked) 1.dp else DIVIDER) else 0.dp
         val boardColumn: @Composable (Modifier) -> Unit = { m ->
             Column(m.padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -96,14 +99,58 @@ fun BoardAndPanel(
         Row(Modifier.fillMaxSize()) {
             if (showPanel && !panelRight) {
                 PanelSurface(Modifier.width(width), content)
-                VerticalDivider()
+                divider()
             }
             if (!docked) boardColumn(Modifier.weight(1f).fillMaxHeight())
             else VideoAndBoard(video!!, shell, boardFirst = panelRight, stacked = middle / height < 1.15f, width = middle, boardColumn, Modifier.weight(1f).fillMaxHeight())
             if (showPanel && panelRight) {
-                VerticalDivider()
+                divider()
                 PanelSurface(Modifier.width(width), content)
             }
+        }
+    }
+}
+
+/** The line between the board and the side panel: drag it to share the room, double-click for the usual width. */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+@Composable
+private fun PanelDivider(shell: ShellState, kind: TabKind, width: Dp, panelRight: Boolean, min: Dp, max: Dp) {
+    val density = LocalDensity.current.density
+    val now = androidx.compose.runtime.rememberUpdatedState(width)
+    Box(
+        Modifier.width(DIVIDER).fillMaxHeight()
+            .pointerHoverIcon(PointerIcon(java.awt.Cursor(java.awt.Cursor.E_RESIZE_CURSOR)))
+            .pointerInput(kind) { detectTapGestures(onDoubleTap = { shell.panelWidth(kind, null, save = true) }) }
+            .pointerInput(kind, panelRight, min, max) {
+                var at = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = { at = now.value.value },
+                    onDragEnd = { shell.panelWidth(kind, now.value.value.toInt(), save = true) },
+                ) { change, dx ->
+                    change.consume()
+                    at += (if (panelRight) -dx else dx) / density
+                    shell.panelWidth(kind, at.coerceIn(min.value, max.value).toInt(), save = false)
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) { VerticalDivider() }
+}
+
+/** Where the view is, "Match Library › Sage · 11 pt": a click goes back there. */
+@Composable
+private fun PathLine(path: List<PathStep>) {
+    Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        path.forEachIndexed { i, step ->
+            if (i > 0) Text("›", Modifier.padding(horizontal = 6.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val go = step.go
+            if (go != null) Text(
+                step.label, Modifier.clickable(onClick = go).pointerHoverIcon(PointerIcon.Hand), style = MaterialTheme.typography.labelMedium, maxLines = 1,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
+            )
+            else Text(
+                step.label, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.labelMedium, maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+            )
         }
     }
 }

@@ -1,6 +1,6 @@
 /*
  * ptd.c -- PureTD network evaluation and search (see ptd.h).
- * Copyright (C) 2026 Bold Blot
+ * Copyright (C) 2026 Mateusz Tunkiel
  */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
@@ -32,6 +32,11 @@ __declspec(dllimport) int __stdcall SetThreadPriority(void *thread, int priority
 #include <sys/syscall.h>
 #include <unistd.h>
 #endif
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#elif defined(__AVX__) && defined(__FMA__)
+#include <immintrin.h>
+#endif
 
 #define MAX_LAYERS 8
 #define ROWS 16            /* rows per block of the reference forward pass */
@@ -49,6 +54,17 @@ __declspec(dllimport) int __stdcall SetThreadPriority(void *thread, int priority
 #define NV (CT * 4 / VB)   /* vectors per tile row */
 typedef float vf __attribute__((vector_size(VB)));
 typedef int vi __attribute__((vector_size(VB)));
+
+/* The two ways to add a product. EXACT: rounded product, then the sum, the reference's and the GPU path's arithmetic. FUSED: one
+ * instruction and one rounding (values move by about 1e-6), for searches that need not match the GPU (ptd_engine.fused). */
+#define MADD_EXACT(a, w, v) ((a) + (w) * (v))
+#if defined(__aarch64__)
+#define MADD_FUSED(a, w, v) ((vf)vfmaq_n_f32((float32x4_t)(a), (float32x4_t)(w), (v)))
+#elif defined(__AVX__) && defined(__FMA__)
+#define MADD_FUSED(a, w, v) ((vf)_mm256_fmadd_ps((__m256)(w), _mm256_set1_ps(v), (__m256)(a)))
+#else
+#define MADD_FUSED MADD_EXACT
+#endif
 
 /* Switches (environment, read once): the speed-ups can be turned off to compare with the plain code (tests do). */
 static struct { int kernel, rows, pool, batch1, bfs, dedup, cache; } cfg;
@@ -88,6 +104,8 @@ static void free64(void *p) {
 #endif
 }
 #define MAX_KIDS 2048      /* legal plays per roll; the most seen is about 1200 */
+#define PRE_PLACES 8       /* plays per roll that the prefilter passes to the main network */
+#define PRE_RESERVED 3     /* of them: best winning chance, best gammon-win chance, smallest gammon-loss chance */
 
 enum { C = 0, M = 1, O = 2 };   /* cube perspective of the player on roll: centred, mine, theirs */
 
@@ -192,7 +210,7 @@ typedef struct {
     float feats[MAX_KIDS * 200];
     float out[MAX_KIDS * 5];
     Play plays[MAX_KIDS];
-    BoardState live[MAX_KIDS];      /* kid_probs: unfinished resulting states */
+    BoardState live[MAX_KIDS];      /* kid_probs, post1_chunk: unfinished states */
     float q5[MAX_KIDS * 5];         /* kid_probs: their on-roll probabilities */
     float kp[MAX_KIDS * 5];         /* best_1ply: probabilities of every play */
     float mv[MAX_KIDS];             /* best_1ply: what the mover makes of every play */
@@ -214,8 +232,8 @@ static scratch *tls_scratch(void) {
 static inline vf vload(const float *p) { vf v; memcpy(&v, p, sizeof v); return v; }
 static inline void vstore(float *p, vf v) { memcpy(p, &v, sizeof v); }
 
-#define TILE(R) \
-    static inline __attribute__((always_inline)) void tile##R(const float *wp, const float *bias, const float *x, int xs, float *y, int out, \
+#define TILE_(R, NAME, MADD) \
+    static inline __attribute__((always_inline)) void NAME##R(const float *wp, const float *bias, const float *x, int xs, float *y, int out, \
                                                               int in, const int *idx, int cnt, int ot, int relu) { \
         vf acc[R][NV]; \
         for (int r = 0; r < R; r++) for (int c = 0; c < NV; c++) acc[r][c] = vload(bias + ot * CT + c * (VB / 4)); \
@@ -226,7 +244,7 @@ static inline void vstore(float *p, vf v) { memcpy(p, &v, sizeof v); }
             for (int c = 0; c < NV; c++) wv[c] = vload(w + (size_t)i * CT + c * (VB / 4)); \
             for (int r = 0; r < R; r++) { \
                 float v = x[(size_t)r * xs + i]; \
-                for (int c = 0; c < NV; c++) acc[r][c] = acc[r][c] + wv[c] * v; \
+                for (int c = 0; c < NV; c++) acc[r][c] = MADD(acc[r][c], wv[c], v); \
             } \
         } \
         for (int r = 0; r < R; r++) \
@@ -236,9 +254,10 @@ static inline void vstore(float *p, vf v) { memcpy(p, &v, sizeof v); }
                 vstore(y + (size_t)r * out + ot * CT + c * (VB / 4), a); \
             } \
     }
+#define TILE(R) TILE_(R, tile, MADD_EXACT) TILE_(R, tilef, MADD_FUSED)
 TILE(1) TILE(2) TILE(3) TILE(4) TILE(5) TILE(6)
 
-static void layer_tiled(const ptd_net *net, scratch *sc, int l, const float *x, int xs, float *y, int rows, int relu) {
+static inline __attribute__((always_inline)) void layer_any(const ptd_net *net, scratch *sc, int l, const float *x, int xs, float *y, int rows, int relu, int fused) {
     int in = net->dim_in[l], out = net->dim_out[l];
     int nt = (rows + RT - 1) / RT;
     for (int t = 0; t < nt; t++) {                       /* nonzero columns of each row tile */
@@ -257,15 +276,18 @@ static void layer_tiled(const ptd_net *net, scratch *sc, int l, const float *x, 
             const float *xr = x + (size_t)r0 * xs; float *yr = y + (size_t)r0 * out;
             const int *idx = sc->tidx + t * 1024; int cnt = sc->tcnt[t];
             switch (rn) {
-            case 6: tile6(net->wp[l], net->bias[l], xr, xs, yr, out, in, idx, cnt, ot, relu); break;
-            case 5: tile5(net->wp[l], net->bias[l], xr, xs, yr, out, in, idx, cnt, ot, relu); break;
-            case 4: tile4(net->wp[l], net->bias[l], xr, xs, yr, out, in, idx, cnt, ot, relu); break;
-            case 3: tile3(net->wp[l], net->bias[l], xr, xs, yr, out, in, idx, cnt, ot, relu); break;
-            case 2: tile2(net->wp[l], net->bias[l], xr, xs, yr, out, in, idx, cnt, ot, relu); break;
-            default: tile1(net->wp[l], net->bias[l], xr, xs, yr, out, in, idx, cnt, ot, relu); break;
+            case 6: if (fused) tilef6(net->wp[l], net->bias[l], xr, xs, yr, out, in, idx, cnt, ot, relu); else tile6(net->wp[l], net->bias[l], xr, xs, yr, out, in, idx, cnt, ot, relu); break;
+            case 5: if (fused) tilef5(net->wp[l], net->bias[l], xr, xs, yr, out, in, idx, cnt, ot, relu); else tile5(net->wp[l], net->bias[l], xr, xs, yr, out, in, idx, cnt, ot, relu); break;
+            case 4: if (fused) tilef4(net->wp[l], net->bias[l], xr, xs, yr, out, in, idx, cnt, ot, relu); else tile4(net->wp[l], net->bias[l], xr, xs, yr, out, in, idx, cnt, ot, relu); break;
+            case 3: if (fused) tilef3(net->wp[l], net->bias[l], xr, xs, yr, out, in, idx, cnt, ot, relu); else tile3(net->wp[l], net->bias[l], xr, xs, yr, out, in, idx, cnt, ot, relu); break;
+            case 2: if (fused) tilef2(net->wp[l], net->bias[l], xr, xs, yr, out, in, idx, cnt, ot, relu); else tile2(net->wp[l], net->bias[l], xr, xs, yr, out, in, idx, cnt, ot, relu); break;
+            default: if (fused) tilef1(net->wp[l], net->bias[l], xr, xs, yr, out, in, idx, cnt, ot, relu); else tile1(net->wp[l], net->bias[l], xr, xs, yr, out, in, idx, cnt, ot, relu); break;
             }
         }
 }
+
+static void layer_tiled(const ptd_net *net, scratch *sc, int l, const float *x, int xs, float *y, int rows, int relu) { layer_any(net, sc, l, x, xs, y, rows, relu, 0); }
+static void layer_fused(const ptd_net *net, scratch *sc, int l, const float *x, int xs, float *y, int rows, int relu) { layer_any(net, sc, l, x, xs, y, rows, relu, 1); }
 
 /* The reference's loop for one layer (used for the narrow output layer). */
 static void layer_ref(const ptd_net *net, int l, const float *x, int xs, float *y, int rows, int relu) {
@@ -284,7 +306,7 @@ static void layer_ref(const ptd_net *net, int l, const float *x, int xs, float *
 }
 
 
-static void forward_tiled(const ptd_net *net, scratch *sc, const float *X, int n, float *Y) {
+static void forward_tiled(const ptd_net *net, scratch *sc, const float *X, int n, float *Y, int fused) {
     int last = net->n_layers - 1, out_dim = net->dim_out[last], blk = cfg.rows;
     for (int r0 = 0; r0 < n; r0 += blk) {
         int rows = n - r0 < blk ? n - r0 : blk;
@@ -292,7 +314,7 @@ static void forward_tiled(const ptd_net *net, scratch *sc, const float *X, int n
         int xs = net->in_size;
         for (int l = 0; l < net->n_layers; l++) {
             float *y = (l % 2 == 0) ? sc->a : sc->b;
-            if (net->wp[l]) layer_tiled(net, sc, l, x, xs, y, rows, l < last);
+            if (net->wp[l]) (fused ? layer_fused : layer_tiled)(net, sc, l, x, xs, y, rows, l < last);
             else layer_ref(net, l, x, xs, y, rows, l < last);
             x = y; xs = net->dim_out[l];
         }
@@ -329,8 +351,13 @@ static void forward_ref(const ptd_net *net, scratch *sc, const float *X, int n, 
     }
 }
 
-static void forward(const ptd_net *net, scratch *sc, const float *X, int n, float *Y) {
-    if (cfg.kernel) forward_tiled(net, sc, X, n, Y); else forward_ref(net, sc, X, n, Y);
+/* forward with the exact arithmetic (the GPU path's; engine/vkgames includes this file and uses it). */
+static __attribute__((unused)) void forward(const ptd_net *net, scratch *sc, const float *X, int n, float *Y) {
+    if (cfg.kernel) forward_tiled(net, sc, X, n, Y, 0); else forward_ref(net, sc, X, n, Y);
+}
+/* forward with the engine's arithmetic. */
+static void forward_e(const ptd_engine *e, const ptd_net *net, scratch *sc, const float *X, int n, float *Y) {
+    if (cfg.kernel) forward_tiled(net, sc, X, n, Y, e->fused); else forward_ref(net, sc, X, n, Y);
 }
 
 static inline float sigm(float v) { return 1.0f / (1.0f + expf(-v)); }
@@ -522,7 +549,7 @@ static void onroll_probs(const ptd_engine *e, scratch *sc, const BoardState *s, 
             idx[m++] = k;
         }
         if (!m) continue;
-        forward(e->cubeless, sc, sc->feats, m, sc->out);
+        forward_e(e, e->cubeless, sc, sc->feats, m, sc->out);
         for (int j = 0; j < m; j++) prob5(sc->out + j * 5, out + 5 * (b0 + idx[j]));
     }
 }
@@ -542,6 +569,53 @@ static void kid_probs(const ptd_engine *e, scratch *sc, const Play *kids, int n,
     for (int j = 0; j < m; j++) invert5(sc->q5 + 5 * j, p + 5 * idx[j]);
 }
 
+/* The prefilter (ptd_engine.pre, approximate). Of a roll's plays with the small network's values v[], winning chances win[], gammon-win
+ * chances gw[] and gammon-loss chances gl[] (all for the mover, indexed 0..m) it marks in keep[at[i]] PRE_PLACES plays for the main
+ * network: the best by winning chance, then of the rest the best by gammon-win chance and the smallest by gammon-loss chance (their
+ * worth depends on the score), then the best by value (mover_value) for the other places. */
+static void pre_pick(const float *v, const float *win, const float *gw, const float *gl, const int *at, int m, unsigned char *keep) {
+    for (int c = 0; c < PRE_RESERVED; c++) {
+        const float *f = c == 0 ? win : c == 1 ? gw : gl;
+        int b = -1;
+        for (int i = 0; i < m; i++) {
+            if (keep[at[i]]) continue;
+            if (b < 0 || (c == 2 ? f[i] < f[b] : f[i] > f[b])) b = i;
+        }
+        if (b >= 0) keep[at[b]] = 1;
+    }
+    for (int c = 0; c < PRE_PLACES - PRE_RESERVED; c++) {
+        int b = -1;
+        for (int i = 0; i < m; i++) if (!keep[at[i]] && (b < 0 || v[i] > v[b])) b = i;
+        if (b < 0) return;
+        keep[at[b]] = 1;
+    }
+}
+
+/* kid_probs for the plays the prefilter keeps; the others get a value no play has (keep[k] = 0). */
+static void kid_probs_pre(const ptd_engine *e, scratch *sc, int turn, const Play *kids, int n, float *p, unsigned char *keep) {
+    BoardState *live = sc->live;
+    int m = 0, idx[MAX_KIDS];
+    float v[MAX_KIDS], win[MAX_KIDS], gw[MAX_KIDS], gl[MAX_KIDS];
+    for (int k = 0; k < n; k++) {
+        int pts = game_points(&kids[k].resulting_state);
+        keep[k] = pts != 0;
+        if (pts) { win_probs(pts, p + 5 * k); continue; }
+        live[m] = kids[k].resulting_state; idx[m++] = k;
+    }
+    if (!m) return;
+    if (m > PRE_PLACES) {
+        ptd_engine e2 = *e; e2.cubeless = e->pre;
+        onroll_probs(&e2, sc, live, m, sc->q5);
+        for (int j = 0; j < m; j++) { float q[5]; invert5(sc->q5 + 5 * j, q); v[j] = mover_value(e, turn, q); win[j] = q[0]; gw[j] = q[1]; gl[j] = q[3]; }
+        pre_pick(v, win, gw, gl, idx, m, keep);
+        int w = 0;
+        for (int j = 0; j < m; j++) if (keep[idx[j]]) { live[w] = live[j]; idx[w++] = idx[j]; }
+        m = w;
+    } else for (int j = 0; j < m; j++) keep[idx[j]] = 1;
+    onroll_probs(e, sc, live, m, sc->q5);
+    for (int j = 0; j < m; j++) invert5(sc->q5 + 5 * j, p + 5 * idx[j]);
+}
+
 /* Best play by 1-ply cubeless equity; *next gets the resulting state (s with the turn switched on a
  * forced pass) and probs (nullable) its probabilities for the mover. Returns the index or -1. */
 static int best_1ply(const ptd_engine *e, scratch *sc, const BoardState *s, int d1, int d2, BoardState *next, float probs[5]) {
@@ -553,11 +627,13 @@ static int best_1ply(const ptd_engine *e, scratch *sc, const BoardState *s, int 
         return -1;
     }
     float *p = sc->kp;
-    kid_probs(e, sc, sc->plays, n, p);
+    unsigned char keep[MAX_KIDS];
+    int pre = e->pre != NULL;
+    if (pre) kid_probs_pre(e, sc, s->turn, sc->plays, n, p, keep); else kid_probs(e, sc, sc->plays, n, p);
     float *mv = sc->mv;
     int b = 0;
     for (int k = 0; k < n; k++) {
-        mv[k] = mover_value(e, s->turn, p + 5 * k);
+        mv[k] = pre && !keep[k] ? -INFINITY : mover_value(e, s->turn, p + 5 * k);
         if (mv[k] > mv[b]) b = k;
     }
     if (e->match_w) {
@@ -762,7 +838,7 @@ static void post_task(pool *p, scratch *sc, int t) {
 
 /* 1-ply: the networks on chunk c of the positions, in batches (the reference evaluates one position at a time). */
 static void post1_chunk(const ptd_engine *e, scratch *sc, const BoardState *s, int n, float *out) {
-    BoardState live[MAX_KIDS]; int at[MAX_KIDS], m = 0;
+    BoardState *live = sc->live; int at[MAX_KIDS], m = 0;
     for (int k = 0; k < n; k++) {
         int pts = game_points(&s[k]);
         if (pts) { win_probs(pts, out + 5 * k); continue; }
@@ -852,7 +928,7 @@ int ptd_best_move(const ptd_engine *e, const BoardState *s, int d1, int d2, int 
 
 /* Cubeful per-unit equity of pre-roll states for the player on roll, cube perspective `persp`,
  * may-double flag `act`. */
-static void cubeful_values(const ptd_net *net, scratch *sc, const BoardState *s, int n, int persp, int act, float *v) {
+static void cubeful_values(const ptd_engine *e, scratch *sc, const BoardState *s, int n, int persp, int act, float *v) {
     for (int k = 0; k < n; k++) {
         float *x = sc->feats + (size_t)k * 200;
         encode_state(&s[k], x);
@@ -860,7 +936,7 @@ static void cubeful_values(const ptd_net *net, scratch *sc, const BoardState *s,
         x[196 + persp] = 1.0f;
         x[199] = act ? 1.0f : 0.0f;
     }
-    forward(net, sc, sc->feats, n, v);
+    forward_e(e, e->cubeful, sc, sc->feats, n, v);
 }
 
 /* PureTD's cubeful net was trained without Jacoby: its centred values count gammons and can go
@@ -893,10 +969,10 @@ static void cube_nd(const ptd_engine *e, scratch *sc, const BoardState *s, int p
  * more = no-double values one roll deeper, then the doubling choice. */
 static void cube_values(const ptd_engine *e, scratch *sc, const BoardState *s, int plies, int jacoby, float v[3], float probs[5]) {
     if (plies <= 1) {
-        cubeful_values(e->cubeful, sc, s, 1, PTD_CENTRED, 1, &v[C]);
+        cubeful_values(e, sc, s, 1, PTD_CENTRED, 1, &v[C]);
         v[C] = jacoby_centred(v[C], jacoby);
-        cubeful_values(e->cubeful, sc, s, 1, PTD_MINE, 1, &v[M]);
-        cubeful_values(e->cubeful, sc, s, 1, PTD_THEIRS, 0, &v[O]);
+        cubeful_values(e, sc, s, 1, PTD_MINE, 1, &v[M]);
+        cubeful_values(e, sc, s, 1, PTD_THEIRS, 0, &v[O]);
         onroll_probs(e, sc, s, 1, probs);
         return;
     }
@@ -935,9 +1011,9 @@ static void cube_nd(const ptd_engine *e, scratch *sc, const BoardState *s, int p
         }
         float vc[21], vm[21], vo[21], q[21 * 5];
         if (m) {
-            cubeful_values(e->cubeful, sc, s1, m, PTD_CENTRED, 1, vc);
-            cubeful_values(e->cubeful, sc, s1, m, PTD_MINE, 1, vm);
-            cubeful_values(e->cubeful, sc, s1, m, PTD_THEIRS, 0, vo);
+            cubeful_values(e, sc, s1, m, PTD_CENTRED, 1, vc);
+            cubeful_values(e, sc, s1, m, PTD_MINE, 1, vm);
+            cubeful_values(e, sc, s1, m, PTD_THEIRS, 0, vo);
             onroll_probs(e, sc, s1, m, q);
         }
         for (int r = 0; r < 21; r++) {
@@ -971,8 +1047,8 @@ int ptd_cube(const ptd_engine *e, const BoardState *s, int plies, int owner, int
     if (plies < 2) {
         SC_GET(sc);
         float a, b;
-        cubeful_values(e->cubeful, sc, s, 1, owner, 0, &a);
-        if (cfg.batch1 && owner == PTD_THEIRS) b = a; else cubeful_values(e->cubeful, sc, s, 1, PTD_THEIRS, 0, &b);
+        cubeful_values(e, sc, s, 1, owner, 0, &a);
+        if (cfg.batch1 && owner == PTD_THEIRS) b = a; else cubeful_values(e, sc, s, 1, PTD_THEIRS, 0, &b);
         if (probs) onroll_probs(e, sc, s, 1, probs);
         SC_PUT(sc);
         *nd = owner == PTD_CENTRED ? jacoby_centred(a, jacoby) : a;
@@ -1008,7 +1084,7 @@ static void views_task(pool *p, scratch *sc, int t) {
             x[196 + view] = 1.0f;
             x[199] = 0.0f;
         }
-    forward(p->e->cubeful, sc, sc->feats, 3 * m, v);
+    forward_e(p->e, p->e->cubeful, sc, sc->feats, 3 * m, v);
     for (int k = 0; k < m; k++)
         for (int view = 0; view < 3; view++) p->out[3 * (k0 + k) + view] = v[view * m + k];
 }

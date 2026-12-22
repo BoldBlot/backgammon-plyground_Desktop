@@ -29,7 +29,25 @@ class PlyGroundApp {
 
     val engine: EngineService by lazy { EngineService() }
     val database: AppDatabase by lazy { AppDatabase.create(DataDirs.file("plyground.db").path) }
-    val repository: Repository by lazy { Repository(database) }
+    val repository: Repository by lazy { Repository(database).also { r -> r.hidden = { deletions.hidden } } }
+    /** Decisions picked in reviews for a deeper analysis, done in the background. */
+    val queue: com.boldblot.backgammonplyground.data.DecisionQueue by lazy {
+        com.boldblot.backgammonplyground.data.DecisionQueue(appScope) { q ->
+            val match = repository.match(q.game.matchId)
+            val old = repository.savedGame(q.game.matchId, q.game.number)?.second?.decisions?.getOrNull(q.index)
+            if (match == null || old == null) return@DecisionQueue null
+            val search: com.boldblot.backgammonplyground.engine.SearchEngine.() -> com.boldblot.backgammonplyground.core.DecisionRecord = {
+                com.boldblot.backgammonplyground.core.Reanalysis(this, q.checker.code, q.cube.code).decision(old, match.length, match.jacoby)
+            }
+            val label = com.boldblot.backgammonplyground.engine.EngineLabel("Analysis queue: game ${q.game.number}, decision ${q.index + 1}", owned = true)
+            val new = kotlinx.coroutines.withContext(label) { if (engine.twoSlots) engine.runBackground(search) else engine.run(q.engine, null, search) }
+            new.takeIf { repository.saveDecision(q.game, q.index, old, new) }
+        }
+    }
+    /** Matches deleted in the library, which can be undone for a few seconds. */
+    val deletions: com.boldblot.backgammonplyground.data.MatchDeletions by lazy {
+        com.boldblot.backgammonplyground.data.MatchDeletions(appScope) { id, errors -> com.boldblot.backgammonplyground.ui.review.deleteMatchEverywhere(this, id, errors) }
+    }
     val positions: PositionsRepository by lazy { PositionsRepository(database, appScope) }
     val sets: com.boldblot.backgammonplyground.data.PositionSetsRepository by lazy { com.boldblot.backgammonplyground.data.PositionSetsRepository(database) }
     /** The background analysis of sets' positions. */
@@ -53,8 +71,12 @@ class PlyGroundApp {
     var deepDive: com.boldblot.backgammonplyground.ui.deepdive.DeepDiveRequest? = null
     /** The requests opened since the app started, by [com.boldblot.backgammonplyground.ui.deepdive.DeepDiveRequest.id]: one per window. */
     val deepDives = mutableMapOf<Long, com.boldblot.backgammonplyground.ui.deepdive.DeepDiveRequest>()
+    /** The practice games started since the app opened, by number: one per tab. */
+    val practices = mutableMapOf<Long, com.boldblot.backgammonplyground.core.PracticeStart>()
     /** Routes the menu bar, the toolbar and the separate windows show on the main board (collected in AppNav). */
     val navRequests = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    /** Matches deleted now, by id: their tabs close. */
+    val deletedMatches = MutableSharedFlow<Long>(extraBufferCapacity = 64)
     /** XGID text from the Edit menu's Paste, for the Analyze Position screen. */
     val pasteXgid = MutableSharedFlow<String>(extraBufferCapacity = 1)
 
@@ -162,6 +184,7 @@ class PlyGroundApp {
                 engine.backgroundLow = it.backgroundPriority == BackgroundPriority.LOW
                 engine.net = it.puretdNet
                 engine.fastTRoller = it.fastTRoller
+                if (engine.smallNet != it.smallNet) engine.smallNet = it.smallNet
                 engine.gpuWanted = if (it.gpuGames) it.gpuSetting() else null
                 // Logged when it changes: GPU games switched on but not run, and why.
                 val off = it.gpuOffReason()
@@ -203,6 +226,8 @@ class PlyGroundApp {
     /** Called when the window closes: stops new work and lets the database finish what it is writing. */
     fun shutdown() {
         AppLog.i("Closing")
+        // What was deleted a moment ago is deleted for good.
+        runCatching { kotlinx.coroutines.runBlocking { deletions.finishAll() } }.onFailure { AppLog.error("Deleting the last matches failed", it) }
         appScope.cancel()
         runCatching { database.close() }
         SingleInstance.release()

@@ -17,12 +17,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.FilterChip
+import com.boldblot.backgammonplyground.ui.controls.AlertDialog
+import com.boldblot.backgammonplyground.ui.controls.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import com.boldblot.backgammonplyground.ui.controls.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.boldblot.backgammonplyground.ui.controls.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -59,6 +59,8 @@ private fun GridFill.note(): String = when (this) {
 @Composable
 fun DiveColourSettings(s: Settings, update: (f: (Settings) -> Settings) -> Unit) {
     val colours = DiveColours.of(s.deepDivePalette, s.deepDiveCustomColours)
+    var editing by remember { mutableStateOf<Int?>(null) }
+    com.boldblot.backgammonplyground.ui.home.Anchor(com.boldblot.backgammonplyground.ui.home.Prefs.deepDiveGridFill) {
     Text("Grid fill (Colour)", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 8.dp))
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         for (f in GridFill.entries) FilterChip(
@@ -68,13 +70,15 @@ fun DiveColourSettings(s: Settings, update: (f: (Settings) -> Settings) -> Unit)
             label = { Text(f.label) },
         )
     }
-    Text(s.deepDiveGridFill.note(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    if (s.deepDiveGridFill != GridFill.SOLID) Text(
-        "On cube grids the verdict fills the square and the nearest other action (the one that would win if the closest " +
-            "decision turned over) gets a part as big as it is close.",
-        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    com.boldblot.backgammonplyground.ui.home.HelpText(
+        s.deepDiveGridFill.note().substringBefore(';').substringBefore(". ").removeSuffix(".") + ".",
+        s.deepDiveGridFill.note() + if (s.deepDiveGridFill == GridFill.SOLID) "" else
+            "\n\nOn cube grids the verdict fills the square and the nearest other action (the one that would win if the closest " +
+                "decision turned over) gets a part as big as it is close.",
     )
+    }
 
+    com.boldblot.backgammonplyground.ui.home.Anchor(com.boldblot.backgammonplyground.ui.home.Prefs.deepDivePalette) {
     Text("Colours", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 8.dp))
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         for (p in DivePalette.entries) FilterChip(
@@ -88,7 +92,6 @@ fun DiveColourSettings(s: Settings, update: (f: (Settings) -> Settings) -> Unit)
         )
     }
     Text(s.deepDivePalette.note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    var editing by remember { mutableStateOf<Int?>(null) }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
         colours.all.forEachIndexed { k, c ->
             val custom = s.deepDivePalette == DivePalette.CUSTOM
@@ -99,12 +102,13 @@ fun DiveColourSettings(s: Settings, update: (f: (Settings) -> Settings) -> Unit)
         }
     }
     if (s.deepDivePalette == DivePalette.CUSTOM) Text("Click a colour to change it.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    Text(
+    com.boldblot.backgammonplyground.ui.home.HelpText(
+        "Play 1 to 4 are the followed plays and the cube actions.",
         "Play 1 to 4 are the followed plays and the cube actions (no double, take, pass, beaver); Too good is the cube grid's " +
             "\"too good to double\"; Double is the cube's Double, as against No double. The red-green and blue-yellow sets are " +
             "suggestions picked to differ in lightness as well as hue; if they do not suit you, use Custom.",
-        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
+    }
     editing?.let { k ->
         ColourDialog(SlotNames[k], colours.all[k], onDismiss = { editing = null }) { picked ->
             editing = null

@@ -18,6 +18,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.createGraph
 import androidx.navigation.navArgument
 import androidx.savedstate.read
 import com.boldblot.backgammonplyground.ui.game.GameScreen
@@ -35,7 +36,14 @@ import com.boldblot.backgammonplyground.ui.review.ReviewViewModel
 import com.boldblot.backgammonplyground.ui.shell.AppMenuBar
 import com.boldblot.backgammonplyground.ui.shell.Cmd
 import com.boldblot.backgammonplyground.ui.shell.RegisterCommand
-import com.boldblot.backgammonplyground.ui.shell.backLabel
+import com.boldblot.backgammonplyground.ui.shell.LocalPath
+import com.boldblot.backgammonplyground.ui.shell.LocalTab
+import com.boldblot.backgammonplyground.ui.shell.PathStep
+import com.boldblot.backgammonplyground.ui.shell.ROOT_ROUTE
+import com.boldblot.backgammonplyground.ui.shell.TabKind
+import com.boldblot.backgammonplyground.ui.shell.WorkTab
+import com.boldblot.backgammonplyground.ui.shell.homeOf
+import com.boldblot.backgammonplyground.ui.shell.routeName
 import com.boldblot.backgammonplyground.ui.shell.CommandBoard
 import com.boldblot.backgammonplyground.ui.shell.LocalCommands
 import com.boldblot.backgammonplyground.ui.shell.LocalShell
@@ -56,6 +64,8 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -90,7 +100,7 @@ fun main(args: Array<String>) {
     val newInstall = !DataDirs.file("settings.preferences_pb").exists()
     // The menu bar is Swing's: the same smallest text size as the rest.
     for (key in listOf("MenuBar.font", "Menu.font", "MenuItem.font", "CheckBoxMenuItem.font", "MenuItem.acceleratorFont", "CheckBoxMenuItem.acceleratorFont", "Menu.acceleratorFont", "RadioButtonMenuItem.font", "RadioButtonMenuItem.acceleratorFont")) {
-        javax.swing.UIManager.getFont(key)?.let { javax.swing.UIManager.put(key, it.deriveFont(14f)) }
+        javax.swing.UIManager.getFont(key)?.let { javax.swing.UIManager.put(key, it.deriveFont(java.awt.Font.PLAIN, 14f)) }
     }
     // The menus in the app's colours, unavailable items plainly grey; again whenever the theme changes (below).
     MenuColours.apply(dark = false)
@@ -106,6 +116,7 @@ fun main(args: Array<String>) {
         )
         androidx.compose.runtime.SideEffect { WindowActivity.minimized = state.isMinimized }
         val owner = androidx.compose.runtime.remember { object : ViewModelStoreOwner { override val viewModelStore = ViewModelStore() } }
+        val shell = androidx.compose.runtime.remember { ShellState(app) }
         // The size the window settles at after opening differs a few pixels from the saved one (the menu bar and the
         // frame take some), so saving it back every time would shrink the window each run: keep the saved size
         // unless the user resized the window since it settled.
@@ -120,6 +131,7 @@ fun main(args: Array<String>) {
                     state.placement == WindowPlacement.Maximized,
                 ))
             }
+            shell.tabs.clear()
             owner.viewModelStore.clear()
             app.shutdown()
             exitApplication()
@@ -127,7 +139,6 @@ fun main(args: Array<String>) {
         fun toggleFullScreen() {
             state.placement = if (state.placement == WindowPlacement.Fullscreen) WindowPlacement.Floating else WindowPlacement.Fullscreen
         }
-        val shell = androidx.compose.runtime.remember { ShellState(app) }
         val commands = androidx.compose.runtime.remember { CommandBoard() }
         val status = androidx.compose.runtime.remember { StatusBoard() }
         // Errors in Eq or mEq everywhere (Preferences → Display).
@@ -138,6 +149,7 @@ fun main(args: Array<String>) {
         val playerName by androidx.compose.runtime.remember { app.settings.settings.map { com.boldblot.backgammonplyground.ui.board.shownPlayerName(it.playerName) } }.collectAsState(initial = com.boldblot.backgammonplyground.data.Settings().playerName)
         val cubeSpread by androidx.compose.runtime.remember { app.settings.settings.map { it.showCubeSpread } }.collectAsState(initial = false)
         val slowModes by androidx.compose.runtime.remember { app.settings.settings.map { it.slowModes } }.collectAsState(initial = false)
+        val controlSize by androidx.compose.runtime.remember { app.settings.settings.map { it.controlSize } }.collectAsState(initial = com.boldblot.backgammonplyground.data.ControlSize.COMPACT)
         val shareDark by androidx.compose.runtime.remember { app.settings.settings.map { it.shareDark } }.collectAsState(initial = false)
         com.boldblot.backgammonplyground.ui.review.PositionShare.darkPictures = shareDark
         val shareChances by androidx.compose.runtime.remember { app.settings.settings.map { it.shareChances } }.collectAsState(initial = true)
@@ -157,6 +169,7 @@ fun main(args: Array<String>) {
                 com.boldblot.backgammonplyground.ui.components.LocalCubeSpread provides cubeSpread,
                 com.boldblot.backgammonplyground.ui.components.LocalCheckerStyle provides checkerStyle,
                 com.boldblot.backgammonplyground.ui.components.LocalSlowModes provides slowModes,
+                com.boldblot.backgammonplyground.ui.controls.LocalControls provides com.boldblot.backgammonplyground.ui.controls.ControlMetrics.of(controlSize),
                 com.boldblot.backgammonplyground.ui.components.LocalShareDark provides shareDark,
                 com.boldblot.backgammonplyground.ui.components.LocalShareChances provides shareChances,
                 // A mouse needs no touch-sized targets.
@@ -167,7 +180,8 @@ fun main(args: Array<String>) {
                     onCloseRequest = ::quit, state = state, title = "Backgammon PlyGround ${BuildConfig.VERSION_NAME}",
                     icon = painterResource(Res.drawable.plyground_logo),
                     onPreviewKeyEvent = { e ->
-                        e.type == KeyEventType.KeyDown && !e.isAltPressed && !e.isMetaPressed && KeyActions.handle(e)
+                        if (e.type == KeyEventType.KeyDown && !KeyActions.onHold && tabKey(e, shell, commands)) true
+                        else e.type == KeyEventType.KeyDown && !e.isAltPressed && !e.isMetaPressed && KeyActions.handle(e)
                     },
                 ) {
                     window.minimumSize = java.awt.Dimension(WindowPrefs.MIN_WIDTH, WindowPrefs.MIN_HEIGHT)
@@ -184,20 +198,7 @@ fun main(args: Array<String>) {
                         window.addFocusListener(passOn)
                         onDispose { window.removeFocusListener(passOn) }
                     }
-                    // Files from the command line, from another copy, or dropped on the window.
-                    androidx.compose.runtime.DisposableEffect(Unit) {
-                        val target = java.awt.dnd.DropTarget(window, java.awt.dnd.DnDConstants.ACTION_COPY, object : java.awt.dnd.DropTargetAdapter() {
-                            override fun drop(e: java.awt.dnd.DropTargetDropEvent) {
-                                e.acceptDrop(java.awt.dnd.DnDConstants.ACTION_COPY)
-                                @Suppress("UNCHECKED_CAST")
-                                val files = runCatching { e.transferable.getTransferData(java.awt.datatransfer.DataFlavor.javaFileListFlavor) as List<java.io.File> }.getOrNull()
-                                files?.forEach { pending.add(it.path) }
-                                e.dropComplete(files != null)
-                                raise.incrementAndGet()
-                            }
-                        })
-                        onDispose { target.removeNotify() }
-                    }
+                    // Files from the command line or from another copy; dropped ones come in through [FileDrop].
                     val wakeups by androidx.compose.runtime.remember { kotlinx.coroutines.flow.flow { while (true) { emit(raise.get()); kotlinx.coroutines.delay(300) } } }.collectAsState(initial = 0)
                     LaunchedEffect(wakeups) {
                         val args = generateSequence { pending.poll() }.toList()
@@ -208,18 +209,21 @@ fun main(args: Array<String>) {
                         if (wakeups > 0) { window.toFront(); window.requestFocus() }
                     }
                     AppMenuBar(shell, gameVm, onFullScreen = ::toggleFullScreen, onQuit = ::quit)
-                    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                        MainFrame(shell, gameVm) { AppNav(app, shell, gameVm, newInstall) }
+                    CompositionLocalProvider(com.boldblot.backgammonplyground.ui.controls.LocalMainWindow provides true) { Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                        MainFrame(shell, gameVm) { MainViews(app, shell, gameVm, newInstall) }
+                        if (shell.searchOpen) com.boldblot.backgammonplyground.ui.shell.CommandSearch(shell, gameVm, onFullScreen = ::toggleFullScreen, onQuit = ::quit)
+                        if (shell.shortcutsOpen) com.boldblot.backgammonplyground.ui.shell.ShortcutsDialog(shell, gameVm, onFullScreen = ::toggleFullScreen, onQuit = ::quit)
+                        com.boldblot.backgammonplyground.FileDrop(window, shell)
                         crashed?.let { e ->
-                            androidx.compose.material3.AlertDialog(
+                            com.boldblot.backgammonplyground.ui.controls.AlertDialog(
                                 onDismissRequest = { crash.value = null },
                                 title = { Text("Something went wrong") },
                                 text = { Text("${e.javaClass.simpleName}: ${e.message ?: "no message"}\n\nIt was written to the log. The app may still work; if it doesn't, restart it. Send the log to help fix it.") },
-                                confirmButton = { androidx.compose.material3.TextButton(onClick = { crash.value = null; AppLog.sendReport().let { showMessage("Log saved to ${it.path}") } }) { Text("Send error report") } },
-                                dismissButton = { androidx.compose.material3.TextButton(onClick = { crash.value = null }) { Text("Dismiss") } },
+                                confirmButton = { com.boldblot.backgammonplyground.ui.controls.TextButton(onClick = { crash.value = null; AppLog.sendReport().let { showMessage("Log saved to ${it.path}") } }) { Text("Send error report") } },
+                                dismissButton = { com.boldblot.backgammonplyground.ui.controls.TextButton(onClick = { crash.value = null }) { Text("Dismiss") } },
                             )
                         }
-                    }
+                    } }
                 }
                 ShellWindows(shell, gameVm)
             }
@@ -227,41 +231,42 @@ fun main(args: Array<String>) {
     }
 }
 
-/** What shows on the main board. Every route here is one view of the same window: board and side panel. */
+/**
+ * The keys that work everywhere in the main window: Ctrl+Tab and Ctrl+Shift+Tab step through the tabs, Ctrl+W closes the one on
+ * show, Alt+Left goes back; Ctrl+K searches the commands, Ctrl+/ lists the shortcuts.
+ */
+private fun tabKey(e: androidx.compose.ui.input.key.KeyEvent, shell: ShellState, commands: CommandBoard): Boolean = when {
+    e.isCtrlPressed && e.key == Key.Tab -> { shell.tabs.step(if (e.isShiftPressed) -1 else 1); true }
+    e.isCtrlPressed && e.key == Key.W -> { shell.tabs.close(shell.tabs.current); true }
+    e.isCtrlPressed && e.key == Key.K -> { shell.searchOpen = true; true }
+    e.isCtrlPressed && (e.key == Key.Slash || e.key == Key.NumPadDivide) -> { shell.shortcutsOpen = true; true }
+    e.isAltPressed && e.key == Key.DirectionLeft -> { commands.run(Cmd.CLOSE_VIEW); true }
+    else -> false
+}
+
+/** The main window's content: the tabs, and the view of the one on show. */
 @androidx.compose.runtime.Composable
-fun AppNav(app: PlyGroundApp, shell: ShellState, gameVm: GameViewModel, newInstall: Boolean) {
+fun MainViews(app: PlyGroundApp, shell: ShellState, gameVm: GameViewModel, newInstall: Boolean) {
+    val tabs = shell.tabs
     val positionVm: PositionViewModel = viewModel { PositionViewModel(app) }
-    val nav = rememberNavController()
-    // Requests from the menu bar, the toolbar and the separate windows.
-    LaunchedEffect(Unit) {
-        app.navRequests.collect { route ->
-            when (route) {
-                START_ROUTE -> nav.popBackStack(START_ROUTE, inclusive = false)
-                "game" -> nav.navigate("game") { popUpTo(START_ROUTE); launchSingleTop = true }
-                else -> nav.navigate(route) {
-                    // One transcription at a time: the one before is left, and its video closed.
-                    if (route.startsWith("transcribe")) popUpTo(START_ROUTE)
-                    launchSingleTop = true
-                }
-            }
-        }
-    }
+    // Requests from the menu bar, the toolbar, the lists and the views.
+    LaunchedEffect(Unit) { app.navRequests.collect { tabs.open(it) } }
+    // A deleted match has nothing left to show.
+    LaunchedEffect(Unit) { app.deletedMatches.collect { tabs.close("match-$it") } }
     LaunchedEffect(Unit) {
         app.pasteXgid.collect { text ->
             val problem = positionVm.import(text)
-            if (problem != null) showMessage(problem)
-            else if (nav.currentDestination?.route != "position") nav.navigate("position")
+            if (problem != null) showMessage(problem) else tabs.open("position")
         }
     }
-    // A deep dive asked for (Analyze Position, a review, My positions, the quiz) opens on the main board.
+    // A deep dive asked for (Analyze Position, a review, My positions, the quiz) opens in a tab of its own.
     val pendingDeepDive by app.pendingDeepDive.collectAsState()
     LaunchedEffect(pendingDeepDive) {
         val req = pendingDeepDive ?: return@LaunchedEffect
         app.pendingDeepDive.value = null
-        app.deepDive = req
         app.deepDives[req.id] = req
         shell.bringMainForward()
-        nav.navigate("deepdive")
+        tabs.open("deepdive/${req.id}")
     }
     // A set sent in (a text file or the paste dialog) opens the Match Library's Sets.
     val pendingSet by app.pendingSet.collectAsState()
@@ -272,10 +277,8 @@ fun AppNav(app: PlyGroundApp, shell: ShellState, gameVm: GameViewModel, newInsta
         val text = pendingAnalyze ?: return@LaunchedEffect
         app.pendingAnalyze.value = null
         positionVm.openSent(text, played = app.pendingAnalyzePlayed.also { app.pendingAnalyzePlayed = null })
-        if (nav.currentDestination?.route != "position") nav.navigate("position")
+        tabs.open("position")
     }
-    val gameState by gameVm.state.collectAsState()
-    val hasMatch = gameState.match != null && gameState.match?.isOver == false
     // A positions file to import opens My positions, a match file the Match Library: each shows the import dialog.
     val pendingImport by app.pendingImport.collectAsState()
     LaunchedEffect(pendingImport != null) { if (pendingImport != null) shell.positionsOpen = true }
@@ -287,13 +290,58 @@ fun AppNav(app: PlyGroundApp, shell: ShellState, gameVm: GameViewModel, newInsta
         if (app.settings.settings.first().welcomeSeen.isEmpty()) shell.welcome = newInstall
     }
 
+    shell.practiceFrom?.let { xgid -> com.boldblot.backgammonplyground.ui.shell.PracticeDialog(app, shell, xgid) { shell.practiceFrom = null } }
+
+    // Only the tab on show is composed, so its commands and keys are the only ones; what the others showed is kept here.
+    // The key is outermost, so that a tab opened between two others doesn't give them new histories.
+    for (t in tabs.list) androidx.compose.runtime.key(t.key) { if (!t.kind.isList) t.nav = rememberNavController() }
+    val states = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+    androidx.compose.foundation.layout.Column(Modifier.fillMaxSize()) {
+        if (!shell.boardAlone) com.boldblot.backgammonplyground.ui.shell.TabStrip(shell)
+        val tab = tabs.selected
+        androidx.compose.runtime.key(tab.key) {
+            Box(Modifier.weight(1f)) {
+                states.SaveableStateProvider(tab.key) {
+                    CompositionLocalProvider(
+                        LocalViewModelStoreOwner provides (if (tab.kind == TabKind.PLAY) LocalViewModelStoreOwner.current!! else tab.owner), LocalTab provides tab,
+                    ) {
+                        if (tab.kind.isList) {
+                            androidx.compose.runtime.SideEffect { shell.route = tab.key }
+                            com.boldblot.backgammonplyground.ui.shell.ListView(tab.kind, app, shell, gameVm)
+                        } else BoardTab(tab, app, shell, gameVm, positionVm)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** A tab of the board's views. Every route here is one view: the board and its side panel. */
+@androidx.compose.runtime.Composable
+private fun BoardTab(tab: WorkTab, app: PlyGroundApp, shell: ShellState, gameVm: GameViewModel, positionVm: PositionViewModel) {
+    val nav = tab.nav ?: return
+    val entry by nav.currentBackStackEntryAsState()
+    val route = entry?.destination?.route
+    val previous = nav.previousBackStackEntry?.destination?.route?.takeIf { it != ROOT_ROUTE }
+    // Where the view comes from: the one before it in this tab, else the list or the tab it was opened from.
+    val home = homeOf(tab.kind)
+    val from = tab.parent?.let { shell.tabs[it] }?.takeIf { it.kind != TabKind.PLAY || tab.kind == TabKind.DEEP_DIVE }
+    val steps = when {
+        tab.kind == TabKind.PLAY -> emptyList()
+        previous != null -> listOf(PathStep(routeName(previous)) { nav.popBackStack() }, PathStep(tab.title, null))
+        home != null -> listOf(PathStep(home.title) { if (home == TabKind.LIBRARY) shell.libraryOpen = true else shell.positionsOpen = true }, PathStep(tab.title, null))
+        from != null -> listOf(PathStep(from.title) { shell.tabs.select(from.key) }, PathStep(tab.title, null))
+        else -> emptyList()
+    }
+    CompositionLocalProvider(LocalPath provides steps) {
     val none = androidx.compose.animation.EnterTransition.None
     val noExit = androidx.compose.animation.ExitTransition.None
-    NavHost(
-        nav, startDestination = START_ROUTE,
-        enterTransition = { none }, exitTransition = { noExit }, popEnterTransition = { none }, popExitTransition = { noExit },
-    ) {
+    // One graph for the tab's life: a new one would start its history again each time the tab comes back on show.
+    val graph = tab.graph ?: nav.createGraph(startDestination = if (tab.kind == TabKind.PLAY) START_ROUTE else ROOT_ROUTE) {
+        composable(ROOT_ROUTE) {}
         composable(START_ROUTE) {
+            val gameState by gameVm.state.collectAsState()
+            val hasMatch = gameState.match != null && gameState.match?.isOver == false
             StartScreen(app, gameVm, hasMatch, onContinue = { nav.navigate("game") { popUpTo(START_ROUTE); launchSingleTop = true } }) { rules, level, mistakes, engine ->
                 gameVm.newMatch(rules, level, mistakes, engine)
                 nav.navigate("game") { popUpTo(START_ROUTE); launchSingleTop = true }
@@ -302,19 +350,20 @@ fun AppNav(app: PlyGroundApp, shell: ShellState, gameVm: GameViewModel, newInsta
         composable("game") {
             GameScreen(
                 gameVm, onBack = { nav.popBackStack(START_ROUTE, inclusive = false) },
-                onReview = { id -> nav.navigate("review/$id?marks=true") },
-                onReviewMistakes = { id, game -> nav.navigate("review/$id?game=$game&mistakes=true&marks=true") },
-                onReviewMarked = { id, game -> nav.navigate("review/$id?game=$game&marks=true&markedOnly=true") },
+                onReview = { id -> shell.open("review/$id?marks=true") },
+                onReviewMistakes = { id, game -> shell.open("review/$id?game=$game&mistakes=true&marks=true") },
+                onReviewMarked = { id, game -> shell.open("review/$id?game=$game&marks=true&markedOnly=true") },
             )
         }
         composable(
-            "review/{id}?game={game}&mistakes={mistakes}&marks={marks}&markedOnly={markedOnly}",
+            "review/{id}?game={game}&mistakes={mistakes}&marks={marks}&markedOnly={markedOnly}&decision={decision}",
             arguments = listOf(
                 navArgument("id") { type = NavType.LongType },
                 navArgument("game") { type = NavType.IntType; defaultValue = 0 },
                 navArgument("mistakes") { type = NavType.BoolType; defaultValue = false },
                 navArgument("marks") { type = NavType.BoolType; defaultValue = false },
                 navArgument("markedOnly") { type = NavType.BoolType; defaultValue = false },
+                navArgument("decision") { type = NavType.IntType; defaultValue = -1 },
             ),
         ) { entry ->
             val id = entry.arguments?.read { getLong("id") } ?: 0L
@@ -322,7 +371,10 @@ fun AppNav(app: PlyGroundApp, shell: ShellState, gameVm: GameViewModel, newInsta
             val mistakes = entry.arguments?.read { getBoolean("mistakes") } ?: false
             val marks = entry.arguments?.read { getBoolean("marks") } ?: false
             val markedOnly = entry.arguments?.read { getBoolean("markedOnly") } ?: false
-            val vm: ReviewViewModel = viewModel(key = "review-$id-$game-$mistakes-$marks-$markedOnly") { ReviewViewModel(app, id, game, mistakes, marks, markedOnly) }
+            val decision = entry.arguments?.read { getInt("decision") }?.takeIf { it >= 0 }
+            val vm: ReviewViewModel = viewModel(key = "review-$id-$game-$mistakes-$marks-$markedOnly-$decision") { ReviewViewModel(app, id, game, mistakes, marks, markedOnly, decision) }
+            val reviewed by vm.state.collectAsState()
+            LaunchedEffect(reviewed.match) { reviewed.match?.let { tab.title = com.boldblot.backgammonplyground.ui.shell.matchTitle(it); shell.matchOpened(it.id) } }
             ReviewScreen(vm, onBack = { nav.popBackStack() })
         }
         composable(
@@ -400,10 +452,23 @@ fun AppNav(app: PlyGroundApp, shell: ShellState, gameVm: GameViewModel, newInsta
             val vm: QuizViewModel = viewModel(key = "gamequiz-$key") { QuizViewModel(app, QuizSpec(), com.boldblot.backgammonplyground.ui.positions.GameQuizSpec.decode(key)) }
             QuizScreen(vm, onBack = { nav.popBackStack() })
         }
-        // A deep dive; each screen keeps its own request (Analyze Position, opened from one, can start another).
-        composable("deepdive") {
-            val id = androidx.compose.runtime.saveable.rememberSaveable { app.deepDive?.id ?: 0L }
-            val req = app.deepDives[id]
+        composable("practice/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+            val id = entry.arguments?.read { getLong("id") } ?: 0L
+            val start = app.practices[id]
+            if (start == null) {
+                LaunchedEffect(Unit) { nav.popBackStack() }
+            } else {
+                val vm: GameViewModel = viewModel(key = "practice-$id") { GameViewModel(app, start) }
+                GameScreen(
+                    vm, onBack = { nav.popBackStack() },
+                    onReview = { m -> shell.open("review/$m?marks=true") },
+                    onReviewMistakes = { m, game -> shell.open("review/$m?game=$game&mistakes=true&marks=true") },
+                    onReviewMarked = { m, game -> shell.open("review/$m?game=$game&marks=true&markedOnly=true") },
+                )
+            }
+        }
+        composable("deepdive/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+            val req = app.deepDives[entry.arguments?.read { getLong("id") } ?: 0L]
             if (req == null) {
                 LaunchedEffect(Unit) { nav.popBackStack() }
             } else {
@@ -420,17 +485,28 @@ fun AppNav(app: PlyGroundApp, shell: ShellState, gameVm: GameViewModel, newInsta
             val vm: QuizViewModel = viewModel(key = "quiz-$key") { QuizViewModel(app, QuizSpec.decode(key)) }
             QuizScreen(vm, onBack = { nav.popBackStack() }, onOpen = { p -> nav.navigate("positions/item/$p") })
         }
+    }.also { tab.graph = it }
+    NavHost(nav, graph, enterTransition = { none }, exitTransition = { noExit }, popEnterTransition = { none }, popExitTransition = { noExit })
     }
-    // Esc in a game or a match review stays there: it cancels what is pending, and the match isn't left by accident.
-    val entry by nav.currentBackStackEntryAsState()
-    com.boldblot.backgammonplyground.BackHandler(enabled = entry?.destination?.route.let { it == "game" || it?.startsWith("review/") == true }) {}
-    // Every view opened over another one has a button back to it, in the side panel and on the toolbar.
-    val route = entry?.destination?.route
-    val shellState = LocalShell.current
-    androidx.compose.runtime.SideEffect { shellState.route = route }
-    if (route != null && route != START_ROUTE && route != "game") {
-        RegisterCommand(Cmd.CLOSE_VIEW, label = backLabel(nav.previousBackStackEntry?.destination?.route)) { nav.popBackStack() }
+    LaunchedEffect(tab.requests.size) {
+        while (tab.requests.isNotEmpty()) {
+            when (val to = tab.requests.removeAt(0)) {
+                START_ROUTE -> nav.popBackStack(START_ROUTE, inclusive = false)
+                "game" -> nav.navigate("game") { popUpTo(START_ROUTE); launchSingleTop = true }
+                // A quiz started over another one goes back to it; elsewhere the new view takes the old one's place.
+                else -> nav.navigate(to) { if (tab.kind == TabKind.QUIZ) launchSingleTop = true else popUpTo(ROOT_ROUTE) }
+            }
+        }
     }
+    // Back past the tab's first view: it closes.
+    LaunchedEffect(route) {
+        if (route != null && route != ROOT_ROUTE) tab.entered = true
+        else if (route == ROOT_ROUTE && tab.entered && tab.requests.isEmpty()) shell.tabs.close(tab.key)
+    }
+    // Esc cancels what is pending; it never closes a tab, nor leaves a game or a match review by accident.
+    BackHandler(enabled = previous == null || route == "game" || route?.startsWith("review/") == true) {}
+    androidx.compose.runtime.SideEffect { shell.route = route }
+    steps.lastOrNull { it.go != null }?.let { back -> RegisterCommand(Cmd.CLOSE_VIEW, label = "Back to ${back.label}") { back.go?.invoke() } }
 }
 
 /** The component inside a Compose window that draws it, and is where key presses arrive from. */

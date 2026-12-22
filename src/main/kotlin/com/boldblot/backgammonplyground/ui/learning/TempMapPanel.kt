@@ -1,5 +1,7 @@
 package com.boldblot.backgammonplyground.ui.learning
 
+import androidx.compose.ui.input.pointer.onPointerEvent
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import com.boldblot.backgammonplyground.BackHandler
@@ -26,18 +28,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
+import com.boldblot.backgammonplyground.ui.controls.Button
+import com.boldblot.backgammonplyground.ui.controls.DropdownMenu
+import com.boldblot.backgammonplyground.ui.controls.DropdownMenuItem
+import com.boldblot.backgammonplyground.ui.controls.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.boldblot.backgammonplyground.ui.controls.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import com.boldblot.backgammonplyground.ui.controls.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.boldblot.backgammonplyground.ui.controls.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -90,16 +92,16 @@ private fun TempMapState.playText(d: Dice): String {
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun TempMapPanel(state: TempMapState, settings: Settings, modifier: Modifier = Modifier) {
+fun TempMapPanel(state: TempMapState, settings: Settings, modifier: Modifier = Modifier, onClose: () -> Unit = state::close) {
     val request = state.request ?: return
     val scene = state.scene ?: return
-    BackHandler { state.close() }
+    BackHandler { onClose() }
     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
         Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = 4.dp, vertical = 2.dp)) {
             val title = if (state.hits) "Rolls that hit" else if (state.practice) "Practice" else "Temperature map"
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                IconButton(onClick = state::close, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.Close, "Close") }
+                IconButton(onClick = onClose, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.Close, "Close") }
             }
             Text(scene.title, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
             // Wraps in a narrow side column.
@@ -156,6 +158,11 @@ private fun Tabs(state: TempMapState) {
     }
 }
 
+/** While the mouse is on it, the board shows [d]'s play. */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+private fun Modifier.shows(state: TempMapState, d: Dice): Modifier =
+    onPointerEvent(PointerEventType.Enter) { state.hovered = d }.onPointerEvent(PointerEventType.Exit) { if (state.hovered == d) state.hovered = null }
+
 /** The size of the 6×6 grid in a panel [width] wide: whether the figures fit beside it, and its squares. */
 private class GridSize(val wide: Boolean, val cellW: Dp, val cellH: Dp)
 
@@ -190,11 +197,11 @@ private fun Label(text: String, modifier: Modifier) =
     Text(text, modifier, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
 
 @Composable
-private fun Square(fill: Color, description: String, border: Color?, onClick: () -> Unit, content: @Composable () -> Unit) {
+private fun Square(fill: Color, description: String, border: Color?, onClick: () -> Unit, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val shape = RoundedCornerShape(5.dp)
     Box(
         Modifier.size(100.dp).background(fill, shape).then(if (border != null) Modifier.border(2.5.dp, border, shape) else Modifier)
-            .clickable(onClick = onClick).semantics { contentDescription = description },
+            .then(modifier).clickable(onClick = onClick).semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
     ) { content() }
 }
@@ -227,6 +234,7 @@ private fun MapTab(state: TempMapState, settings: Settings) {
                     "$d ${p?.let { full(it.equity) }.orEmpty()}",
                     if (state.selected == d) Color(0xFF1A73E8) else null,
                     { state.tap(d) },
+                    Modifier.shows(state, d),
                 ) {
                     if (p != null && (settings.tempNumbers || rolled)) CellText(
                         if (settings.tempNumbers) short(p.equity) else d.toString(), size.cellW, bold = rolled, ink = palette.ink(scale.shade(p.equity - average)),
@@ -287,7 +295,7 @@ private fun SelectedLine(state: TempMapState) {
         Text("$d:  ${state.playText(d)}    ${full(p.equity)}", style = MaterialTheme.typography.titleSmall, color = Color(0xFF1A73E8), modifier = Modifier.padding(top = 6.dp))
     } else if (state.plays.isNotEmpty()) {
         Text(
-            "Tap a roll to see the play on the board. Colours are for the side rolling, against the average.",
+            "Click a roll to see the play on the board. Colours are for the side rolling, against the average.",
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp),
         )
     }
@@ -306,7 +314,7 @@ private fun ListTab(state: TempMapState, settings: Settings) {
         val rolled = state.scene?.rolled?.let { Rolls.of(it.d1, it.d2) } == d
         Row(
             Modifier.fillMaxWidth().background(if (state.selected == d) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent)
-                .clickable { state.tap(d) }.padding(vertical = 3.dp),
+                .shows(state, d).clickable { state.tap(d) }.padding(vertical = 3.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text("$d", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, textDecoration = if (rolled) TextDecoration.Underline else null, modifier = Modifier.width(28.dp))
@@ -417,7 +425,7 @@ private fun Practice(state: TempMapState, settings: Settings) {
         }
         val rest: @Composable () -> Unit = {
             if (score == null) {
-                Text("Tap once: good. Twice: bad. Three times: clear.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Click once: good. Twice: bad. Three times: clear.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 val good = state.marks.values.count { it }
                 Text("$good good · ${state.marks.size - good} bad", style = MaterialTheme.typography.labelLarge)
                 Button(onClick = { state.reveal(threshold, every) }, enabled = map != null, modifier = Modifier.height(40.dp)) { Text("Reveal", maxLines = 1) }
@@ -493,7 +501,7 @@ private fun Hits(state: TempMapState, settings: Settings) {
         }
         val rest: @Composable () -> Unit = {
             if (score == null) {
-                Text("Tap a roll to mark it, again to clear.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Click a roll to mark it, again to clear.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text("${HitRolls.throws(state.marks.keys)} of 36 marked", style = MaterialTheme.typography.labelLarge)
                 Button(onClick = state::revealHits, modifier = Modifier.height(40.dp)) { Text("Reveal", maxLines = 1) }
             } else {
@@ -521,7 +529,7 @@ private fun Hits(state: TempMapState, settings: Settings) {
             "$d:  ${MoveNotation.format(scene.board, scene.ctx.onRoll, play)}",
             style = MaterialTheme.typography.titleSmall, color = Color(0xFF1A73E8), modifier = Modifier.padding(top = 6.dp),
         ) else Text(
-            "Coloured: the roll hits. Tick: right mark. Cross: wrong mark. Thick border: missed. Tap a coloured square to see a hit.",
+            "Coloured: the roll hits. Tick: right mark. Cross: wrong mark. Thick border: missed. Click a coloured square to see a hit.",
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp),
         )
     }

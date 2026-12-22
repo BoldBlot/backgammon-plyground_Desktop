@@ -16,24 +16,29 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BarChart
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.Button
+import com.boldblot.backgammonplyground.ui.controls.Button
+import com.boldblot.backgammonplyground.ui.controls.OutlinedButton
+import com.boldblot.backgammonplyground.ui.controls.TextButton
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.FilterChip
+import com.boldblot.backgammonplyground.ui.controls.AssistChip
+import com.boldblot.backgammonplyground.ui.controls.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.boldblot.backgammonplyground.ui.controls.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
+import androidx.compose.material3.HorizontalDivider
+import com.boldblot.backgammonplyground.ui.controls.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -108,9 +113,14 @@ data class QuizSpec(
         /** Quick Quiz until one is saved: all positions, 10 of them, in random order. */
         val QUICK_DEFAULT = QuizSpec(limit = 10)
 
+        /** The numbers of questions the quiz menu, Settings → FSRS Quiz and the quick quiz popup offer (0 = all). */
+        val SIZES = listOf(10, 20, 30, 0)
+
+        fun sizeLabel(n: Int): String = if (n == 0) "All" else n.toString()
+
         /**
          * The quick quiz while Align Quick Quiz is on (0.11.7): the Due order over all positions, 20 at most, missed ones
-         * come back in the round, no clock, results recorded.
+         * come back in the round, no clock, results recorded. The setting's size replaces the 20 ([alignedSpec]).
          */
         val ALIGNED = QuizSpec(
             folders = emptyList(), filter = emptySet(), limit = 20, order = QuizOrder.DUE,
@@ -120,9 +130,12 @@ data class QuizSpec(
         /** Whether the quick quiz is [ALIGNED]: spaced repetition on and Align Quick Quiz on. */
         fun aligned(s: Settings): Boolean = s.srsEnabled && s.srsAlignQuick
 
-        /** [ALIGNED] while aligned, else the saved quick quiz ([Settings.quickQuiz], kept as it is), or [QUICK_DEFAULT]. */
+        /** [ALIGNED] with the size set in Settings → FSRS Quiz ([Settings.srsQuickLimit]). */
+        fun alignedSpec(s: Settings): QuizSpec = ALIGNED.copy(limit = s.srsQuickLimit)
+
+        /** [alignedSpec] while aligned, else the saved quick quiz ([Settings.quickQuiz], kept as it is), or [QUICK_DEFAULT]. */
         fun quick(s: Settings): QuizSpec =
-            if (aligned(s)) ALIGNED else s.quickQuiz.takeIf { it.isNotBlank() }?.let(::decode) ?: QUICK_DEFAULT
+            if (aligned(s)) alignedSpec(s) else s.quickQuiz.takeIf { it.isNotBlank() }?.let(::decode) ?: QUICK_DEFAULT
     }
 }
 
@@ -190,13 +203,14 @@ suspend fun quizPositions(app: PlyGroundApp, folders: List<Long>): List<SavedPos
     if (folders.isEmpty()) app.positions.positions(null) else app.positions.positionsIn(folders)
 
 /** The quiz menu: folders, a label filter, how many questions and in what order. */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun QuizMenuScreen(
     app: PlyGroundApp, preselected: List<Long>, preFilter: Set<String> = emptySet(),
     /** "From a match": the game quiz's menu. */
     onGameQuiz: () -> Unit = {},
     onStats: () -> Unit = {},
+    onCancel: () -> Unit = {},
     onStart: (QuizSpec) -> Unit,
 ) {
     val settings by app.settings.settings.collectAsState(initial = null)
@@ -231,146 +245,148 @@ fun QuizMenuScreen(
         if (s != null) matching = QuizSpec(folders.toList(), filter).pick(pool, s).size
         due = if (s != null && s.srsEnabled && order == QuizOrder.DUE) dueQueue(app, QuizSpec(folders.toList(), filter).pick(pool, s), s) else null
     }
-    Scaffold(
-        topBar = {
-            com.boldblot.backgammonplyground.ui.components.DesktopBar(
-                title = { Title("Quiz") },
-                actions = {
-                    IconButton(onClick = onStats) { Icon(Icons.Default.BarChart, "Quiz statistics") }
-                    Button(
-                        onClick = {
-                            s?.let {
-                                onStart(QuizSpec(folders.toList(), filter, limit, order, friend, if (timed) it.quizTimeSeconds else 0, !timed || it.quizTimedRecord, relearn && it.srsEnabled && !friend))
-                            }
-                        },
-                        enabled = s != null && (matching ?: 0) > 0 && (order != QuizOrder.DUE || !s.srsEnabled || (due?.ids?.size ?: 0) > 0), modifier = Modifier.padding(end = 8.dp),
-                    ) { Text("Start") }
-                },
-            )
-        },
-    ) { padding ->
-        val cats = categories
-        Column(Modifier.padding(padding).fillMaxSize().desktopVerticalScroll().padding(16.dp)) {
-            if (cats == null || s == null) {
-                CircularProgressIndicator()
-                return@Column
-            }
-            Text("Folders", style = MaterialTheme.typography.titleMedium)
-            FolderRow("All positions", total, folders.isEmpty()) { folders = emptySet() }
-            cats.filter { it.count > 0 }.forEach { c ->
-                FolderRow(c.name, c.count, c.id in folders) { folders = if (c.id in folders) folders - c.id else folders + c.id }
-            }
-            if (uncategorized > 0) {
-                FolderRow("No folder", uncategorized, UNCATEGORIZED in folders) {
-                    folders = if (UNCATEGORIZED in folders) folders - UNCATEGORIZED else folders + UNCATEGORIZED
+    val cats = categories
+    val canStart = s != null && (matching ?: 0) > 0 && (order != QuizOrder.DUE || !s.srsEnabled || (due?.ids?.size ?: 0) > 0)
+    fun start() {
+        s?.let {
+            onStart(QuizSpec(folders.toList(), filter, limit, order, friend, if (timed) it.quizTimeSeconds else 0, !timed || it.quizTimedRecord, relearn && it.srsEnabled && !friend))
+        }
+    }
+    Column(Modifier.fillMaxSize().enterPresses(canStart, ::start)) {
+        if (cats == null || s == null) {
+            CircularProgressIndicator(Modifier.padding(16.dp))
+            return@Column
+        }
+        Row(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+            Column(Modifier.weight(1f).desktopVerticalScroll().padding(vertical = 12.dp)) {
+                Text("Folders", style = MaterialTheme.typography.titleMedium)
+                FolderRow("All positions", total, folders.isEmpty()) { folders = emptySet() }
+                cats.filter { it.count > 0 }.forEach { c ->
+                    FolderRow(c.name, c.count, c.id in folders) { folders = if (c.id in folders) folders - c.id else folders + c.id }
                 }
-            }
-            Spacer(Modifier.height(12.dp))
-            Text("Labels", style = MaterialTheme.typography.titleMedium)
-            Text(
-                "Only the positions with these labels and quiz answers: within a group any of them, across groups all of them.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            LabelFilterButton(
-                s.labelKeys, filter, { filter = it }, Modifier.padding(top = 4.dp), quiz = true,
-                count = { f -> pool.count { passesFilter(it, f, s) } }, total = pool.size, ids = true,
-            )
-            if (s.visible(filter).isNotEmpty()) Text(Labels.folderName(s.visible(filter)), style = MaterialTheme.typography.bodySmall)
-            QuizFilter.text(filter).takeIf { it.isNotEmpty() }?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-            Spacer(Modifier.height(12.dp))
-            Text("Questions", style = MaterialTheme.typography.titleMedium)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(ChipGapH), verticalArrangement = Arrangement.spacedBy(ChipGapV)) {
-                listOf(10 to "10", 20 to "20", 30 to "30", 0 to "All").forEach { (n, label) ->
-                    FilterChip(selected = limit == n, onClick = { limit = n }, label = { Text(label) })
-                }
-            }
-            Text("Order", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(ChipGapH), verticalArrangement = Arrangement.spacedBy(ChipGapV)) {
-                QuizOrder.entries.filter { it != QuizOrder.DUE || s.srsEnabled }.forEach { o ->
-                    FilterChip(selected = order == o, onClick = { order = o }, label = { Text(o.label) })
-                }
-            }
-            if (order == QuizOrder.DUE && s.srsEnabled) {
-                Text(
-                    due?.let { q -> if (q.ids.isEmpty()) "Nothing is due" + (if (q.newAvailable > 0) " and today's new positions are done" else "") + "." else dueText(q) } ?: "…",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Row(Modifier.fillMaxWidth().clickable { friend = !friend }.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Quiz a friend", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        "Nothing is saved: no right or missed counts, last answers, trends or moves to Learned.",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(checked = friend, onCheckedChange = { friend = it })
-            }
-            if (s.srsEnabled && !friend) Row(Modifier.fillMaxWidth().clickable { relearn = !relearn }.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Bring missed positions back", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        "A missed position (or one you grade \"I guessed\") returns after 3 cards, up to 3 times, so the round asks more cards than the number above.",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(checked = relearn, onCheckedChange = { relearn = it })
-            }
-            Row(Modifier.fillMaxWidth().clickable { timed = !timed }.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Timed quiz", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        "A countdown on every position. Out of time, it counts as missed.",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(checked = timed, onCheckedChange = { timed = it })
-            }
-            if (timed) {
-                fun time(seconds: Int) = scope.launch { app.settings.update { it.copy(quizTimeSeconds = seconds.coerceIn(TIME_MIN, TIME_MAX)) } }
-                Text("Time per position", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 4.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-                    TIMES.forEach { n -> FilterChip(selected = s.quizTimeSeconds == n, onClick = { time(n) }, label = { Text("$n s") }) }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = { time(s.quizTimeSeconds - TIME_STEP) }, enabled = s.quizTimeSeconds > TIME_MIN) { Icon(Icons.Default.Remove, "Less time") }
-                        Text("${s.quizTimeSeconds} s", style = MaterialTheme.typography.titleMedium)
-                        IconButton(onClick = { time(s.quizTimeSeconds + TIME_STEP) }, enabled = s.quizTimeSeconds < TIME_MAX) { Icon(Icons.Default.Add, "More time") }
+                if (uncategorized > 0) {
+                    FolderRow("No folder", uncategorized, UNCATEGORIZED in folders) {
+                        folders = if (UNCATEGORIZED in folders) folders - UNCATEGORIZED else folders + UNCATEGORIZED
                     }
                 }
-                Row(
-                    Modifier.fillMaxWidth().clickable(enabled = !friend) { scope.launch { app.settings.update { it.copy(quizTimedRecord = !it.quizTimedRecord) } } },
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Checkbox(checked = s.quizTimedRecord && !friend, onCheckedChange = null, enabled = !friend, modifier = Modifier.padding(8.dp))
-                    Column {
-                        Text("Include the results")
+                Spacer(Modifier.height(12.dp))
+                Text("Labels", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Only the positions with these labels and quiz answers: within a group any of them, across groups all of them.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                LabelFilterButton(
+                    s.labelKeys, filter, { filter = it }, Modifier.padding(top = 4.dp), quiz = true,
+                    count = { f -> pool.count { passesFilter(it, f, s) } }, total = pool.size, ids = true,
+                )
+                if (s.visible(filter).isNotEmpty()) Text(Labels.folderName(s.visible(filter)), style = MaterialTheme.typography.bodySmall)
+                QuizFilter.text(filter).takeIf { it.isNotEmpty() }?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                Spacer(Modifier.height(12.dp))
+                Text("Game quiz", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 0.dp))
+                Text(
+                    "The decisions of a saved match instead of My positions: its errors, its close decisions, either player's.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                AssistChip(onClick = onGameQuiz, label = { Text("From a match…") })
+            }
+            Column(Modifier.weight(1f).desktopVerticalScroll().padding(vertical = 12.dp)) {
+                Text("Questions", style = MaterialTheme.typography.titleMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(ChipGapH), verticalArrangement = Arrangement.spacedBy(ChipGapV)) {
+                    QuizSpec.SIZES.forEach { n ->
+                        FilterChip(selected = limit == n, onClick = { limit = n }, label = { Text(QuizSpec.sizeLabel(n)) })
+                    }
+                }
+                Text("Order", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(ChipGapH), verticalArrangement = Arrangement.spacedBy(ChipGapV)) {
+                    QuizOrder.entries.filter { it != QuizOrder.DUE || s.srsEnabled }.forEach { o ->
+                        FilterChip(selected = order == o, onClick = { order = o }, label = { Text(o.label) })
+                    }
+                }
+                if (order == QuizOrder.DUE && s.srsEnabled) {
+                    Text(
+                        due?.let { q -> if (q.ids.isEmpty()) "Nothing is due" + (if (q.newAvailable > 0) " and today's new positions are done" else "") + "." else dueText(q) } ?: "…",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Row(Modifier.fillMaxWidth().clickable { friend = !friend }.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Switch(checked = friend, onCheckedChange = { friend = it }, modifier = Modifier.padding(end = 10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Quiz a friend", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            if (friend) "Quiz a friend saves nothing." else "Right and missed counts, last answers, Learned and the quiz statistics.",
+                            "Nothing is saved: no right or missed counts, last answers, trends or moves to Learned.",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
+                if (s.srsEnabled && !friend) Row(Modifier.fillMaxWidth().clickable { relearn = !relearn }.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Switch(checked = relearn, onCheckedChange = { relearn = it }, modifier = Modifier.padding(end = 10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Bring missed positions back", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "A missed position (or one you grade \"I guessed\") returns after 3 cards, up to 3 times, so the round asks more cards than the number above.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                Row(Modifier.fillMaxWidth().clickable { timed = !timed }.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Switch(checked = timed, onCheckedChange = { timed = it }, modifier = Modifier.padding(end = 10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Timed quiz", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "A countdown on every position. Out of time, it counts as missed.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                if (timed) {
+                    fun time(seconds: Int) = scope.launch { app.settings.update { it.copy(quizTimeSeconds = seconds.coerceIn(TIME_MIN, TIME_MAX)) } }
+                    Text("Time per position", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 4.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                        TIMES.forEach { n -> FilterChip(selected = s.quizTimeSeconds == n, onClick = { time(n) }, label = { Text("$n s") }) }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = { time(s.quizTimeSeconds - TIME_STEP) }, enabled = s.quizTimeSeconds > TIME_MIN) { Icon(Icons.Default.Remove, "Less time") }
+                            Text("${s.quizTimeSeconds} s", style = MaterialTheme.typography.titleMedium)
+                            IconButton(onClick = { time(s.quizTimeSeconds + TIME_STEP) }, enabled = s.quizTimeSeconds < TIME_MAX) { Icon(Icons.Default.Add, "More time") }
+                        }
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().clickable(enabled = !friend) { scope.launch { app.settings.update { it.copy(quizTimedRecord = !it.quizTimedRecord) } } },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(checked = s.quizTimedRecord && !friend, onCheckedChange = null, enabled = !friend, modifier = Modifier.padding(8.dp))
+                        Column {
+                            Text("Include the results")
+                            Text(
+                                if (friend) "Quiz a friend saves nothing." else "Right and missed counts, last answers, Learned and the quiz statistics.",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
             }
-            Text("Game quiz", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
-            Text(
-                "The decisions of a saved match instead of My positions: its errors, its close decisions, either player's.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            AssistChip(onClick = onGameQuiz, label = { Text("From a match…") })
-            Text("Quick quiz", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
-            Text(
-                "Study → Quick quiz starts the quiz saved here (until you save one: all positions, 10, random).",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(ChipGapH), verticalArrangement = Arrangement.spacedBy(ChipGapV)) {
-                AssistChip(onClick = {
-                    val spec = QuizSpec(folders.toList(), filter, limit, order, seconds = if (timed) s.quizTimeSeconds else 0, record = !timed || s.quizTimedRecord, relearn = relearn && s.srsEnabled)
-                    // A quick quiz that differs from the aligned one replaces it: Align Quick Quiz goes off.
-                    val leavesAligned = QuizSpec.aligned(s) && spec != QuizSpec.ALIGNED
-                    scope.launch { app.settings.update { it.copy(quickQuiz = spec.encode(), srsAlignQuick = if (leavesAligned) false else it.srsAlignQuick) } }
-                    savedNote = if (leavesAligned) "Saved as the quick quiz. Align Quick Quiz is now off." else "Saved as the quick quiz."
-                }, label = { Text("Save as quick quiz") })
-                AssistChip(onClick = {
+        }
+        HorizontalDivider()
+        val n = matching
+        val asked = if (n == null) null else if (limit > 0) minOf(limit, n) else n
+        val count = when {
+            n == null -> ""
+            n == 0 -> "No positions match."
+            asked != n -> "$n positions match; the quiz asks $asked."
+            else -> if (n == 1) "1 position matches." else "$n positions match."
+        }
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(savedNote ?: count, style = MaterialTheme.typography.bodyMedium)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                com.boldblot.backgammonplyground.ui.components.Tooltip("Study → Quick quiz starts the quiz saved here (until you save one: all positions, 10, random).") {
+                    OutlinedButton(onClick = {
+                        val spec = QuizSpec(folders.toList(), filter, limit, order, seconds = if (timed) s.quizTimeSeconds else 0, record = !timed || s.quizTimedRecord, relearn = relearn && s.srsEnabled)
+                        // A quick quiz that differs from the aligned one replaces it: Align Quick Quiz goes off.
+                        val leavesAligned = QuizSpec.aligned(s) && spec != QuizSpec.alignedSpec(s)
+                        scope.launch { app.settings.update { it.copy(quickQuiz = spec.encode(), srsAlignQuick = if (leavesAligned) false else it.srsAlignQuick) } }
+                        savedNote = if (leavesAligned) "Saved as the quick quiz. Align Quick Quiz is now off." else "Saved as the quick quiz."
+                    }) { Text("Save as quick quiz") }
+                }
+                TextButton(onClick = {
                     val q = QuizSpec.quick(s)
                     // Folders deleted since it was saved are left out.
                     val known = cats.map { it.id }.toSet() + UNCATEGORIZED
@@ -383,24 +399,26 @@ fun QuizMenuScreen(
                         s.quickQuiz.isBlank() -> "No quick quiz saved yet: the default is loaded."
                         else -> "Quick quiz loaded."
                     }
-                }, label = { Text("Load quick quiz") })
+                }) { Text("Load quick quiz") }
+                com.boldblot.backgammonplyground.ui.components.Tooltip("Quiz statistics") { IconButton(onClick = onStats) { Icon(Icons.Default.BarChart, "Quiz statistics") } }
+                Spacer(Modifier.weight(1f))
+                OutlinedButton(onClick = onCancel) { Text("Cancel") }
+                Button(onClick = ::start, enabled = canStart) { Text("Start") }
             }
-            savedNote?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-            Spacer(Modifier.height(12.dp))
-            val n = matching
-            val asked = if (n == null) null else if (limit > 0) minOf(limit, n) else n
-            Text(
-                when {
-                    n == null -> ""
-                    n == 0 -> "No positions match."
-                    asked != n -> "$n positions match; the quiz asks $asked."
-                    else -> if (n == 1) "1 position matches." else "$n positions match."
-                },
-                style = MaterialTheme.typography.bodyMedium,
-            )
-
         }
     }
+}
+
+/** Enter presses this view's main button, wherever the focus is in it. */
+@Composable
+private fun Modifier.enterPresses(enabled: Boolean, press: () -> Unit): Modifier {
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    return onPreviewKeyEvent { e ->
+        val enter = enabled && e.type == KeyEventType.KeyDown && (e.key == Key.Enter || e.key == Key.NumPadEnter)
+        if (enter) press()
+        enter
+    }.focusRequester(focus).focusable()
 }
 
 @Composable

@@ -8,7 +8,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material3.FilterChip
+import com.boldblot.backgammonplyground.ui.controls.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -92,6 +92,8 @@ fun AnalysisLevelPicker(
     /** Evaluating one move asks for the checker play depth only, one cube decision for the cube depth only. */
     showChecker: Boolean = true,
     showCube: Boolean = true,
+    /** The decisions the level is for, to say how long they take in all. */
+    counts: LevelCounts? = null,
 ) {
     val small = MaterialTheme.typography.bodySmall
     val games = match && engine.current == EngineKind.PURETD
@@ -106,11 +108,11 @@ fun AnalysisLevelPicker(
                     })
                 }
                 Text("Checker play depth", style = small, modifier = Modifier.padding(top = if (engineChoice) 4.dp else 0.dp))
-                CheckerDepthPicker(checker, games, compact = true) { onChange(it, cube) }
+                CheckerDepthPicker(checker, games, compact = true, counts = counts) { onChange(it, cube) }
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text("Cube depth", style = small)
-                CubeDepthPicker(cube, games) { onChange(checker, it) }
+                CubeDepthPicker(cube, games, counts) { onChange(checker, it) }
                 extra?.invoke()
             }
         }
@@ -127,11 +129,11 @@ fun AnalysisLevelPicker(
         }
         if (showChecker) {
             Text("Checker play depth", style = small, modifier = Modifier.padding(top = if (engineChoice) 4.dp else 0.dp))
-            CheckerDepthPicker(checker, games) { onChange(it, cube) }
+            CheckerDepthPicker(checker, games, counts = counts) { onChange(it, cube) }
         }
         if (showCube) {
             Text("Cube depth", style = small, modifier = Modifier.padding(top = if (showChecker || engineChoice) 4.dp else 0.dp))
-            CubeDepthPicker(cube, games) { onChange(checker, it) }
+            CubeDepthPicker(cube, games, counts) { onChange(checker, it) }
         }
         if (games && showChecker && showCube) Text(GAME_SEARCH_NOTE, style = MaterialTheme.typography.labelSmall)
         extra?.invoke()
@@ -141,13 +143,22 @@ fun AnalysisLevelPicker(
 /** A depth's search version: the plain plies (all moves or pruned) or fast. Legacy windows (±0.04, ±0.08) count as pruned. */
 private fun versionOf(d: Depth) = when (d.filter) { MoveFilter.ALL -> MoveFilter.ALL; MoveFilter.FAST -> MoveFilter.FAST; else -> MoveFilter.WIDE }
 
-/** The plies chips with a T-Roller chip after them ([games]): 0 = T-Roller. */
+/**
+ * The list of levels: 1 to 4 plies, then T-Roller where it plays ([games], which is also match play). A ply picked is
+ * searched Fast (Standard and Pruned stay a click away); the chosen row's time is that of [depth] as it is.
+ */
 @Composable
-private fun PlyOrTRoller(depth: Depth, games: Boolean, onPlies: (Int) -> Unit, onTRoller: () -> Unit) {
-    val t = depth.search?.let { GameSearch.isTRoller(it) } == true
-    EqualChips((1..Depth.MAX_SEARCH_PLIES).toList(), if (depth.search == null) depth.plies else -1, { "$it-ply" }, onPlies)
-    // T-Roller on a line of its own (five chips in a row cut the names).
-    if (games) EqualChips(listOf(0), if (t) 0 else -1, { "T-Roller" }, { onTRoller() })
+private fun PlyOrTRoller(depth: Depth, games: Boolean, cube: Boolean, counts: LevelCounts?, onPick: (Depth) -> Unit) {
+    val tRoller = depth.search?.let { GameSearch.isTRoller(it) } == true
+    // 0 stands for T-Roller.
+    val levels = (1..Depth.MAX_SEARCH_PLIES).toList() + if (games) listOf(0) else emptyList()
+    val chosen = when { tRoller -> 0; depth.search == null -> depth.plies; else -> null }
+    fun fresh(level: Int) = if (level == 0) Depth(if (cube) 3 else 4, MoveFilter.WIDE, GameSearch.tRoller(48, cube = cube))
+    else Depth(level, if (level > 1) MoveFilter.FAST else MoveFilter.ALL)
+    LevelList(
+        levels, chosen, { if (it == 0) "T-Roller" else "$it-ply" },
+        { levelTime(if (it == chosen) depth else fresh(it), cube, games, counts) },
+    ) { onPick(fresh(it)) }
 }
 
 /** T-Roller's number of games, with what it costs. */
@@ -166,10 +177,9 @@ private fun TGames(search: GameSearch, cube: Boolean, onChange: (Int) -> Unit) {
  * [games] (matches with PureTD) T-Roller, its number of games and T-gate.
  */
 @Composable
-fun CheckerDepthPicker(depth: Depth, games: Boolean, compact: Boolean = false, onChange: (Depth) -> Unit) {
+fun CheckerDepthPicker(depth: Depth, games: Boolean, compact: Boolean = false, counts: LevelCounts? = null, onChange: (Depth) -> Unit) {
     val version = versionOf(depth)
-    // A ply picked: Fast first (Standard and Pruned stay a tap away).
-    PlyOrTRoller(depth, games, { n -> onChange(Depth(n, if (n > 1) MoveFilter.FAST else MoveFilter.ALL)) }, { onChange(Depth(4, MoveFilter.WIDE, GameSearch.tRoller(48, cube = false))) })
+    PlyOrTRoller(depth, games, cube = false, counts, onChange)
     val search = depth.search
     if (search != null && GameSearch.isTRoller(search)) {
         TGames(search, cube = false) { n -> onChange(Depth(4, MoveFilter.WIDE, GameSearch.tRoller(n, false, GameSearch.gateOf(search)))) }
@@ -195,9 +205,9 @@ fun CheckerDepthPicker(depth: Depth, games: Boolean, compact: Boolean = false, o
 
 /** Cube depth: plies, from 2-ply standard or fast, and with [games] T-Roller and its number of games. */
 @Composable
-fun CubeDepthPicker(depth: Depth, games: Boolean, onChange: (Depth) -> Unit) {
+fun CubeDepthPicker(depth: Depth, games: Boolean, counts: LevelCounts? = null, onChange: (Depth) -> Unit) {
     val fast = depth.filter == MoveFilter.FAST
-    PlyOrTRoller(depth, games, { n -> onChange(Depth(n, if (n > 1) MoveFilter.FAST else MoveFilter.ALL)) }, { onChange(Depth(3, MoveFilter.WIDE, GameSearch.tRoller(48, cube = true))) })
+    PlyOrTRoller(depth, games, cube = true, counts, onChange)
     val search = depth.search
     if (search != null && GameSearch.isTRoller(search)) {
         TGames(search, cube = true) { n -> onChange(Depth(3, MoveFilter.WIDE, GameSearch.tRoller(n, true))) }

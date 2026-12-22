@@ -39,29 +39,56 @@ class ShellState(val app: PlyGroundApp) {
     /** Brings the main window forward (a view was opened from another window). */
     fun bringMainForward() = raiseMain()
 
-    /** A separate window. Every "open" counts, so one that is already open comes to the front. */
-    class WindowFlag {
-        var open by mutableStateOf(false)
+    /** The main window's tabs. */
+    val tabs = WorkTabs(onClosed = { if (it.kind == TabKind.STATISTICS) statisticsQuiz = false })
+
+    private val view = ViewPrefs.load()
+
+    /**
+     * One of the three lists: a tab of the main window, or a window of its own where the user moved it there. Every "open" counts, so a
+     * window that is already open comes to the front.
+     */
+    inner class Place(val kind: TabKind, val key: String) {
+        var inWindow by mutableStateOf(key in view.ownWindows)
+            private set
+        var windowOpen by mutableStateOf(false)
             private set
         var requests by androidx.compose.runtime.mutableIntStateOf(0)
             private set
 
-        operator fun getValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>) = open
+        operator fun getValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>) = if (inWindow) windowOpen else tabs[key] != null
         operator fun setValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>, value: Boolean) {
-            open = value
-            if (value) requests++
+            when {
+                inWindow -> { windowOpen = value; if (value) requests++ }
+                value -> { tabs.show(key, kind); raiseMain() }
+                else -> tabs.close(key)
+            }
         }
+
+        fun bringForward() { requests++ }
+
+        /** From a tab to a window of its own, which it then opens in from now on. */
+        fun toWindow() { tabs.close(key); inWindow = true; windowOpen = true; requests++; saveView() }
+
+        /** Back into the main window's tabs. */
+        fun toTab() { val open = windowOpen; windowOpen = false; inWindow = false; saveView(); if (open) { tabs.show(key, kind); raiseMain() } }
     }
 
-    val libraryWindow = WindowFlag()
-    val positionsWindow = WindowFlag()
-    val statisticsWindow = WindowFlag()
-    var libraryOpen by libraryWindow
-    var positionsOpen by positionsWindow
-    var statisticsOpen by statisticsWindow
+    val library = Place(TabKind.LIBRARY, "library")
+    val positions = Place(TabKind.POSITIONS, "positions")
+    val statistics = Place(TabKind.STATISTICS, "statistics")
+    val places = listOf(library, positions, statistics)
+    fun placeOf(kind: TabKind): Place? = places.firstOrNull { it.kind == kind }
+    var libraryOpen by library
+    var positionsOpen by positions
+    var statisticsOpen by statistics
     /** The Statistics window opens on the quiz statistics (the quiz menu's chart icon). */
     var statisticsQuiz by mutableStateOf(false)
     var aboutOpen by mutableStateOf(false)
+    /** The search over commands, matches and folders (Ctrl+K). */
+    var searchOpen by mutableStateOf(false)
+    /** The list of shortcuts (Ctrl+/). */
+    var shortcutsOpen by mutableStateOf(false)
     /** Help → Check for updates: its answer, shown in a dialog (null: none, or still checking). */
     var updateResult by mutableStateOf<com.boldblot.backgammonplyground.UpdateCheck.Result?>(null)
     var checkingUpdate by mutableStateOf(false)
@@ -83,8 +110,23 @@ class ShellState(val app: PlyGroundApp) {
     var welcome by mutableStateOf<Boolean?>(null)
     var preferencesOpen by mutableStateOf(false)
     var syncOpen by mutableStateOf(false)
-    /** The match equity table's window (null: closed). */
-    var met by mutableStateOf<com.boldblot.backgammonplyground.ui.components.MetRequest?>(null)
+    /** The match equity table's window (null: closed); setting it brings the window forward. */
+    var met: com.boldblot.backgammonplyground.ui.components.MetRequest?
+        get() = shownMet
+        set(value) { shownMet = value; if (value != null) metRequests++ }
+    private var shownMet by mutableStateOf<com.boldblot.backgammonplyground.ui.components.MetRequest?>(null)
+    var metRequests by androidx.compose.runtime.mutableIntStateOf(0)
+        private set
+
+    /** The Temperature map's window. */
+    var tempOpen by mutableStateOf(false)
+    var tempRequests by androidx.compose.runtime.mutableIntStateOf(0)
+        private set
+    fun openTempMap() { tempOpen = true; tempRequests++ }
+    /** What the view on the main board offers the Temperature map (null: only the position on the board, if any). */
+    var tempSource by mutableStateOf<com.boldblot.backgammonplyground.ui.learning.TempRequest?>(null)
+    /** A practice on the board's rolls is under way: the map keeps its values to itself. */
+    var tempHidden by mutableStateOf(false)
     var preferencesGroup by mutableStateOf(SettingsGroup.TRAINING)
     var quizSetup by mutableStateOf<QuizSetup?>(null)
 
@@ -115,25 +157,118 @@ class ShellState(val app: PlyGroundApp) {
         open("transcribe?match=${matchId ?: -1L}&video=$withVideo&fresh=${files != null}&n=${System.nanoTime()}")
     }
 
-    private val view = ViewPrefs.load()
     var panelVisible by mutableStateOf(view.panel)
         private set
     var toolbarVisible by mutableStateOf(view.toolbar)
         private set
+    var toolbarIcons by mutableStateOf(view.toolbarIcons)
+        private set
+    var toolbarNames by mutableStateOf(view.toolbarNames)
+        private set
+    var hints by mutableStateOf(view.hints)
+        private set
+    var panelWidths by mutableStateOf(view.panelWidths)
+        private set
+    /** The matches opened last, newest first (File → Open recent). */
+    var recent by mutableStateOf(view.recent)
+        private set
 
-    fun togglePanel() { panelVisible = !panelVisible; saveView() }
+    /** View → Analysis under the board, in a review. */
+    var analysisUnder by mutableStateOf(view.analysisUnder)
+        private set
+    /** Dragged: the list of moves' part of the side panel, in percent. */
+    var listShare by mutableStateOf(view.listShare)
+    /** Dragged: the height of the analysis under the board, in dp. */
+    var analysisHeight by mutableStateOf(view.analysisHeight)
+    /** Dragged: Analyze Position's setup part of the side panel, in percent (0: as tall as it is). */
+    var setupShare by mutableStateOf(view.setupShare)
+    fun toggleAnalysisUnder() { analysisUnder = !analysisUnder; saveView() }
+    /** Keeps what was dragged. */
+    fun dragged() = saveView()
+
+    /** Statistics → Games: the dashboard, or the cards in two columns. */
+    var statsDashboard by mutableStateOf(view.statsDashboard)
+        private set
+    fun statisticsLook(dashboard: Boolean) { statsDashboard = dashboard; saveView() }
+
+    /** How the lists look. */
+    var lists by mutableStateOf(view.lists)
+        private set
+    /** Changes [lists]; [save] false while something is being dragged. */
+    fun lists(save: Boolean = true, change: (com.boldblot.backgammonplyground.ListPrefs) -> com.boldblot.backgammonplyground.ListPrefs) {
+        lists = change(lists)
+        if (save) saveView()
+    }
+
+    /** View → Board only: the board without the toolbar, the tabs, the side panel and the status bar. Not remembered. */
+    var boardOnly by mutableStateOf(false)
+    /** The Start page has no board: Board only and the side panel do nothing there. */
+    val onStartPage: Boolean get() = route == START_ROUTE
+    /** [boardOnly] as the view on show takes it. */
+    val boardAlone: Boolean get() = boardOnly && !onStartPage
+
+    fun togglePanel() { if (!onStartPage) { panelVisible = !panelVisible; saveView() } }
     fun toggleToolbar() { toolbarVisible = !toolbarVisible; saveView() }
-    private fun saveView() = ViewPrefs.save(ViewPrefs.Saved(panelVisible, toolbarVisible))
+    fun toggleHints() { hints = !hints; saveView() }
+    fun toolbarLook(icons: com.boldblot.backgammonplyground.ToolbarIcons = toolbarIcons, names: Boolean = toolbarNames) {
+        toolbarIcons = icons; toolbarNames = names; toolbarVisible = true; saveView()
+    }
 
-    /** Shows [route] on the main board and brings the main window forward. */
+    /** The side panel's width in the views of [kind], as dragged; null: as wide as it was made. [save] once the drag ends. */
+    fun panelWidth(kind: TabKind, width: Int?, save: Boolean) {
+        panelWidths = if (width == null) panelWidths - kind.name else panelWidths + (kind.name to width)
+        if (save) saveView()
+    }
+
+    fun matchOpened(id: Long) {
+        if (recent.firstOrNull() == id) return
+        recent = (listOf(id) + (recent - id)).take(10)
+        saveView()
+    }
+
+    private fun saveView() = ViewPrefs.save(
+        ViewPrefs.Saved(panelVisible, toolbarVisible, places.filter { it.inWindow }.map { it.key }.toSet(), toolbarIcons, toolbarNames, hints, panelWidths, recent, analysisUnder, listShare, analysisHeight, setupShare, lists, statsDashboard),
+    )
+
+    /** The XGID of the position on the board, for the status bar (null: none, as in the lists). */
+    var position: String?
+        get() = shownPosition
+        set(value) {
+            if (value != shownPosition) racePosition = null
+            shownPosition = value
+        }
+    private var shownPosition by mutableStateOf<String?>(null)
+
+    /** Play from here: the position asked for (its XGID), while its dialog is open. */
+    var practiceFrom by mutableStateOf<String?>(null)
+    /** The analysis queue's window. */
+    var queueOpen by mutableStateOf(false)
+    var queueRequests by mutableStateOf(0)
+        private set
+    fun openQueue() { queueOpen = true; queueRequests++ }
+
+    /** The Race window; [racePosition] is a position it was opened with, shown until the board's changes. */
+    var raceOpen by mutableStateOf(false)
+    var racePosition by mutableStateOf<String?>(null)
+        private set
+    /** Counts the requests to open the Race window: each one brings it to the front. */
+    var raceRequests by mutableStateOf(0)
+        private set
+
+    fun openRace(xgid: String? = null) {
+        racePosition = xgid
+        raceOpen = true
+        raceRequests++
+    }
+
+    /** Shows [route] in its tab and brings the main window forward. */
     fun open(route: String) {
         raiseMain()
         app.navRequests.tryEmit(route)
     }
 
-    /** The Start view: the board with the New game options. */
+    /** The Start page, with the New game options. */
     fun newGame() {
-        panelVisible = true
         open(START_ROUTE)
     }
 
@@ -184,10 +319,11 @@ class ShellState(val app: PlyGroundApp) {
         quickQuizCount = count
     }
 
-    /** The saved quick quiz, without its deleted folders. */
-    fun quickQuiz() {
+    /** The saved quick quiz, without its deleted folders; with a [limit] (0: all), the aligned one with that many positions, this once. */
+    fun quickQuiz(limit: Int? = null) {
         app.appScope.launch {
-            val q = QuizSpec.quick(app.settings.settings.first())
+            val s = app.settings.settings.first()
+            val q = if (limit == null) QuizSpec.quick(s) else QuizSpec.alignedSpec(s).copy(limit = limit)
             val known = app.positions.categories().map { it.id }.toSet() + PositionsRepository.UNCATEGORIZED
             open("positions/quiz/${q.copy(folders = q.folders.filter { it in known }).encode()}")
         }
@@ -196,13 +332,19 @@ class ShellState(val app: PlyGroundApp) {
 
 const val START_ROUTE = "start"
 
-/** The Back button of a view opened over [previous], the route it goes back to. */
-fun backLabel(previous: String?): String = when {
-    previous == "game" -> "Back to game"
-    previous == START_ROUTE -> "Back to start"
-    previous?.startsWith("review/") == true -> "Back to review"
-    previous?.startsWith("positions/quiz/") == true -> "Back to quiz"
-    else -> "Back"
+/** Tells the status bar which position the view shows, while it shows it. */
+@androidx.compose.runtime.Composable
+fun ShowPosition(xgid: String?) {
+    val shell = LocalShell.current
+    // A game can be played on from here; not from a game that is on, nor from a quiz.
+    val kind = LocalTab.current?.kind
+    if (kind == TabKind.MATCH || kind == TabKind.POSITION || kind == TabKind.ANALYZE) {
+        RegisterCommand(Cmd.PLAY_FROM, enabled = xgid != null) { shell.practiceFrom = xgid }
+    }
+    androidx.compose.runtime.DisposableEffect(xgid) {
+        shell.position = xgid
+        onDispose { if (shell.position == xgid) shell.position = null }
+    }
 }
 
 val LocalShell = staticCompositionLocalOf<ShellState> { error("No shell") }

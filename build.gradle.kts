@@ -191,6 +191,8 @@ compose.resources {
 
 tasks.test {
     useJUnit()
+    // Test classes side by side in several processes: -PbgTestForks=3 (one by default).
+    maxParallelForks = providers.gradleProperty("bgTestForks").orNull?.toInt() ?: 1
     // Engine-backed tests run against a host build of the JNI library (-PbgHostLib=...); skipped without it.
     providers.gradleProperty("bgHostLib").orNull?.let { systemProperty("bg.hostlib", it) }
     // The GPU parity tests (T-Roller on the GPU equals the CPU bit for bit): only when asked, with -PbgGpuTests=true.

@@ -111,6 +111,15 @@ object LibraryView {
         else -> null
     }
 
+    /**
+     * The search box: every word of [search] must occur in the opponent's name, the match length ("5-point match",
+     * "7 pt", "money") or the date as shown ([date]). An empty search lets everything through.
+     */
+    fun found(search: String, opponent: String, length: Int, date: String): Boolean {
+        val text = "$opponent ${if (length == 0) "money unlimited" else "$length-point match $length pt"} $date"
+        return search.split(' ').all { it.isEmpty() || text.contains(it, ignoreCase = true) }
+    }
+
     /** [all] (newest first, as stored) that pass [filter], in [sort]'s order. */
     fun list(all: List<MatchEntity>, filter: LibraryFilter, sort: LibrarySort, now: Long = System.currentTimeMillis()): List<MatchEntity> {
         val kept = all.filter { filter.passes(it, now) }

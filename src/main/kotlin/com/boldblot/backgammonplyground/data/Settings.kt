@@ -95,6 +95,16 @@ enum class DivePalette(val label: String, val note: String) {
 enum class ErrorUnit(val label: String) { EQ("Eq (0.026)"), MEQ("mEq (26.0)") }
 
 /** Light or dark colours (desktop only): as the system says, or chosen. Stored by name. */
+/** Preferences → Display: where a game's Roll, Double, Undo and Done are. */
+enum class ButtonPlace(val label: String) { BOARD("On the board"), PANEL("In the side panel"), BOTH("Both") }
+
+/** Preferences → Display: what marks a lucky roll in the lists. */
+enum class GoodLuck(val label: String) { HORSESHOE("Horseshoe"), SMILEY("Smiley 😊"), CLOVER("Clover 🍀"), TRIANGLE("Green ▲"), NONE("None") }
+/** Preferences → Display: what marks an unlucky roll in the lists. */
+enum class BadLuck(val label: String) { POOP("💩"), SAD("Sad 😞"), RAIN("Rain cloud 🌧"), TRIANGLE("Red ▼"), NONE("None") }
+
+/** Preferences → Display: buttons, menus and lists sized for the mouse, or larger, for a touch screen. */
+enum class ControlSize(val label: String) { COMPACT("Compact"), COMFORTABLE("Comfortable") }
 enum class AppTheme(val label: String) { SYSTEM("As the system"), LIGHT("Light"), DARK("Dark") }
 
 /** What the quiz takes as a right answer, the strictest first (stored by name). */
@@ -294,6 +304,12 @@ data class Settings(
      * turn comes from the compact net. Cube decisions only; on the processor and on the GPU alike.
      */
     val fastTRoller: Boolean = false,
+    /**
+     * Fast search (Advanced engine settings; approximate): inside the 2-, 3- and 4-ply searches a small network picks the 8 most promising
+     * plays of each roll and the full network chooses among those. T-Roller's games use it too, with the fused multiply-add, on the processor
+     * (the GPU games are not used while it is on). Off by default.
+     */
+    val smallNet: Boolean = false,
     /** T-Roller's games on the GPU (experimental, Advanced engine settings); used only with a passing [gpuCheck]. */
     val gpuGames: Boolean = false,
     /** During a game the GPU games belong to the background analysis (Advanced engine settings, 0.9.22). */
@@ -483,6 +499,11 @@ data class Settings(
     val srsQuickColours: Boolean = true,
     /** While aligned, the Quick quiz button shows how many positions are waiting instead of the bolt (0.11.8). */
     val srsQuickCount: Boolean = false,
+    /**
+     * While aligned, how many positions the Quick quiz button asks: one of [com.boldblot.backgammonplyground.ui.positions.QuizSpec.SIZES]
+     * (10, 20, 30; 0 = all that are due, then today's new ones). Any other stored value reads as 20.
+     */
+    val srsQuickLimit: Int = 20,
     /** When false, only the first answer to each card in a round counts in the quiz score and statistics; repeats are practice. */
     val srsCountRepeats: Boolean = false,
     /** The timed quiz's time per position, as last chosen in the quiz menu. */
@@ -534,6 +555,11 @@ data class Settings(
     /** Errors in equity or in thousandths of it (mEq), everywhere. */
     val errorUnit: ErrorUnit = ErrorUnit.EQ,
     val appTheme: AppTheme = AppTheme.SYSTEM,
+    val controlSize: ControlSize = ControlSize.COMPACT,
+    val goodLuck: GoodLuck = GoodLuck.HORSESHOE,
+    val badLuck: BadLuck = BadLuck.POOP,
+    /** The opponent's luck is marked as it is for me: a good roll of theirs as bad luck. */
+    val luckFromMySide: Boolean = false,
     /** The quick cube check before the deep one during play ([QuickCubeCheck]). */
     val quickCubeCheck: QuickCubeCheck = QuickCubeCheck.OFF,
     /** The quiz shows the position's labels under the board. */
@@ -546,7 +572,9 @@ data class Settings(
     /** The side panel right of the board instead of left. */
     val railRight: Boolean = true,
     /** Undo on the board and Done by the dice, instead of as chips in the side panel. */
-    val onBoardMoveButtons: Boolean = false,
+    val moveButtons: ButtonPlace = ButtonPlace.BOTH,
+    /** Hint, Resign, Mark, Max Bearoff and Keep rolling are in the toolbar instead of the side panel. */
+    val chipsInToolbar: Boolean = false,
     /** The most games kept in the Match Library; the oldest go first. 0 = no limit. */
     val libraryMax: Int = 100,
     /** The most positions My positions takes (Learned ones do not count); past it no new ones go in. 0 = no limit. */
@@ -556,12 +584,14 @@ data class Settings(
     val librarySort: LibrarySort = LibrarySort.NEWEST,
     /** The game quiz's choices as last started ([com.boldblot.backgammonplyground.ui.positions.GameQuizSpec.encode], without the match). */
     val gameQuiz: String = "",
+    /** The saved new-game presets ([GamePresets]). */
+    val gamePresets: String = "",
     /** Minimum weighted equity error for [FeedbackLevel.CUSTOM] (default 0.050 = 50 mEq). */
     val feedbackCustomError: Float = 0.05f,
     /** Match scores in My positions, the quiz and exports as "2-away, 3-away" instead of the score and the match length. */
     val scoreAway: Boolean = false,
     /** The size of the players' names by the board, in percent of the app's normal size. */
-    val namesScale: Int = 200,
+    val namesScale: Int = 120,
     /** Show the Played/Best action bar in games, reviews, New errors and My positions (quiz results always show it). */
     val showPlayedBest: Boolean = false,
     /** The game screen has arrows to look at (and mark) the positions of earlier turns. */
@@ -580,6 +610,8 @@ data class Settings(
     val practiceAllRolls: Boolean = false,
     /** The game screen has the book button for the learning tools (off: they stay in the ⋮ menu). */
     val learningButton: Boolean = true,
+    /** Analyze Position's saved scores ([com.boldblot.backgammonplyground.core.FavouriteScores]). */
+    val favouriteScores: String = "",
     /** Automatic labels turned off in Settings → My positions ([com.boldblot.backgammonplyground.core.AutoLabel] names): hidden everywhere. */
     val labelsOff: Set<String> = emptySet(),
     /** The player's own labels, in their order. */
@@ -756,9 +788,11 @@ private const val GPU_CODE_102_107 = "17056f7bc687"
  * is off by default and has its own luck net, which the network check does not use); the build after 0.11.10 (463741a59569) played the roll thrown low die first
  * on the processor and in the check, as the GPU does (build 155's check compared the other order and failed at random on ties, see
  * [GPU_CODE_FLAKY_CHECK]); splitting the persistent worker pool by priority class (d6f32f8c3f8f) keeps bit-identical results (the GPU
- * parity tests pass unchanged); the selective L3 pruning, batch dedup and checker T-Roller waves (afe98f1e0e8f) keep CPU/GPU parity.
+ * parity tests pass unchanged); the selective L3 pruning, batch dedup and checker T-Roller waves (afe98f1e0e8f) keep CPU/GPU parity; the fused
+ * multiply-add and the small network for searches (33596f198388) change only the searches' values: the games stay exact (the GPU parity tests
+ * pass unchanged), and with the fast search on the games run on the processor.
  */
-private val GPU_CODE_SAME_GAMES = setOf(GPU_CODE_102_107, "3f23f7f327da", "7da79f923330", "217bcdd55329", "395a78682b4e", "463741a59569", "d6f32f8c3f8f", "afe98f1e0e8f")
+private val GPU_CODE_SAME_GAMES = setOf(GPU_CODE_102_107, "3f23f7f327da", "7da79f923330", "217bcdd55329", "395a78682b4e", "463741a59569", "d6f32f8c3f8f", "afe98f1e0e8f", "33596f198388")
 
 /**
  * Whether a stored check [key] is valid now ([gpuCheckKey], or a key of builds 102 on while the games are unchanged).
@@ -831,6 +865,7 @@ class SettingsStore(file: File) {
         val cubeFast = booleanPreferencesKey("cube_fast")
         val gpuGames = booleanPreferencesKey("gpu_games")
         val fastTRoller = booleanPreferencesKey("fast_troller")
+        val smallNet = booleanPreferencesKey("small_net")
         val gpuBackground = booleanPreferencesKey("gpu_background")
         val gpuLoad = intPreferencesKey("gpu_load")
         val analysisBudget = intPreferencesKey("analysis_budget")
@@ -937,6 +972,7 @@ class SettingsStore(file: File) {
         val srsAlignQuick = booleanPreferencesKey("srs_align_quick")
         val srsQuickColours = booleanPreferencesKey("srs_quick_colours")
         val srsQuickCount = booleanPreferencesKey("srs_quick_count")
+        val srsQuickLimit = intPreferencesKey("srs_quick_limit")
         val srsCountRepeats = booleanPreferencesKey("srs_count_repeats")
         val quizTimeSeconds = intPreferencesKey("quiz_time_seconds")
         val quizTimedRecord = booleanPreferencesKey("quiz_timed_record")
@@ -967,6 +1003,10 @@ class SettingsStore(file: File) {
         val crawfordSign = booleanPreferencesKey("crawford_sign")
         val errorUnit = stringPreferencesKey("error_unit")
         val appTheme = stringPreferencesKey("app_theme")
+        val controlSize = stringPreferencesKey("control_size")
+        val goodLuck = stringPreferencesKey("luck_good")
+        val badLuck = stringPreferencesKey("luck_bad")
+        val luckFromMySide = booleanPreferencesKey("luck_my_side")
         val quickCubeCheck = stringPreferencesKey("quick_cube_check")
         val quizLabels = booleanPreferencesKey("quiz_labels")
         val speedTestAt = longPreferencesKey("speed_test_at")
@@ -974,14 +1014,16 @@ class SettingsStore(file: File) {
         val speedTestTimes = stringPreferencesKey("speed_test_times")
         val railRight = booleanPreferencesKey("panel_right")
         // "side_move_buttons" (0.7.11–0.7.12, side column instead of on the board) is retired: don't reuse it.
-        val onBoardMoveButtons = booleanPreferencesKey("board_move_buttons")
+        val moveButtons = stringPreferencesKey("move_buttons_place")
+        val chipsInToolbar = booleanPreferencesKey("chips_in_toolbar")
         val libraryMax = intPreferencesKey("library_max")
         val positionsMax = intPreferencesKey("positions_max")
         val libraryFilter = stringPreferencesKey("library_filter")
         val librarySort = stringPreferencesKey("library_sort")
         val gameQuiz = stringPreferencesKey("game_quiz")
+        val gamePresets = stringPreferencesKey("game_presets")
         val scoreAway = booleanPreferencesKey("score_away")
-        val namesScale = intPreferencesKey("names_scale")
+        val namesScale = intPreferencesKey("names_scale_desktop")
         val showPlayedBest = booleanPreferencesKey("show_played_best")
         val feedbackCustomError = floatPreferencesKey("feedback_custom_error")
         val tempDepth = intPreferencesKey("temp_depth")
@@ -993,6 +1035,7 @@ class SettingsStore(file: File) {
         val tempPalette = intPreferencesKey("temp_palette")
         val practiceAllRolls = booleanPreferencesKey("practice_all_rolls")
         val learningButton = booleanPreferencesKey("learning_button")
+        val favouriteScores = stringPreferencesKey("favourite_scores")
         val pastPositions = booleanPreferencesKey("past_positions")
         val labelsOff = stringPreferencesKey("labels_off")
         val myLabels = stringPreferencesKey("my_labels")
@@ -1055,6 +1098,7 @@ class SettingsStore(file: File) {
             cubeFast = p[Keys.cubeFast] ?: d.cubeFast,
             gpuGames = p[Keys.gpuGames] ?: d.gpuGames,
             fastTRoller = p[Keys.fastTRoller] ?: d.fastTRoller,
+            smallNet = p[Keys.smallNet] ?: d.smallNet,
             gpuBackground = p[Keys.gpuBackground] ?: d.gpuBackground,
             gpuLoad = (p[Keys.gpuLoad] ?: d.gpuLoad).coerceIn(30, 100),
             analysisBudget = p[Keys.analysisBudget] ?: d.analysisBudget,
@@ -1155,6 +1199,7 @@ class SettingsStore(file: File) {
             srsAlignQuick = p[Keys.srsAlignQuick] ?: (p[Keys.welcomeSeen] == null),
             srsQuickColours = p[Keys.srsQuickColours] ?: d.srsQuickColours,
             srsQuickCount = p[Keys.srsQuickCount] ?: d.srsQuickCount,
+            srsQuickLimit = p[Keys.srsQuickLimit]?.takeIf { it in com.boldblot.backgammonplyground.ui.positions.QuizSpec.SIZES } ?: d.srsQuickLimit,
             srsCountRepeats = p[Keys.srsCountRepeats] ?: d.srsCountRepeats,
             quickQuizRight = p[Keys.quickQuizRight] ?: d.quickQuizRight,
             quizTimeSeconds = p[Keys.quizTimeSeconds] ?: d.quizTimeSeconds,
@@ -1189,18 +1234,24 @@ class SettingsStore(file: File) {
             crawfordSign = p[Keys.crawfordSign] ?: d.crawfordSign,
             errorUnit = p.enum(Keys.errorUnit, d.errorUnit),
             appTheme = p.enum(Keys.appTheme, d.appTheme),
+            controlSize = p.enum(Keys.controlSize, d.controlSize),
+            goodLuck = p.enum(Keys.goodLuck, d.goodLuck),
+            badLuck = p.enum(Keys.badLuck, d.badLuck),
+            luckFromMySide = p[Keys.luckFromMySide] ?: d.luckFromMySide,
             quickCubeCheck = p.enum(Keys.quickCubeCheck, d.quickCubeCheck),
             quizLabels = p[Keys.quizLabels] ?: d.quizLabels,
             speedTestAt = p[Keys.speedTestAt] ?: d.speedTestAt,
             speedTestResult = p[Keys.speedTestResult] ?: d.speedTestResult,
             speedTestTimes = p[Keys.speedTestTimes] ?: d.speedTestTimes,
             railRight = p[Keys.railRight] ?: d.railRight,
-            onBoardMoveButtons = p[Keys.onBoardMoveButtons] ?: d.onBoardMoveButtons,
+            moveButtons = p.enum(Keys.moveButtons, d.moveButtons),
+            chipsInToolbar = p[Keys.chipsInToolbar] ?: d.chipsInToolbar,
             libraryMax = p[Keys.libraryMax] ?: d.libraryMax,
             positionsMax = p[Keys.positionsMax] ?: d.positionsMax,
             libraryFilter = p[Keys.libraryFilter] ?: d.libraryFilter,
             librarySort = p.enum(Keys.librarySort, d.librarySort),
             gameQuiz = p[Keys.gameQuiz] ?: d.gameQuiz,
+            gamePresets = p[Keys.gamePresets] ?: d.gamePresets,
             scoreAway = p[Keys.scoreAway] ?: d.scoreAway,
             namesScale = p[Keys.namesScale] ?: d.namesScale,
             showPlayedBest = p[Keys.showPlayedBest] ?: d.showPlayedBest,
@@ -1214,6 +1265,7 @@ class SettingsStore(file: File) {
             tempPalette = (p[Keys.tempPalette] ?: d.tempPalette).coerceIn(0, 1),
             practiceAllRolls = p[Keys.practiceAllRolls] ?: d.practiceAllRolls,
             learningButton = p[Keys.learningButton] ?: d.learningButton,
+            favouriteScores = p[Keys.favouriteScores] ?: d.favouriteScores,
             pastPositions = p[Keys.pastPositions] ?: d.pastPositions,
             labelsOff = lines(p[Keys.labelsOff]).toSet(),
             myLabels = lines(p[Keys.myLabels]),
@@ -1299,6 +1351,7 @@ class SettingsStore(file: File) {
             p[Keys.cubeFast] = s.cubeFast
             p[Keys.gpuGames] = s.gpuGames
             p[Keys.fastTRoller] = s.fastTRoller
+            p[Keys.smallNet] = s.smallNet
             p[Keys.gpuBackground] = s.gpuBackground
             p[Keys.gpuLoad] = s.gpuLoad
             p[Keys.analysisBudget] = s.analysisBudget
@@ -1396,6 +1449,7 @@ class SettingsStore(file: File) {
             p[Keys.srsAlignQuick] = s.srsAlignQuick
             p[Keys.srsQuickColours] = s.srsQuickColours
             p[Keys.srsQuickCount] = s.srsQuickCount
+            p[Keys.srsQuickLimit] = s.srsQuickLimit
             p[Keys.srsCountRepeats] = s.srsCountRepeats
             p[Keys.quizTimeSeconds] = s.quizTimeSeconds
             p[Keys.quizTimedRecord] = s.quizTimedRecord
@@ -1426,18 +1480,24 @@ class SettingsStore(file: File) {
             p[Keys.crawfordSign] = s.crawfordSign
             p[Keys.errorUnit] = s.errorUnit.name
             p[Keys.appTheme] = s.appTheme.name
+            p[Keys.controlSize] = s.controlSize.name
+            p[Keys.goodLuck] = s.goodLuck.name
+            p[Keys.badLuck] = s.badLuck.name
+            p[Keys.luckFromMySide] = s.luckFromMySide
             p[Keys.quickCubeCheck] = s.quickCubeCheck.name
             p[Keys.quizLabels] = s.quizLabels
             p[Keys.speedTestAt] = s.speedTestAt
             p[Keys.speedTestResult] = s.speedTestResult
             p[Keys.speedTestTimes] = s.speedTestTimes
             p[Keys.railRight] = s.railRight
-            p[Keys.onBoardMoveButtons] = s.onBoardMoveButtons
+            p[Keys.moveButtons] = s.moveButtons.name
+            p[Keys.chipsInToolbar] = s.chipsInToolbar
             p[Keys.libraryMax] = s.libraryMax
             p[Keys.positionsMax] = s.positionsMax
             p[Keys.libraryFilter] = s.libraryFilter
             p[Keys.librarySort] = s.librarySort.name
             p[Keys.gameQuiz] = s.gameQuiz
+            p[Keys.gamePresets] = s.gamePresets
             p[Keys.scoreAway] = s.scoreAway
             p[Keys.namesScale] = s.namesScale
             p[Keys.showPlayedBest] = s.showPlayedBest
@@ -1451,6 +1511,7 @@ class SettingsStore(file: File) {
             p[Keys.tempPalette] = s.tempPalette
             p[Keys.practiceAllRolls] = s.practiceAllRolls
             p[Keys.learningButton] = s.learningButton
+            p[Keys.favouriteScores] = s.favouriteScores
             p[Keys.pastPositions] = s.pastPositions
             p[Keys.labelsOff] = s.labelsOff.joinToString("\n")
             p[Keys.myLabels] = s.myLabels.joinToString("\n")

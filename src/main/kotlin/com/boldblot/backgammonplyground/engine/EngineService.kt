@@ -107,6 +107,23 @@ class EngineService() {
         AppLog.i("Fast T-Roller ${if (on) "on" else "off"} (${e.name}${if (on && e.name != PureTdNet.COMPACT.engineName) ", luck from the compact net" else ""})")
     }
 
+    /**
+     * Fast search ([com.boldblot.backgammonplyground.data.Settings.smallNet]): applied to every PureTD before its search ([applySmallNet]).
+     * It stays off when the small network's file fails to load.
+     */
+    @Volatile var smallNet: Boolean = false
+        set(v) { field = v; smallNetFailed = false }
+    /** The small network failed to load: not tried again until the setting changes. */
+    @Volatile private var smallNetFailed = false
+
+    private fun applySmallNet(e: PureTdEngine) {
+        val on = smallNet
+        if (e.smallNet == on || (on && smallNetFailed)) return
+        val ok = e.setSmallNet(if (on) File(PureTdNative.files(), SMALL_NET_FILE).path else null)
+        if (on && !ok) { smallNetFailed = true; AppLog.error("Fast search: the small network failed to load (${e.name}); the search stays exact") }
+        else AppLog.i("Fast search ${if (on) "on" else "off"} (${e.name})")
+    }
+
     /** Money checker plays scored with the cubeful network ([PureTdEngine.cubefulCheckers]), for every PureTD. */
     @Volatile var cubefulCheckers: Boolean = true
 
@@ -368,7 +385,7 @@ class EngineService() {
     /** [kind]'s engine: PureTD (a retired engine's choice is played and analyzed by PureTD). Call on the engine thread. */
     fun get(kind: EngineKind): SearchEngine {
         if (kind.retired && retiredAsked.add(kind)) AppLog.i("${kind.label} is no longer in the app: PureTD plays and analyzes instead")
-        return engine.also { it.cubefulCheckers = cubefulCheckers; applyFast(it) }
+        return engine.also { it.cubefulCheckers = cubefulCheckers; applyFast(it); applySmallNet(it) }
     }
 
     /**
@@ -379,6 +396,7 @@ class EngineService() {
         private val e get() = get(kind())
         // PureTD's name says which network, as the engine's own does: "PureTD" or "PureTD 4L". A retired engine's choice is PureTD's.
         override val name: String get() = kind().current.let { if (it == EngineKind.PURETD) net.engineName else it.label }
+        override val prefilter: Boolean get() = e.prefilter
         override fun rankMoves(board: Board, ctx: CubeContext, d1: Int, d2: Int, plies: Int, played: Move?) = e.rankMoves(board, ctx, d1, d2, plies, played)
         override fun chooseMove(board: Board, ctx: CubeContext, d1: Int, d2: Int, level: CpuLevel) = e.chooseMove(board, ctx, d1, d2, level)
         override fun bestPlayChances(board: Board, ctx: CubeContext, d1: Int, d2: Int) = e.bestPlayChances(board, ctx, d1, d2)
@@ -521,6 +539,7 @@ class EngineService() {
             PureTdNative.nativeSetThreads(b.handle, threads)
             b.engine.cubefulCheckers = cubefulCheckers
             applyFast(b.engine)
+            applySmallNet(b.engine)
             b.engine.gamesOnErrorsOnly = gamesOnErrorsOnly
             b.engine.gamesGap = gamesGap
             b.engine.raceDepth = race
@@ -543,6 +562,9 @@ class EngineService() {
     }
 
     companion object {
+        /** The small network of the fast search (in engine-data/puretd). */
+        const val SMALL_NET_FILE = "prob5_small.ptw"
+
         const val BACKGROUND_NICE = 10
         /** The background analysis' default: a quarter of the cores, at least 1. */
         fun defaultBackgroundThreads(cores: Int) = (cores / 4).coerceAtLeast(1)

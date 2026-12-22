@@ -1,6 +1,6 @@
 /*
  * vk_mlp.c -- see vk_mlp.h.
- * Copyright (C) 2026 Bold Blot.
+ * Copyright (C) 2026 Mateusz Tunkiel.
  *
  * One compute pipeline (mlp.comp) run once per layer; the activations ping-pong between two device
  * buffers. The rows go up in a host-visible buffer and the raw outputs come back in another.

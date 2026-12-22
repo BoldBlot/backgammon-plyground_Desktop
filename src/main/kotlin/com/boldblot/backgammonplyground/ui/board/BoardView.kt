@@ -28,6 +28,8 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
@@ -199,6 +201,14 @@ class BoardGeometry(val width: Float, val height: Float, val mirrored: Boolean =
         return player to (d / (2 * radius)).toInt().coerceAtLeast(0)
     }
 
+    /** Whether [p] is in the right half between the points' tips and not on a checker of [board]. */
+    fun inEmptyMiddle(board: Board, p: Offset): Boolean {
+        if (p.x < columnLeft(6) || p.x > playRight || p.y <= surfaceTop + pointH || p.y >= surfaceBottom - pointH) return false
+        val index = hitTest(p)?.takeIf { it in 0..23 } ?: return true
+        val n = min(board.count(Player.HUMAN, index) + board.count(Player.CPU, 23 - index), 5)
+        return (if (isTop(index)) p.y - surfaceTop else surfaceBottom - p.y) > n * 2 * radius
+    }
+
     /** Hit test: point index (0..23), [BAR], [OFF] (-1) or null. */
     fun hitTest(p: Offset): Int? {
         if (p.x >= trayLeft && p.x < trayLeft + trayW) return OFF
@@ -209,6 +219,17 @@ class BoardGeometry(val width: Float, val height: Float, val mirrored: Boolean =
         val top = p.y < height / 2
         return if (top) col + 12 else 11 - col
     }
+}
+
+/** What a click on the board itself can change while a position is set up. */
+sealed interface BoardPart {
+    /** The [index]th die drawn. */
+    data class Die(val index: Int) : BoardPart
+
+    /** The empty middle of the right half, with no dice on the board. */
+    data object Roll : BoardPart
+
+    data object Cube : BoardPart
 }
 
 /**
@@ -281,17 +302,45 @@ fun BoardView(
      * the direction the stack grows adds, one checker per checker height of travel.
      */
     onEditSwipe: ((target: Int, delta: Int, barPlayer: Int) -> Unit)? = null,
+    /** Position editing: a left click on a die, the cube or the empty middle; the mouse is a hand over them. Such a click is not a point's. */
+    onPartTap: ((BoardPart) -> Unit)? = null,
 ) {
     val measurer = rememberTextMeasurer()
     var dragFrom by remember { mutableStateOf<Int?>(null) }
     var dragPos by remember { mutableStateOf(Offset.Zero) }
     var geometry by remember { mutableStateOf<BoardGeometry?>(null) }
 
+    val partTap by rememberUpdatedState(onPartTap)
+    val partNow by rememberUpdatedState<(BoardGeometry, Size, Offset, Float) -> BoardPart?> { g, size, pos, density ->
+        val cubeRect = with(androidx.compose.ui.unit.Density(density)) { cubeRect(g, size, cube, cubeOffered, cubeAside) }
+        if (((!crawford && !dmp) || cubeOffered) && cubeRect.contains(pos)) BoardPart.Cube
+        else if (dice.isNotEmpty()) g.diceRects(dice.first().owner).indexOfFirst { it.contains(pos) }.takeIf { it >= 0 }?.let { BoardPart.Die(it) }
+        else BoardPart.Roll.takeIf { g.inEmptyMiddle(board, pos) }
+    }
+    var overPart by remember { mutableStateOf(false) }
+
     var mod = modifier
+    if (onPartTap != null) {
+        mod = mod.pointerInput(Unit) {
+            awaitPointerEventScope {
+                while (true) {
+                    val e = awaitPointerEvent(PointerEventPass.Initial)
+                    val g = geometry ?: continue
+                    val pos = e.changes.firstOrNull()?.position ?: continue
+                    overPart = e.type != PointerEventType.Exit && partNow(g, Size(size.width.toFloat(), size.height.toFloat()), pos, density) != null
+                }
+            }
+        }.pointerHoverIcon(if (overPart) PointerIcon.Hand else PointerIcon.Default)
+    }
     if (onEditTap != null) {
         mod = mod.pointerInput(onEditTap) {
             detectTapGestures { pos ->
                 val g = geometry ?: return@detectTapGestures
+                val part = partTap?.let { partNow(g, Size(size.width.toFloat(), size.height.toFloat()), pos, density) }
+                if (part != null) {
+                    partTap?.invoke(part)
+                    return@detectTapGestures
+                }
                 when (val t = g.hitTest(pos)) {
                     null, OFF -> {}
                     BAR -> g.barSlotAt(pos).let { (pl, k) -> onEditTap(BAR, k, pl) }
@@ -388,7 +437,9 @@ fun BoardView(
                         if (edit == null || g == null) right?.invoke()
                         else {
                             val pos = e.changes.first().position
-                            when (val t = g.hitTest(pos)) {
+                            // Not on a die or the cube, which the left button changes.
+                            val part = partTap?.let { partNow(g, Size(size.width.toFloat(), size.height.toFloat()), pos, density) }
+                            if (part == null || part == BoardPart.Roll) when (val t = g.hitTest(pos)) {
                                 null, OFF -> {}
                                 BAR -> g.barSlotAt(pos).let { (pl, k) -> edit(BAR, k, pl) }
                                 else -> edit(t, g.slotAt(t, pos), Player.HUMAN)

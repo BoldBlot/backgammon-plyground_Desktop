@@ -1,6 +1,6 @@
 /*
  * vk_mlp.h -- a PureTD network's forward pass on a GPU through Vulkan compute (1.1).
- * Copyright (C) 2026 Bold Blot. GPU played-out games.
+ * Copyright (C) 2026 Mateusz Tunkiel. GPU played-out games.
  */
 #ifndef VK_MLP_H
 #define VK_MLP_H

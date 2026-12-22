@@ -29,18 +29,19 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.SwapVert
-import androidx.compose.material3.Button
+import com.boldblot.backgammonplyground.ui.controls.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material3.AssistChipDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import com.boldblot.backgammonplyground.ui.controls.DropdownMenu
+import com.boldblot.backgammonplyground.ui.controls.DropdownMenuItem
+import com.boldblot.backgammonplyground.ui.components.rowPointer
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import com.boldblot.backgammonplyground.ui.controls.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.boldblot.backgammonplyground.ui.controls.IconButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -56,10 +57,8 @@ import kotlinx.coroutines.launch
 import com.boldblot.backgammonplyground.ui.components.desktopVerticalScroll
 
 /**
- * The one layout of the lists in My positions (a folder, All positions, No folder, New errors, New Marked, Learned).
- * Portrait: the top bar holds the back arrow and the [title] (and [topActions], a help button); the [options]
- * (sort, filter) are a row under it and the [actions] (white buttons) a bar at the bottom. Landscape: a side column
- * holds the options first, then the actions, on the side of Settings → Board → side column ([railRight]).
+ * The layout of a set's list of positions: the top bar holds the [title] (and [topActions]); a side column holds the
+ * [options] (sort, filter) first, then the [actions], on the side of Settings → Board → side column ([railRight]).
  * Selecting keeps the layout: the screen passes the selection's actions ([SelectionActions]) as [actions].
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -180,10 +179,17 @@ fun ListRow(
     actions: (@Composable RowScope.() -> Unit)? = null,
     /** Under the board and the lines, the row's full width (a position's tags). */
     footer: (@Composable () -> Unit)? = null,
+    /** What the right button offers; [close] shuts the menu. */
+    menu: (@Composable ColumnScope.(close: () -> Unit) -> Unit)? = null,
     lines: @Composable ColumnScope.() -> Unit,
 ) {
     val showActions = actions != null && selected == null
-    Card(Modifier.fillMaxWidth().padding(vertical = 4.dp).combinedClickable(onLongClick = onLongClick, onClick = onClick)) {
+    var open by remember { mutableStateOf(false) }
+    if (menu != null) DropdownMenu(expanded = open, onDismissRequest = { open = false }, atPointer = true) { menu { open = false } }
+    Card(
+        Modifier.fillMaxWidth().padding(vertical = 4.dp).combinedClickable(onLongClick = onLongClick, onClick = onClick)
+            .rowPointer(onPress = { _, _ -> }, onMenu = { if (menu != null) open = true }),
+    ) {
         Column(Modifier.fillMaxWidth()) {
         Box(Modifier.fillMaxWidth()) {
             Row(Modifier.padding(8.dp)) {

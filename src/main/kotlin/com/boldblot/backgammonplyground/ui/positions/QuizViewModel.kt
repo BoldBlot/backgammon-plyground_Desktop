@@ -185,6 +185,8 @@ data class QuizState(
     val unrecorded: Boolean = false,
     /** Snapshot of Settings.srsCountRepeats when this round started, so mid-round changes cannot skew score/total. */
     val countRepeats: Boolean = false,
+    /** The Due order: the header says what is left instead of the question's number. */
+    val due: Boolean = false,
 ) {
     /** Whether [sp] is shown as the opponent's decision, and how. */
     fun viewOf(sp: SavedPosition): TheirView? = theirView.takeIf { sp.id in theirs }
@@ -335,7 +337,7 @@ class QuizViewModel(
                 loading = false, settings = it.settings, queue = list, total = list.size, finished = list.isEmpty(),
                 friend = friend, detached = detached, setQuiz = set != null, gameTitle = gameTitle, theirs = theirs, theirView = game?.theirView ?: TheirView.COLOUR,
                 timeLimitMs = spec.seconds * 1000L, unrecorded = !spec.record && !friend,
-                countRepeats = countRepeats,
+                countRepeats = countRepeats, due = spec.order == QuizOrder.DUE && !detached,
             )
         }
         if (spec.seconds > 0) AppLog.i("Quiz: timed, ${spec.seconds} s per position, ${list.size} positions, results ${if (keep) "included" else "not saved"}")

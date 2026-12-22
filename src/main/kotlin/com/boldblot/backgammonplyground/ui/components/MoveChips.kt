@@ -11,7 +11,7 @@ import androidx.compose.material.icons.filled.Casino
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.KeyboardDoubleArrowUp
-import androidx.compose.material3.AssistChip
+import com.boldblot.backgammonplyground.ui.controls.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -79,10 +79,10 @@ fun ViewArrows(
     size: androidx.compose.ui.unit.Dp = 36.dp,
 ) {
     Row(modifier) {
-        androidx.compose.material3.IconButton(onClick = onBack, enabled = canBack, modifier = Modifier.size(size)) {
+        com.boldblot.backgammonplyground.ui.controls.IconButton(onClick = onBack, enabled = canBack, modifier = Modifier.size(size)) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, "Previous position")
         }
-        androidx.compose.material3.IconButton(onClick = onForward, enabled = canForward, modifier = Modifier.size(size)) {
+        com.boldblot.backgammonplyground.ui.controls.IconButton(onClick = onForward, enabled = canForward, modifier = Modifier.size(size)) {
             Icon(Icons.AutoMirrored.Filled.ArrowForward, "Next position")
         }
     }
@@ -93,7 +93,7 @@ fun ViewArrows(
 fun MarkChip(on: Boolean, enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
     // Pressed: negative colours (as Undo and Done), so it is easy to see; unpressed stays as it was.
-    androidx.compose.material3.FilterChip(
+    com.boldblot.backgammonplyground.ui.controls.FilterChip(
         selected = on, onClick = onClick, enabled = enabled, modifier = modifier,
         colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
             selectedContainerColor = scheme.inverseSurface, selectedLabelColor = scheme.inverseOnSurface,

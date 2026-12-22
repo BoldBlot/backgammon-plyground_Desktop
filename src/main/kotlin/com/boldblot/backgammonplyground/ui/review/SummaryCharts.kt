@@ -2,6 +2,7 @@ package com.boldblot.backgammonplyground.ui.review
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.border
 import com.boldblot.backgammonplyground.ui.components.desktopHorizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -34,6 +35,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -48,6 +50,9 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextMeasurer
@@ -64,6 +69,8 @@ import com.boldblot.backgammonplyground.core.GameAnalytics
 import com.boldblot.backgammonplyground.core.MatchAnalytics
 import com.boldblot.backgammonplyground.core.Player
 import com.boldblot.backgammonplyground.core.Severity
+import com.boldblot.backgammonplyground.core.halfMoveOf
+import com.boldblot.backgammonplyground.core.rollOf
 import com.boldblot.backgammonplyground.ui.board.BoardColors
 import com.boldblot.backgammonplyground.ui.components.chanceShades
 import com.boldblot.backgammonplyground.ui.theme.Quality
@@ -127,7 +134,10 @@ internal fun computeAxisTicks(
 }
 
 @Composable
-fun MatchProgressionChart(match: MatchAnalytics, colors: BoardColors, youLabel: String, cpuLabel: String, modifier: Modifier = Modifier) {
+fun MatchProgressionChart(
+    match: MatchAnalytics, colors: BoardColors, youLabel: String, cpuLabel: String, modifier: Modifier = Modifier,
+    onGo: ((gameNumber: Int, decisionIndex: Int?) -> Unit)? = null,
+) {
     if (match.matchLength <= 0) {
         EmptyChartNote("Match progression (MWC %) is available for match play.", modifier)
         return
@@ -158,6 +168,7 @@ fun MatchProgressionChart(match: MatchAnalytics, colors: BoardColors, youLabel: 
         yMax = 100.0,
         yTicks = yTicks,
         xTickLabel = { i -> if (i % 4 == 0) "${i + 1}" else null },
+        onClick = onGo?.let { go -> { i -> match.progressionAt(i)?.let { (game, decision) -> go(game, decision) } } },
     ) { geom ->
         for (t in listOf(0.0, 25.0, 50.0, 75.0, 100.0)) {
             val yy = geom.yOf(t)
@@ -216,7 +227,10 @@ fun MatchProgressionChart(match: MatchAnalytics, colors: BoardColors, youLabel: 
 }
 
 @Composable
-fun GameWinningChancesChart(game: GameAnalytics, colors: BoardColors, youLabel: String, cpuLabel: String, modifier: Modifier = Modifier) {
+fun GameWinningChancesChart(
+    game: GameAnalytics, colors: BoardColors, youLabel: String, cpuLabel: String, modifier: Modifier = Modifier,
+    onGo: ((gameNumber: Int, decisionIndex: Int?) -> Unit)? = null, marked: Int? = null,
+) {
     val moves = game.halfMoves
     if (moves.isEmpty() || moves.all { it.probs == null }) {
         EmptyChartNote("No analyzed moves available for Winning chances.", modifier)
@@ -244,6 +258,8 @@ fun GameWinningChancesChart(game: GameAnalytics, colors: BoardColors, youLabel: 
         yMax = 100.0,
         yTicks = yTicks,
         xTickLabel = { i -> if (i % 4 == 0) "${i + 1}" else null },
+        onClick = onGo?.let { go -> { i -> go(game.gameNumber, game.halfMoves[i].decision) } },
+        markIndex = marked?.let { game.halfMoveOf(it) },
     ) { geom ->
         // Pass 1: stacked area polygons per contiguous analyzed segment
         var start = 0
@@ -329,7 +345,10 @@ fun GameWinningChancesChart(game: GameAnalytics, colors: BoardColors, youLabel: 
 }
 
 @Composable
-fun GameEquityChart(game: GameAnalytics, colors: BoardColors, youLabel: String, cpuLabel: String, modifier: Modifier = Modifier) {
+fun GameEquityChart(
+    game: GameAnalytics, colors: BoardColors, youLabel: String, cpuLabel: String, modifier: Modifier = Modifier,
+    onGo: ((gameNumber: Int, decisionIndex: Int?) -> Unit)? = null, marked: Int? = null,
+) {
     val moves = game.halfMoves
     if (moves.isEmpty() || moves.all { it.equity == null }) {
         EmptyChartNote("No analyzed moves available for Equity.", modifier)
@@ -359,6 +378,8 @@ fun GameEquityChart(game: GameAnalytics, colors: BoardColors, youLabel: String, 
         yMax = yMax,
         yTicks = ticks,
         xTickLabel = { i -> if (i % 4 == 0) "${i + 1}" else null },
+        onClick = onGo?.let { go -> { i -> go(game.gameNumber, game.halfMoves[i].decision) } },
+        markIndex = marked?.let { game.halfMoveOf(it) },
     ) { geom ->
         drawHorizontalGrid(geom, ticks, ink, outlineVar)
         val y0 = geom.yOf(0.0)
@@ -384,6 +405,7 @@ fun MatchErrorsChart(
     youLabel: String,
     cpuLabel: String,
     modifier: Modifier = Modifier,
+    onGo: ((gameNumber: Int, decisionIndex: Int?) -> Unit)? = null,
 ) {
     var showYou by rememberSaveable { mutableStateOf(true) }
     var showCpu by rememberSaveable { mutableStateOf(true) }
@@ -453,6 +475,7 @@ fun MatchErrorsChart(
         yMax = yMax,
         yTicks = ticks,
         xTickLabel = { i -> groups[i].first },
+        onClick = onGo?.let { go -> { i -> match.games.getOrNull(i)?.let { go(it.gameNumber, null) } } },
         controls = {
             ChartCheckbox(youLabel, showYou, colors.human) { showYou = it }
             ChartCheckbox(cpuLabel, showCpu, colors.cpu) { showCpu = it }
@@ -499,6 +522,8 @@ fun GameErrorsChart(
     youLabel: String,
     cpuLabel: String,
     modifier: Modifier = Modifier,
+    onGo: ((gameNumber: Int, decisionIndex: Int?) -> Unit)? = null,
+    marked: Int? = null,
 ) {
     var showMoves by rememberSaveable { mutableStateOf(true) }
     var showDoubles by rememberSaveable { mutableStateOf(true) }
@@ -553,6 +578,8 @@ fun GameErrorsChart(
         yMax = yMax,
         yTicks = ticks,
         xTickLabel = { i -> if (i % 4 == 0) "${i + 1}" else null },
+        onClick = onGo?.let { go -> { i -> go(game.gameNumber, game.halfMoves[i].errorDecision(showMoves, showDoubles, showTakes)) } },
+        markIndex = marked?.let { game.halfMoveOf(it) },
         controls = {
             ChartCheckbox("Moves", showMoves) { showMoves = it }
             ChartCheckbox("Doubles", showDoubles) { showDoubles = it }
@@ -594,7 +621,10 @@ fun GameErrorsChart(
 }
 
 @Composable
-fun MatchLuckChart(match: MatchAnalytics, colors: BoardColors, modifier: Modifier = Modifier) {
+fun MatchLuckChart(
+    match: MatchAnalytics, colors: BoardColors, modifier: Modifier = Modifier,
+    onGo: ((gameNumber: Int, decisionIndex: Int?) -> Unit)? = null,
+) {
     val isMatch = match.matchLength > 0
     var unitOrdinal by rememberSaveable(isMatch) { mutableIntStateOf(ChartMetricUnit.PER_MOVE.ordinal) }
     val unit = ChartMetricUnit.entries.getOrElse(unitOrdinal) { ChartMetricUnit.PER_MOVE }
@@ -662,6 +692,7 @@ fun MatchLuckChart(match: MatchAnalytics, colors: BoardColors, modifier: Modifie
         yMax = yMax,
         yTicks = ticks,
         xTickLabel = { i -> bars[i].first },
+        onClick = onGo?.let { go -> { i -> match.games.getOrNull(i)?.let { go(it.gameNumber, null) } } },
         controls = {
             if (isMatch) ChartRadio("Show as Cost", unit == ChartMetricUnit.COST) { unitOrdinal = ChartMetricUnit.COST.ordinal }
             ChartRadio("Show as Equity", unit == ChartMetricUnit.EQUITY) { unitOrdinal = ChartMetricUnit.EQUITY.ordinal }
@@ -697,6 +728,8 @@ fun GameLuckChart(
     youLabel: String,
     cpuLabel: String,
     modifier: Modifier = Modifier,
+    onGo: ((gameNumber: Int, decisionIndex: Int?) -> Unit)? = null,
+    marked: Int? = null,
 ) {
     val isMatch = matchLength > 0
     var showAsCost by rememberSaveable(isMatch) { mutableStateOf(isMatch) }
@@ -745,6 +778,8 @@ fun GameLuckChart(
         yMax = yMax,
         yTicks = ticks,
         xTickLabel = { i -> if (i % 4 == 0) "${i + 1}" else null },
+        onClick = onGo?.let { go -> { i -> go(game.gameNumber, game.luckRolls[i].decision.takeIf { it >= 0 }) } },
+        markIndex = marked?.let { game.rollOf(it) },
         controls = if (isMatch) ({
             ChartCheckbox("Show as Cost", showAsCost) { showAsCost = it }
         }) else null,
@@ -826,6 +861,10 @@ private fun StickyYAxisChart(
     yTicks: List<YTick>,
     xTickLabel: (Int) -> String?,
     controls: (@Composable () -> Unit)? = null,
+    /** A click on the plot, with the index of the column under the pointer. */
+    onClick: ((Int) -> Unit)? = null,
+    /** The column of the decision on the board. */
+    markIndex: Int? = null,
     drawPlot: DrawScope.(ChartPlotGeometry) -> Unit,
 ) {
     val density = LocalDensity.current
@@ -851,6 +890,11 @@ private fun StickyYAxisChart(
             val stretches = minContentPx < viewportPlotPx
             val effectiveStepPx = if (stretches) viewportPlotPx / totalItems.coerceAtLeast(1) else rawStepPx
             val plotWidthDp = with(density) { maxOf(viewportPlotPx, minContentPx).toDp() }
+            val click = rememberUpdatedState(onClick)
+            val pointer = if (onClick == null) Modifier else Modifier.pointerHoverIcon(PointerIcon.Hand)
+                .pointerInput(effectiveStepPx, totalItems) {
+                    detectTapGestures { at -> click.value?.invoke(floor(at.x / effectiveStepPx).toInt().coerceIn(0, (totalItems - 1).coerceAtLeast(0))) }
+                }
 
             val first = (floor(scrollState.value / effectiveStepPx).toInt() + 1).coerceIn(1, totalItems.coerceAtLeast(1))
             val last = (ceil((scrollState.value + viewportPlotPx - 2f) / effectiveStepPx).toInt()).coerceIn(first, totalItems.coerceAtLeast(1))
@@ -868,9 +912,9 @@ private fun StickyYAxisChart(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Row(
+                    FlowRow(
                         Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
+                        itemVerticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         legend.forEach { item ->
@@ -932,7 +976,7 @@ private fun StickyYAxisChart(
                     }
 
                     Box(Modifier.weight(1f).fillMaxHeight().desktopHorizontalScroll(scrollState, wheel = true)) {
-                        Canvas(Modifier.width(plotWidthDp).fillMaxHeight()) {
+                        Canvas(Modifier.width(plotWidthDp).fillMaxHeight().then(pointer)) {
                             val plotTop = topPadDp.toPx()
                             val plotBottom = (size.height - xAxisHeightDp.toPx()).coerceAtLeast(plotTop + 1f)
                             val geom = ChartPlotGeometry(
@@ -944,6 +988,10 @@ private fun StickyYAxisChart(
                                 yMax = yMax,
                             )
                             drawPlot(geom)
+                            if (markIndex != null) {
+                                val x = geom.xCenter(markIndex)
+                                drawLine(ink, Offset(x, plotTop), Offset(x, plotBottom), strokeWidth = 1.dp.toPx())
+                            }
 
                             // X-axis footer band
                             drawRect(surfaceLow, Offset(0f, plotBottom), Size(size.width, size.height - plotBottom))

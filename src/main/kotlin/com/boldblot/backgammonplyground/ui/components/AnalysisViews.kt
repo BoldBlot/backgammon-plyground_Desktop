@@ -228,7 +228,7 @@ fun ChancesBar(probs: List<Float>, left: Color, right: Color, modifier: Modifier
     val r = chanceShades(right)
     val mine = listOf(probs[2] to l[2], probs[1] - probs[2] to l[1], win - probs[1] to l[0])
     val theirs = listOf(lose - probs[3] to r[0], probs[3] - probs[4] to r[1], probs[4] to r[2])
-    Row(modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(5.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
+    Row(Modifier.then(modifier).fillMaxWidth().height(10.dp).clip(RoundedCornerShape(5.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
         for ((w, c) in mine) if (w > 0.0005f) Box(Modifier.weight(w).fillMaxHeight().background(c))
         Box(Modifier.width(2.dp).fillMaxHeight().background(MaterialTheme.colorScheme.surface))
         for ((w, c) in theirs) if (w > 0.0005f) Box(Modifier.weight(w).fillMaxHeight().background(c))
@@ -305,7 +305,13 @@ fun CandidateList(
     levels: List<Pair<String, Depth>> = emptyList(),
     /** A Ctrl- or Shift-click on row i; [shown] are the rows listed, in order. Without it they click as any other. */
     onMultiSelect: ((i: Int, ctrl: Boolean, shift: Boolean, shown: List<Int>) -> Unit)? = null,
-) {
+    /** With [detailed]: one line a play, and the chances of the selected one only (the hint in a game). */
+    oneLine: Boolean = false,
+) = androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+    // Where there is room the chances stand beside the play instead of below it.
+    val wide = maxWidth >= 620.dp
+    val both = maxWidth >= 880.dp
+    val open = selectedIndex ?: highlightIndex.takeIf { !oneLine }
     val best = analysis.bestEquity
     val window = androidx.compose.ui.platform.LocalWindowInfo.current
     // The mouse wheel steps through the plays shown (card #21), as the arrow keys step the selection elsewhere. At the first and
@@ -329,18 +335,15 @@ fun CandidateList(
             val isPlayed = i == highlightIndex
             // The played row is tinted with its severity's colour and outlined.
             val bg = when {
-                // Several picked rows get a light tint, so that all their numbers stay readable; the outline marks them.
-                i == selectedIndex || i in marked -> MaterialTheme.colorScheme.primary.copy(alpha = if (marked.size >= 2) 0.14f else if (dark()) 0.55f else 0.38f)
                 isPlayed -> severityFill(sev).copy(alpha = if (dark()) 0.22f else 0.45f)
+                // A light tint, so that the row's numbers stay readable; the outline marks it.
+                i == selectedIndex || i in marked -> MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
                 else -> Color.Transparent
             }
             var menu by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
             androidx.compose.foundation.layout.Box {
-            if (onLevel != null) androidx.compose.material3.DropdownMenu(
-                expanded = menu, onDismissRequest = { menu = false },
-                // A border and a shadow, so that the menu stands out from the list behind it (GitHub #10).
-                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                shadowElevation = 8.dp,
+            if (onLevel != null) com.boldblot.backgammonplyground.ui.controls.DropdownMenu(
+                expanded = menu, onDismissRequest = { menu = false }, atPointer = true,
             ) {
                 val n = if (i in marked && marked.size >= 2) marked.size else 1
                 Text(
@@ -351,8 +354,8 @@ fun CandidateList(
                 for ((name, level) in levels) {
                     // One play picked: a check mark by the level it was evaluated at.
                     val current = n == 1 && sameLevel(level, depth)
-                    androidx.compose.material3.DropdownMenuItem(
-                        text = { Text(name, fontWeight = if (current) FontWeight.Bold else null) },
+                    com.boldblot.backgammonplyground.ui.controls.DropdownMenuItem(
+                        text = { LevelLabel(name, levelTime(level, cube = false, match = levels.any { it.second.search != null })) },
                         leadingIcon = { DepthIcon(level, Modifier.size(width = 12.dp, height = 14.dp)) },
                         trailingIcon = if (current) ({ Icon(Icons.Default.Check, "current level", Modifier.size(18.dp)) }) else null,
                         onClick = { menu = false; onLevel(i, level) },
@@ -383,7 +386,7 @@ fun CandidateList(
                         if (onDeepen != null) it.combinedClickable(onClick = click, onLongClick = { onDeepen(i, c) })
                         else if (onSelect != null) it.clickable(onClick = click) else it
                     }
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                    .padding(horizontal = 8.dp, vertical = if (oneLine) 3.dp else 4.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     DepthIcon(depth, Modifier.size(width = 12.dp, height = 14.dp), xg = com.boldblot.backgammonplyground.core.XgImport.rollerDots(c, analysis), book = com.boldblot.backgammonplyground.core.XgImport.isBook(c, analysis), rollout = com.boldblot.backgammonplyground.core.XgImport.isRollout(c, analysis))
@@ -393,17 +396,34 @@ fun CandidateList(
                     Text(
                         MoveNotation.format(board, player, c.move),
                         Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.bodyLarge,
+                        style = MaterialTheme.typography.bodyMedium,
                         fontWeight = if (isPlayed) FontWeight.Bold else FontWeight.Medium,
                     )
                     if (i in triedIndices) TryMarker("tried", Severity.INACCURACY)
                     if (i == finalIndex) TryMarker("final", Severity.NONE)
                     if (i == checkIndex) Tag("my answer")
                     if (isPlayed) Tag(playedLabel)
-                    if (i == 0) Text(eq(c.equity), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodyMedium)
-                    else ErrorPill("(${errText(diff)})", sev, mono = true)
+                    // In columns: the chances as a bar and in numbers (both players' where they fit), then the equity.
+                    val columns = detailed && wide && !oneLine
+                    if (columns) {
+                        ChancesBar(c.probs, moverColor, opponentColor, Modifier.width(150.dp))
+                        val (me, them) = odds(c.probs)
+                        for (side in if (both) listOf(me, them) else listOf(me)) Text(
+                            side, Modifier.width(172.dp).padding(start = 10.dp), maxLines = 1, softWrap = false,
+                            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    androidx.compose.foundation.layout.Box(if (columns) Modifier.width(96.dp) else Modifier, contentAlignment = Alignment.CenterEnd) {
+                        if (i == 0) Text(eq(c.equity), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodyMedium)
+                        else ErrorPill("(${errText(diff)})", sev, mono = true)
+                    }
                 }
-                if (detailed) {
+                if (detailed && !wide && !oneLine) Row(Modifier.padding(start = 36.dp, top = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                    ChancesBar(c.probs, moverColor, opponentColor, Modifier.weight(1f).height(6.dp))
+                    Text("  ${pct(c.probs[0])}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                }
+                // The numbers of the play looked at; the bars show the others'.
+                if (detailed && (!wide || oneLine) && i == open) {
                     val (me, them) = odds(c.probs)
                     FlowRow(Modifier.padding(start = 36.dp, top = 2.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         OddsChip(moverColor, moverRim, me)
@@ -662,7 +682,7 @@ private fun CubelessEquityBar(e: CubelessEquity, onInfo: (() -> Unit)?) {
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Cubeless equity", style = MaterialTheme.typography.labelMedium)
-                if (onInfo != null) androidx.compose.material3.IconButton(onClick = onInfo, Modifier.size(28.dp)) {
+                if (onInfo != null) com.boldblot.backgammonplyground.ui.controls.IconButton(onClick = onInfo, Modifier.size(28.dp)) {
                     Icon(
                         Icons.Outlined.Info, "Cube information",
                         Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary,
@@ -816,7 +836,7 @@ fun EvaluateButton(
     onStart: (com.boldblot.backgammonplyground.ui.review.ReanalyzeRequest) -> Unit,
 ) {
     var asking by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
-    androidx.compose.material3.Button(onClick = { asking = true }, enabled = enabled) { Text("Evaluate $count moves") }
+    com.boldblot.backgammonplyground.ui.controls.Button(onClick = { asking = true }, enabled = enabled) { Text("Evaluate $count moves") }
     if (asking) com.boldblot.backgammonplyground.ui.review.ReanalyzeDialog(
         settings, gameNumber = null, onDismiss = { asking = false }, match = match, title = "Evaluate $count moves", confirm = "Evaluate",
         note = "Only the picked moves are searched; the others keep their values.",

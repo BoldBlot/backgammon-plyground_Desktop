@@ -26,7 +26,7 @@ import com.boldblot.backgammonplyground.core.XgImport
 import com.boldblot.backgammonplyground.core.Depth
 import com.boldblot.backgammonplyground.ui.components.drawDepthIcon
 import com.boldblot.backgammonplyground.AppLog
-import androidx.compose.material3.IconButton
+import com.boldblot.backgammonplyground.ui.controls.IconButton
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,10 +36,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BookmarkAdd
-import androidx.compose.material3.AssistChip
+import com.boldblot.backgammonplyground.ui.controls.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.DropdownMenuItem
+import com.boldblot.backgammonplyground.ui.controls.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
@@ -235,6 +235,7 @@ fun ShareCommands(
     /** Without [lines]: the top-5 entry still works and calls this (analyze first, or say why not). */
     noAnalysis: (() -> Unit)? = null,
 ) {
+    com.boldblot.backgammonplyground.ui.shell.ShowPosition(xgid)
     val scope = rememberCoroutineScope()
     val unit = LocalErrorUnit.current
     val chances = com.boldblot.backgammonplyground.ui.components.LocalShareChances.current
@@ -566,7 +567,12 @@ object PositionShare {
         y += text * 0.4f
         if (footer) {
             y += small * 0.1f
-            if (label != null) c.string("Analysis: $label", pad, y, smallSans, paint(grey))
+            if (label != null) {
+                // A long label (", prefilter" after a T-Roller's) would run into the site's name: drawn smaller then.
+                val caption = "Analysis: $label"
+                val scale = footerLabelScale(smallSans.measureTextWidth(caption), smallSans.measureTextWidth(SITE), w - 2 * pad, small)
+                c.string(caption, pad, y, if (scale < 1f) Font(sansFace, small * scale) else smallSans, paint(grey))
+            }
             c.string(SITE, w - pad, y, smallSans, paint(grey), alignRight = true)
             if (credit != null) {
                 y += small * 1.4f
@@ -620,6 +626,15 @@ object PositionShare {
 
     /** The site named at the foot of a picture with an analysis. */
     const val SITE = "boldblot.com"
+
+    /**
+     * The scale (1 when it fits) at which the footer's analysis label, [labelWidth] wide at full size, is drawn so that it ends at
+     * least [gap] before the site's name, [siteWidth] wide at the right end of the [lineWidth] between the margins.
+     */
+    fun footerLabelScale(labelWidth: Float, siteWidth: Float, lineWidth: Float, gap: Float): Float {
+        val room = lineWidth - siteWidth - gap
+        return if (labelWidth <= room) 1f else (room / labelWidth).coerceAtLeast(0f)
+    }
 
     /**
      * An analysis label as a shared picture prints it: PureTD's network named either way, "PureTD 5L 3-ply"
@@ -721,11 +736,11 @@ fun SharePositionItems(
     val checkers = settings?.let { com.boldblot.backgammonplyground.ui.board.boardColorsFor(it) }?.let {
         PositionShare.ScoreCheckers(it.human.toArgb(), it.humanRim.toArgb(), it.cpu.toArgb(), it.cpuRim.toArgb())
     }
-    androidx.compose.material3.DropdownMenuItem(
+    com.boldblot.backgammonplyground.ui.controls.DropdownMenuItem(
         text = { Text("Copy position") }, onClick = { onDone(); PositionShare.text(PositionText.of(xgid, lines, label, PositionText.PROGRAM)) },
     )
-    androidx.compose.material3.DropdownMenuItem(text = { Text("Copy XGID") }, onClick = { onDone(); PositionShare.text(xgid) })
-    androidx.compose.material3.DropdownMenuItem(text = { Text("Copy text diagram") }, onClick = { onDone(); PositionShare.diagram(xgid) })
+    com.boldblot.backgammonplyground.ui.controls.DropdownMenuItem(text = { Text("Copy XGID") }, onClick = { onDone(); PositionShare.text(xgid) })
+    com.boldblot.backgammonplyground.ui.controls.DropdownMenuItem(text = { Text("Copy text diagram") }, onClick = { onDone(); PositionShare.diagram(xgid) })
     suspend fun board() = PositionShare.withAnalysis(capture.image().asSkiaBitmap(), title, emptyList(), null, unit, checkers = checkers)
     ShareItem(
         "Save the board as a picture…",

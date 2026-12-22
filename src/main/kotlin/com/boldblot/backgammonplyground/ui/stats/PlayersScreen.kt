@@ -1,5 +1,9 @@
 package com.boldblot.backgammonplyground.ui.stats
 
+import androidx.compose.foundation.background
+import com.boldblot.backgammonplyground.data.rollingXpPrPoints
+import com.boldblot.backgammonplyground.ui.components.RowSelection
+import com.boldblot.backgammonplyground.ui.components.listKeys
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,26 +32,22 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Merge
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
+import com.boldblot.backgammonplyground.ui.controls.AlertDialog
+import com.boldblot.backgammonplyground.ui.controls.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
+import com.boldblot.backgammonplyground.ui.controls.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.boldblot.backgammonplyground.ui.controls.IconButton
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import com.boldblot.backgammonplyground.ui.controls.OutlinedButton
+import com.boldblot.backgammonplyground.ui.controls.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.boldblot.backgammonplyground.ui.controls.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -83,8 +83,8 @@ import com.boldblot.backgammonplyground.data.PeriodFilter
 import com.boldblot.backgammonplyground.data.PrPoint
 import com.boldblot.backgammonplyground.data.StatsFilter
 import com.boldblot.backgammonplyground.data.aggregateStats
+import com.boldblot.backgammonplyground.data.lastMatches
 import com.boldblot.backgammonplyground.data.matchesInLastXp
-import com.boldblot.backgammonplyground.data.rollingXpPr
 import com.boldblot.backgammonplyground.ui.components.Labelled
 import com.boldblot.backgammonplyground.ui.components.LineChart
 import com.boldblot.backgammonplyground.ui.components.ScrollingLazyColumn
@@ -110,7 +110,32 @@ private data class ProfileListRow(
     val pr: Double?,
     val rating: ProfileRating?,
     val lastPlayedAt: Long?,
+    /** The matches to a number of points this player won and lost against the user. */
+    val beatMe: Int = 0,
+    val lostToMe: Int = 0,
 )
+
+/** The columns of the list of players; [width] 0: the name's, which takes the rest. */
+private enum class PlayerColumn(val title: String, val width: Int) {
+    NAME("Name", 0), MATCHES("Matches", 72), PR("PR", 48), RATING("Rating", 60), AGAINST("Vs you", 64), PLAYED("Last played", 104),
+}
+
+/** The list by [column], the other way round with [down]; a player without a value comes last either way. */
+private fun sortedRows(rows: List<ProfileListRow>, column: PlayerColumn, down: Boolean): List<ProfileListRow> {
+    fun <T : Comparable<T>> by(value: (ProfileListRow) -> T?): List<ProfileListRow> {
+        val (known, unknown) = rows.partition { value(it) != null }
+        val up = known.sortedBy { value(it)!! }
+        return (if (down) up.reversed() else up) + unknown
+    }
+    return when (column) {
+        PlayerColumn.NAME -> by { it.profile.name.lowercase() }
+        PlayerColumn.MATCHES -> by { it.matches }
+        PlayerColumn.PR -> by { it.pr }
+        PlayerColumn.RATING -> by { it.rating?.rating }
+        PlayerColumn.AGAINST -> by { r -> (r.beatMe - r.lostToMe).takeIf { r.beatMe + r.lostToMe > 0 } }
+        PlayerColumn.PLAYED -> by { it.lastPlayedAt }
+    }
+}
 
 private data class LoadedPlayersData(
     val matches: List<MatchEntity>,
@@ -182,7 +207,19 @@ private suspend fun loadPlayersData(
             decisions += perf.decisions
         }
         val pr = if (decisions > 0) XgRules.PR_SCALE * totalError / decisions else null
+        var beatMe = 0
+        var lostToMe = 0
+        if (!prof.isMe) for (m in relevant) {
+            if (m.length == 0 || !m.inStats || m.winner == null) continue
+            val side = sideForProfile(m, prof, storedProfiles, meName) ?: continue
+            val (s0, s1) = Profiles.sides(m.cpuLevel, m.imported, meName)
+            val other = (if (side == Player.HUMAN) s1 else s0) ?: continue
+            if (!Profiles.profileOf(other, storedProfiles, meName).let { it.isMe || Profiles.isMeName(other, storedProfiles, meName) }) continue
+            if (m.winner == side) beatMe++ else lostToMe++
+        }
         ProfileListRow(
+            beatMe = beatMe,
+            lostToMe = lostToMe,
             profile = prof,
             matches = relevant.size,
             pr = pr,
@@ -226,13 +263,17 @@ fun PlayersBody(
     val loaded = data ?: return Box(modifier.fillMaxSize()) { CircularProgressIndicator(Modifier.align(Alignment.Center)) }
 
     var query by rememberSaveable { mutableStateOf("") }
-    val filtered = remember(loaded.rows, query) {
+    // The column the list is sorted by; null: me first, then the most played.
+    var sortBy by rememberSaveable { mutableStateOf<String?>(null) }
+    var sortDown by rememberSaveable { mutableStateOf(false) }
+    val filtered = remember(loaded.rows, query, sortBy, sortDown) {
         val q = Profiles.normalize(query)
-        if (q.isEmpty()) loaded.rows
+        val found = if (q.isEmpty()) loaded.rows
         else loaded.rows.filter { r ->
             Profiles.normalize(r.profile.name).contains(q) ||
                 r.profile.aliases.any { Profiles.normalize(it).contains(q) }
         }
+        PlayerColumn.entries.firstOrNull { it.name == sortBy }?.let { sortedRows(found, it, sortDown) } ?: found
     }
 
     val listPane: @Composable (Modifier, String?) -> Unit = { m, activeId ->
@@ -248,41 +289,62 @@ fun PlayersBody(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
             )
-            ScrollingLazyColumn(Modifier.weight(1f)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                PlayerColumn.entries.forEach { c ->
+                    val on = sortBy == c.name
+                    PlayerCell(
+                        c, c.title + if (on) (if (sortDown) " ▼" else " ▲") else "",
+                        Modifier.clickable {
+                            // Names start at A, figures at the most.
+                            if (on) sortDown = !sortDown else { sortBy = c.name; sortDown = c != PlayerColumn.NAME && c != PlayerColumn.PR }
+                        }.padding(vertical = 6.dp),
+                        bold = on, muted = true,
+                    )
+                }
+            }
+            HorizontalDivider()
+            // The list's keys: arrows move the highlight (with a profile open, the page follows), Enter opens.
+            val ids = filtered.map { it.profile.id }
+            val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+            var picked by remember(activeId) { mutableStateOf(activeId) }
+            val state = androidx.compose.foundation.lazy.rememberLazyListState()
+            LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+            LaunchedEffect(picked) {
+                val i = ids.indexOf(picked)
+                val seen = state.layoutInfo.visibleItemsInfo
+                if (i >= 0 && seen.isNotEmpty() && (i <= seen.first().index || i >= seen.last().index)) {
+                    state.scrollToItem(if (i <= seen.first().index) i else (i - seen.size + 2).coerceAtLeast(0))
+                }
+            }
+            ScrollingLazyColumn(
+                Modifier.weight(1f).listKeys(
+                    focus, ids, RowSelection(setOfNotNull(picked), picked),
+                    onSelect = { sel -> sel.cursor?.let { picked = it; if (activeId != null) onSelectProfile(it) } },
+                    onOpen = { onSelectProfile(it) }, name = { id -> filtered.firstOrNull { it.profile.id == id }?.profile?.name.orEmpty() },
+                    page = { (state.layoutInfo.visibleItemsInfo.size - 1).coerceAtLeast(1) },
+                ),
+                state,
+            ) {
                 items(filtered, key = { it.profile.id }) { row ->
-                    val selected = row.profile.id == activeId
-                    Card(
-                        colors = if (selected) {
-                            androidx.compose.material3.CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
-                        } else {
-                            androidx.compose.material3.CardDefaults.cardColors()
-                        },
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp).clickable { onSelectProfile(row.profile.id) },
+                    val selected = row.profile.id == picked
+                    val name = row.profile.name + if (row.profile.isMe) " (me)" else ""
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .background(if (selected) MaterialTheme.colorScheme.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent)
+                            .clickable { runCatching { focus.requestFocus() }; picked = row.profile.id; onSelectProfile(row.profile.id) }
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Icon(Icons.Default.Person, null, Modifier.size(18.dp), tint = if (row.profile.isMe) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Text(row.profile.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    if (row.profile.isMe) {
-                                        Text("Me", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                                    }
-                                }
-                                val sub = buildList {
-                                    add("${row.matches} match${if (row.matches == 1) "" else "es"}")
-                                    row.lastPlayedAt?.let { add("last ${profileDateFmt.format(Date(it))}") }
-                                    if (row.profile.aliases.isNotEmpty()) add("aka ${row.profile.aliases.joinToString(", ")}")
-                                }.joinToString(" · ")
-                                Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        PlayerColumn.entries.forEach { c ->
+                            val text = when (c) {
+                                PlayerColumn.NAME -> name
+                                PlayerColumn.MATCHES -> "${row.matches}"
+                                PlayerColumn.PR -> row.pr?.let { fmt(it, 1) } ?: "–"
+                                PlayerColumn.RATING -> row.rating?.let { fmt(it.rating, 0) } ?: "–"
+                                PlayerColumn.AGAINST -> if (row.beatMe + row.lostToMe == 0) "–" else "${row.beatMe}–${row.lostToMe}"
+                                PlayerColumn.PLAYED -> row.lastPlayedAt?.let { profileDateFmt.format(Date(it)) } ?: "–"
                             }
-                            Spacer(Modifier.width(8.dp))
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text(row.pr?.let { "PR ${fmt(it, 1)}" } ?: "PR –", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                                Text(row.rating?.let { fmt(it.rating, 0) } ?: "–", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
+                            PlayerCell(c, text, bold = c == PlayerColumn.NAME && row.profile.isMe)
                         }
                     }
                 }
@@ -298,7 +360,7 @@ fun PlayersBody(
     }
 
     BoxWithConstraints(modifier.fillMaxSize()) {
-        val twoPane = maxWidth >= 720.dp
+        val twoPane = maxWidth >= 800.dp
         val activeProfile = if (selectedProfileId != null) {
             loaded.profiles.firstOrNull { it.id == selectedProfileId }
         } else if (twoPane) {
@@ -309,9 +371,10 @@ fun PlayersBody(
         if (selectedProfileId != null && loaded.profiles.none { it.id == selectedProfileId }) {
             LaunchedEffect(selectedProfileId) { onSelectProfile(null) }
         }
+        val listWidth = (maxWidth * 0.55f).coerceIn(460.dp, 640.dp)
         if (twoPane) {
             Row(Modifier.fillMaxSize()) {
-                listPane(Modifier.width(300.dp).fillMaxHeight(), activeProfile?.id)
+                listPane(Modifier.width(listWidth).fillMaxHeight(), activeProfile?.id)
                 VerticalDivider()
                 if (activeProfile != null) {
                     ProfileDetailPage(
@@ -366,6 +429,20 @@ fun PlayersBody(
     }
 }
 
+/** One cell of the list of players. */
+@Composable
+private fun androidx.compose.foundation.layout.RowScope.PlayerCell(
+    column: PlayerColumn, text: String, modifier: Modifier = Modifier, bold: Boolean = false, muted: Boolean = false,
+) {
+    Text(
+        text, (if (column.width == 0) Modifier.weight(1f) else Modifier.width(column.width.dp)).then(modifier),
+        style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        fontWeight = if (bold) FontWeight.SemiBold else null,
+        color = if (muted) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+        textAlign = if (column.width == 0) androidx.compose.ui.text.style.TextAlign.Start else androidx.compose.ui.text.style.TextAlign.End,
+    )
+}
+
 @Composable
 private fun ProfileDetailPage(
     profile: PlayerProfile,
@@ -400,7 +477,7 @@ private fun ProfileDetailPage(
     val since = filter.period.days?.let { System.currentTimeMillis() - it * 86_400_000L }
     val xpIds = filter.period.xp?.let { xp ->
         matchesInLastXp(profileMatchesAll, xp) { it.playedOrStarted }
-    }
+    } ?: filter.period.matches?.let { n -> lastMatches(profileMatchesAll, n) { it.playedOrStarted } }
     val matchMap = remember(profileMatchesAll) { profileMatchesAll.associateBy { it.id } }
     fun included(m: MatchEntity): Boolean {
         if (filter.type == MatchTypeFilter.MATCHES && m.length == 0) return false
@@ -436,8 +513,16 @@ private fun ProfileDetailPage(
             val raw = if (side == Player.HUMAN) m.humanPerformance else m.cpuPerformance
             val p = raw?.let { runCatching { AppJson.decodeFromString<PerformanceTotals>(it) }.getOrNull() }
             val pr = p?.pr ?: return@mapNotNull null
-            PrPoint(m.playedOrStarted, pr, p.checkerPr, p.cubePr, m.length, totals = p)
+            PrPoint(m.playedOrStarted, pr, p.checkerPr, p.cubePr, m.length, totals = p, matchId = m.id)
         }
+    }
+
+    val matchAt = remember(profileMatchesAll) { profileMatchesAll.associate { it.playedOrStarted to it.id } }
+    fun pointTip(id: Long): String {
+        val m = matchMap[id] ?: return ""
+        val side = sideForProfile(m, profile, stored, playerName) ?: Player.HUMAN
+        val (s0, s1) = Profiles.sides(m.cpuLevel, m.imported, playerName)
+        return profileDateFmt.format(Date(m.playedOrStarted)) + " · vs " + ((if (side == Player.HUMAN) s1 else s0) ?: Opponent.displayName(m.cpuLevel))
     }
 
     Column(modifier.fillMaxSize()) {
@@ -494,6 +579,8 @@ private fun ProfileDetailPage(
                                 values = history.map { it.second },
                                 labels = history.map { profileChartDateFmt.format(Date(it.first)) },
                                 valueFormat = { fmt(it, 0) },
+                                tips = history.map { p -> matchAt[p.first]?.let(::pointTip) ?: profileDateFmt.format(Date(p.first)) },
+                                onPick = { i -> history.getOrNull(i)?.let { matchAt[it.first] }?.let(onOpenMatch) },
                             )
                         }
                         if (libraryMax > 0) {
@@ -547,9 +634,9 @@ private fun ProfileDetailPage(
                             Spacer(Modifier.height(6.dp))
                             var kind by rememberSaveable { mutableStateOf(0) }
                             var windowXp by rememberSaveable { mutableStateOf(0) }
-                            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+                            Row(Modifier.padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 listOf("Total", "Checker", "Cube").forEachIndexed { i, lbl ->
-                                    SegmentedButton(selected = kind == i, onClick = { kind = i }, shape = SegmentedButtonDefaults.itemShape(i, 3)) { Text(lbl) }
+                                    FilterChip(selected = kind == i, onClick = { kind = i }, label = { Text(lbl) })
                                 }
                             }
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(bottom = 6.dp)) {
@@ -557,17 +644,19 @@ private fun ProfileDetailPage(
                                     FilterChip(selected = windowXp == w, onClick = { windowXp = w }, label = { Text(if (w == 0) "Per match" else "Last $w XP") })
                                 }
                             }
-                            val pts = if (windowXp > 0) rollingXpPr(prHistory, windowXp, kind)
+                            val pts = if (windowXp > 0) rollingXpPrPoints(prHistory, windowXp, kind)
                             else prHistory.mapNotNull { p ->
                                 val v = when (kind) { 1 -> p.checkerPr; 2 -> p.cubePr; else -> p.pr }
-                                v?.let { p.time to it }
+                                v?.let { p to it }
                             }
                             val avg = when (kind) { 1 -> perf.checkerPr; 2 -> perf.cubePr; else -> perf.pr }
                             if (pts.size >= 2) {
                                 LineChart(
                                     values = pts.map { it.second },
-                                    labels = pts.map { profileChartDateFmt.format(Date(it.first)) },
+                                    labels = pts.map { profileChartDateFmt.format(Date(it.first.time)) },
                                     valueFormat = { fmt(it, 1) },
+                                    tips = pts.map { pointTip(it.first.matchId) },
+                                    onPick = { i -> pts.getOrNull(i)?.let { onOpenMatch(it.first.matchId) } },
                                     reference = avg,
                                     referenceLabel = avg?.let { "average ${fmt(it, 1)}" },
                                 )

@@ -311,6 +311,67 @@ private fun buildXgRows(
     return rows
 }
 
+/** Rows of text in aligned columns: the first to the left, the others to the right. */
+internal fun tableText(rows: List<List<String>>): String {
+    val widths = IntArray(rows.maxOfOrNull { it.size } ?: 0) { i -> rows.maxOf { it.getOrNull(i)?.length ?: 0 } }
+    return rows.joinToString("\n") { row ->
+        row.mapIndexed { i, cell -> if (i == 0) cell.padEnd(widths[i]) else cell.padStart(widths[i]) }.joinToString("  ").trimEnd()
+    }
+}
+
+private fun xgRows(isMatchMode: Boolean, match: MatchAnalytics?, game: GameAnalytics?, matchLength: Int): List<XgTableRow>? {
+    val isMatchPlay = matchLength > 0
+    return if (isMatchMode && match != null) {
+        val mwcPair = if (match.humanLuckBasedMwc != null && match.cpuLuckBasedMwc != null) {
+            match.humanLuckBasedMwc to match.cpuLuckBasedMwc
+        } else null
+        val eloPair = if (match.humanLuckBasedElo != null && match.cpuLuckBasedElo != null) {
+            match.humanLuckBasedElo to match.cpuLuckBasedElo
+        } else null
+        buildXgRows(match.playerStats[0], match.playerStats[1], isMatchPlay, showMatchRows = true, mwcPair, eloPair)
+    } else if (game != null) {
+        buildXgRows(game.playerStats[0], game.playerStats[1], isMatchPlay, showMatchRows = false, null, null)
+    } else null
+}
+
+/** The Summary table of the match or the game as plain text, for the clipboard. */
+internal fun summaryText(isMatchMode: Boolean, match: MatchAnalytics?, game: GameAnalytics?, matchLength: Int, youLabel: String, cpuLabel: String): String? {
+    val rows = xgRows(isMatchMode, match, game, matchLength) ?: return null
+    fun text(c: CellValue) = listOfNotNull(c.primary, c.secondary).joinToString(" ")
+    return tableText(
+        listOf(listOf("", youLabel, cpuLabel)) + rows.map { r ->
+            val indent = when (r.style) {
+                RowStyle.INDENT -> "  "
+                RowStyle.INDENT2 -> "    "
+                else -> ""
+            }
+            listOf(indent + r.label, text(r.you), text(r.cpu))
+        },
+    )
+}
+
+/** The Dice table as plain text. */
+internal fun diceText(you: PlayerDiceStats, cpu: PlayerDiceStats, total: PlayerDiceStats, youLabel: String, cpuLabel: String): String =
+    tableText(listOf(listOf("Statistic", youLabel, cpuLabel, "Total")) + buildDiceRows(you, cpu, total).map { listOf(it.label, it.you, it.cpu, it.total) })
+
+/** The Game per Game table as plain text. */
+internal fun gamePerGameText(match: MatchAnalytics, youLabel: String, cpuLabel: String): String {
+    fun pr(v: Double?) = v?.let { "${XgRules.ratingName(it)} ${fmt(it, 2)}" } ?: "—"
+    val total = match.playerStats
+    return tableText(
+        listOf(listOf("Game", "Score", youLabel, cpuLabel, "$youLabel luck")) +
+            match.gamePerGame.map { r ->
+                listOf("Game ${r.gameNumber}", "${r.scoreBefore[0]} - ${r.scoreBefore[1]}", pr(r.youPr), pr(r.cpuPr), r.youLuckLabel ?: "—")
+            } +
+            listOf(
+                listOf(
+                    "Overall", "${match.scoreAfter[0]} - ${match.scoreAfter[1]}", pr(total[0].pr), pr(total[1].pr),
+                    XgRules.luckRating(total[0].luckEmg, total[0].rolls) ?: "—",
+                ),
+            ),
+    )
+}
+
 @Composable
 fun SummaryTableView(
     isMatchMode: Boolean,
@@ -327,26 +388,8 @@ fun SummaryTableView(
     footerExtra: @Composable ColumnScope.() -> Unit = {},
 ) {
     val scroll = rememberScrollState()
-    val isMatchPlay = matchLength > 0
-    val youStats: PlayerSummaryStats
-    val cpuStats: PlayerSummaryStats
-    val rows: List<XgTableRow>
-
-    if (isMatchMode && match != null) {
-        youStats = match.playerStats[0]
-        cpuStats = match.playerStats[1]
-        val mwcPair = if (match.humanLuckBasedMwc != null && match.cpuLuckBasedMwc != null) {
-            match.humanLuckBasedMwc to match.cpuLuckBasedMwc
-        } else null
-        val eloPair = if (match.humanLuckBasedElo != null && match.cpuLuckBasedElo != null) {
-            match.humanLuckBasedElo to match.cpuLuckBasedElo
-        } else null
-        rows = buildXgRows(youStats, cpuStats, isMatchPlay, showMatchRows = true, mwcPair, eloPair)
-    } else if (game != null) {
-        youStats = game.playerStats[0]
-        cpuStats = game.playerStats[1]
-        rows = buildXgRows(youStats, cpuStats, isMatchPlay, showMatchRows = false, null, null)
-    } else {
+    val rows = xgRows(isMatchMode, match, game, matchLength)
+    if (rows == null) {
         Box(modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
             Text("No finished games yet.", style = MaterialTheme.typography.bodyMedium)
         }
@@ -469,6 +512,7 @@ private fun SummaryBannerCard(
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f, fill = false),
                 )
                 CheckerIcon(colors.cpu, rim = colors.cpuRim)
             }
@@ -755,7 +799,7 @@ fun GamePerGameView(
                         Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Text("Tap a game to open it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Click a game to open it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text("Drag sideways ↔", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }

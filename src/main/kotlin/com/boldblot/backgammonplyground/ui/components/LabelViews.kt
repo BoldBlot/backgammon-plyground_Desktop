@@ -15,19 +15,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FilterList
-import androidx.compose.material3.AlertDialog
+import com.boldblot.backgammonplyground.ui.controls.AlertDialog
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
+import com.boldblot.backgammonplyground.ui.controls.DropdownMenu
+import com.boldblot.backgammonplyground.ui.controls.DropdownMenuItem
+import com.boldblot.backgammonplyground.ui.controls.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.boldblot.backgammonplyground.ui.controls.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.boldblot.backgammonplyground.ui.controls.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -149,7 +149,7 @@ fun LabelFilterButton(
             if (typing) IdDialog(onDismiss = { typing = false }) { id -> typing = false; onChange(on + Labels.idKey(id)) }
         }
         // Filled like the action buttons (white in the dark theme), so it stands out from the other chips.
-        if (!compact && on.isNotEmpty()) androidx.compose.material3.AssistChip(
+        if (!compact && on.isNotEmpty()) com.boldblot.backgammonplyground.ui.controls.AssistChip(
             colors = negativeChipColors(), border = null,
             onClick = { com.boldblot.backgammonplyground.AppLog.i("Filter cleared (${on.size} on)"); onChange(emptySet()) },
             label = { Text("Clear") }, leadingIcon = { Icon(Icons.Default.FilterList, null) },
@@ -159,14 +159,14 @@ fun LabelFilterButton(
 
 /** Asks for an ID tag ("AB012", with or without the #) to show only that position. */
 @Composable
-private fun IdDialog(onDismiss: () -> Unit, onDone: (String) -> Unit) {
+internal fun IdDialog(onDismiss: () -> Unit, onDone: (String) -> Unit) {
     var text by remember { mutableStateOf("") }
     val id = text.trim().removePrefix("#").uppercase()
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Show a position by its ID") },
         text = {
-            androidx.compose.material3.OutlinedTextField(
+            com.boldblot.backgammonplyground.ui.controls.OutlinedTextField(
                 value = text, onValueChange = { text = it.take(12) }, singleLine = true, label = { Text("ID, e.g. #AB012") },
             )
         },

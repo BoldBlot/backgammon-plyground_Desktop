@@ -8,7 +8,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.List
 import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material3.AssistChip
+import com.boldblot.backgammonplyground.ui.controls.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -25,7 +25,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.AlertDialog
+import com.boldblot.backgammonplyground.ui.controls.AlertDialog
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
@@ -34,7 +34,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.boldblot.backgammonplyground.ui.controls.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -85,7 +85,7 @@ data class CubeSituation(
 }
 
 /**
- * The "Cube information" (XG's name for the cube points window) and (races, with [race]) "Race counts" buttons under a
+ * The "Cube information" (XG's name for the cube points window) and (races, with [race]) "Race counts" (the Race window) buttons under a
  * cube table. The window's state lives with the caller ([infoShown]), which opens it from its cubeless equity bar too.
  * [dots]: the roller's and the other player's checker colour and rim, for the window's headings.
  */
@@ -104,14 +104,14 @@ fun CubeExtras(
             "Cube information ${situation.xgid}: roller ${i.roller}, opponent ${i.opponent} (x=${i.cubeLife})",
         )
     }
-    var races by remember(situation) { mutableStateOf(false) }
+    val shell = com.boldblot.backgammonplyground.ui.shell.LocalShell.current
     val verdicts = remember(situation, race) { if (race) RaceCounts.of(situation.board, situation.ctx.onRoll) else null }
     val possible = remember(situation, eval) { eval.cubeAvailable && eval.probs.size >= 5 }
     if (!possible && verdicts == null) return
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (possible) Chip("Cube information", Icons.Outlined.Info) { onInfoShown(true) }
         if (verdicts != null) Chip("Race counts", Icons.AutoMirrored.Outlined.List) {
-            races = true
+            shell.openRace(situation.xgid)
             AppLog.i("Race counts ${situation.xgid}: $verdicts")
         }
     }
@@ -155,30 +155,6 @@ fun CubeExtras(
             confirmButton = { TextButton(onClick = { onInfoShown(false) }) { Text("OK") } },
         )
     }
-    if (races && verdicts != null) {
-        AlertDialog(
-            onDismissRequest = { races = false },
-            title = { Text("Race counts") },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    Text("For $who, on roll.", style = MaterialTheme.typography.bodySmall)
-                    Spacer(Modifier.height(6.dp))
-                    TableRow("", *verdicts.map { it.name }.toTypedArray(), bold = true)
-                    TableRow("Counts", *verdicts.map { "${it.roller} : ${it.opponent}" }.toTypedArray())
-                    TableRow("Double", *verdicts.map { yes(it.double) }.toTypedArray())
-                    TableRow("Redouble", *verdicts.map { yes(it.redouble) }.toTypedArray())
-                    TableRow("Opponent takes", *verdicts.map { yes(it.take) }.toTypedArray())
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        "Keith, Thorp and Trice's rules of thumb for races without contact, for money play. " +
-                            "Counts are each side's after the rule's adjustments, the player on roll first.",
-                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            },
-            confirmButton = { TextButton(onClick = { races = false }) { Text("OK") } },
-        )
-    }
 }
 
 /** One player's half of XG's Cube Information: Take, Double, Cash and Too good point, dead and live, then the ratios. */
@@ -210,8 +186,6 @@ private fun Chip(label: String, icon: ImageVector, onClick: () -> Unit) {
     AssistChip(onClick = onClick, label = { Text(label) }, leadingIcon = { Icon(icon, null, Modifier.size(AssistChipDefaults.IconSize)) })
 }
 
-private fun yes(b: Boolean) = if (b) "Yes" else "No"
-
 private fun percent(v: Double?, none: String = "–") = if (v == null) none else String.format(Locale.US, "%.1f%%", 100 * v)
 
 private fun percent2(v: Double?) = if (v == null) "–" else String.format(Locale.US, "%.2f%%", 100 * v)
@@ -220,7 +194,7 @@ private fun price(v: Double) = String.format(Locale.US, "%.2f", v)
 
 /** A label and equal columns after it. */
 @Composable
-private fun TableRow(label: String, vararg cells: String, bold: Boolean = false) {
+internal fun TableRow(label: String, vararg cells: String, bold: Boolean = false) {
     Row(Modifier.fillMaxWidth()) {
         val weight = if (bold) FontWeight.SemiBold else FontWeight.Normal
         Text(label, Modifier.weight(1.4f), style = MaterialTheme.typography.bodySmall, fontWeight = weight)

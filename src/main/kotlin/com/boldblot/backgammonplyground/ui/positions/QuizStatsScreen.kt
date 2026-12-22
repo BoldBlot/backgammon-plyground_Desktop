@@ -16,9 +16,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import com.boldblot.backgammonplyground.ui.controls.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.boldblot.backgammonplyground.ui.controls.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -224,15 +224,15 @@ fun QuizStatsBody(app: PlyGroundApp, onOpenFolder: (Long) -> Unit, onOpenLabel: 
             if (r.labels.isNotEmpty()) {
                 Text("Hardest labels", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 10.dp))
                 Text(
-                    "Lowest right-rate first; labels with at least ${QuizStats.MIN_FOLDER} answers. In library: how many positions carry the label. " +
-                        "Quiz: how the answers to them went. Tap a label to see its positions.",
+                    "Lowest right-rate first; labels with at least ${QuizStats.MIN_FOLDER} answers. In My positions: how many positions carry the label. " +
+                        "Quiz: how the answers to them went. Click a label to see its positions.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 r.labels.take(10).forEach { l ->
                     Row(Modifier.fillMaxWidth().clickable { onOpenLabel(l.label) }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(com.boldblot.backgammonplyground.core.Labels.title(l.label), style = MaterialTheme.typography.bodyMedium)
-                            Text("in library: ${l.inLibrary}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("in My positions: ${l.inLibrary}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Text("quiz: ${tallyText(l.tally)}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                     }

@@ -45,16 +45,30 @@ fun BackHandler(enabled: Boolean = true, onBack: () -> Unit) {
 
 /** Keyboard shortcuts of the screen on show: the innermost enabled handler gets a key first (see [KeyHandler]). */
 object KeyActions {
-    class Handler(val withCtrl: Boolean, val onKey: (androidx.compose.ui.input.key.KeyEvent) -> Boolean)
+    class Handler(
+        val withCtrl: Boolean,
+        /** What the handler's keys do, for the list of shortcuts: keys to description. */
+        val help: () -> List<Pair<String, String>> = { emptyList() },
+        val onKey: (androidx.compose.ui.input.key.KeyEvent) -> Boolean,
+    )
 
     private val stack = ArrayList<Handler>()
+    private var held = 0
+
+    /** While a dialog of the main window is open, no handler gets a key ([hold] and [release] come in pairs). */
+    fun hold() { held++ }
+    fun release() { held-- }
+    val onHold: Boolean get() = held > 0
 
     fun add(h: Handler) { stack.add(h) }
     fun remove(h: Handler) { stack.remove(h) }
 
+    /** The keys of the handlers on now, innermost first. */
+    fun help(): List<Pair<String, String>> = stack.asReversed().flatMap { it.help() }
+
     /** Offers a key press to the handlers, innermost first; true if one used it. With Ctrl, only those that asked. */
     fun handle(e: androidx.compose.ui.input.key.KeyEvent): Boolean =
-        stack.asReversed().any { (it.withCtrl || !e.isCtrlPressed) && it.onKey(e) }
+        !onHold && stack.asReversed().any { (it.withCtrl || !e.isCtrlPressed) && it.onKey(e) }
 }
 
 /**
@@ -62,10 +76,14 @@ object KeyActions {
  * Dialogs are their own windows, so while one is open the main window gets no keys. Only for screens without text fields.
  */
 @Composable
-fun KeyHandler(enabled: Boolean = true, withCtrl: Boolean = false, onKey: (androidx.compose.ui.input.key.KeyEvent) -> Boolean) {
+fun KeyHandler(
+    enabled: Boolean = true, withCtrl: Boolean = false, help: List<Pair<String, String>> = emptyList(),
+    onKey: (androidx.compose.ui.input.key.KeyEvent) -> Boolean,
+) {
     val current = rememberUpdatedState(onKey)
+    val keys = rememberUpdatedState(help)
     DisposableEffect(enabled) {
-        val h = KeyActions.Handler(withCtrl) { current.value(it) }
+        val h = KeyActions.Handler(withCtrl, { keys.value }) { current.value(it) }
         if (enabled) KeyActions.add(h)
         onDispose { KeyActions.remove(h) }
     }

@@ -1,6 +1,6 @@
 /*
  * vkgames.c -- one turn of many played-out games at once, the network on the GPU (Vulkan).
- * Copyright (C) 2026 Bold Blot. Licensed under the GNU AGPL v3 or later (see LICENSE). The GPU version of the app's games search
+ * Copyright (C) 2026 Mateusz Tunkiel. Licensed under the GNU AGPL v3 or later (see LICENSE). The GPU version of the app's games search
  * (code 63, engine/GamesSearch.kt), reusable on the phone.
  *
  * Built with the app's ptd.c included (its static functions and its exact arithmetic), so that a turn here

@@ -24,6 +24,7 @@ import com.boldblot.backgammonplyground.core.Step
 import com.boldblot.backgammonplyground.core.Player
 import com.boldblot.backgammonplyground.core.PositionIds
 import com.boldblot.backgammonplyground.core.PositionSetup
+import com.boldblot.backgammonplyground.core.ScoreSetup
 import com.boldblot.backgammonplyground.core.StudyPosition
 import com.boldblot.backgammonplyground.data.Settings
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,8 +36,6 @@ import kotlinx.coroutines.launch
 
 data class PositionState(
     val board: Board = Board.INITIAL,
-    /** Whose checkers a tap on a point places. */
-    val brush: Int = Player.HUMAN,
     val onRoll: Int = Player.HUMAN,
     /** Dice of the player on roll; both null = cube decision. */
     val dice: List<Int?> = listOf(null, null),
@@ -179,44 +178,20 @@ class PositionViewModel(val app: PlyGroundApp) : ViewModel() {
 
     fun dismissMessage() = _state.update { it.copy(message = null) }
 
-    fun setBrush(p: Int) = _state.update { it.copy(brush = p) }
-
-    fun setOppositeSwipe(on: Boolean) { viewModelScope.launch { app.settings.update { it.copy(oppositeSwipe = on) } } }
-
-    /**
-     * A tap on a point (human orientation) at checker [slot]: sets the brush player's checkers
-     * there to slot + 1, removes the top checker when it is tapped, adds one when the fifth
-     * checker of a tall stack is tapped, and replaces the opponent's checkers.
-     */
-    fun tapPoint(target: Int, slot: Int) = edit { st ->
-        val p = st.brush
-        val other = Player.other(p)
-        val idx = if (p == Player.HUMAN) target else 23 - target
-        val n = st.board.count(p, idx)
-        val o = st.board.count(other, 23 - idx)
-        var want = when {
-            o > 0 -> slot + 1
-            slot >= 4 && n >= 5 -> n + 1
-            n == slot + 1 -> slot
-            else -> slot + 1
-        }
-        val available = CHECKERS_PER_SIDE - (st.board.onBoard(p) - n)
-        val capped = want > available
-        want = minOf(want, available)
-        val b = setCount(setCount(st.board, other, 23 - idx, 0), p, idx, want)
-        st.copy(board = b, message = if (capped) "All 15 checkers are on the board." else null)
+    /** A click on the board: [player]'s checkers (the left button the bottom player's, the right one the top's), see [clicked]. */
+    fun clickPoint(target: Int, slot: Int, barPlayer: Int, player: Int) = edit { st ->
+        val c = clicked(st.board, target, slot, barPlayer, player)
+        st.copy(board = c.board, message = if (c.capped) "All 15 checkers are on the board." else null)
     }
 
     /**
      * A drag along point [target] (human orientation): adds ([delta] > 0) or removes checkers of the
-     * side already there, or of the brush player on an empty point.
+     * side already there, or of the bottom player on an empty point.
      */
-    fun swipePoint(swiped: Int, swipe: Int) = edit("point $swiped") { st ->
-        // Opposite swipe (Analyze Position's option): the point across the board changes, in the reverse direction.
-        val (target, delta) = com.boldblot.backgammonplyground.core.OppositeSwipe.of(swiped, swipe, st.settings.oppositeSwipe)
+    fun swipePoint(target: Int, delta: Int) = edit("point $target") { st ->
         val mine = st.board.count(Player.HUMAN, target)
         val theirs = st.board.count(Player.CPU, 23 - target)
-        val p = when { mine > 0 -> Player.HUMAN; theirs > 0 -> Player.CPU; else -> st.brush }
+        val p = if (mine > 0 || theirs == 0) Player.HUMAN else Player.CPU
         val idx = if (p == Player.HUMAN) target else 23 - target
         val n = st.board.count(p, idx)
         val available = CHECKERS_PER_SIDE - (st.board.onBoard(p) - n)
@@ -232,13 +207,6 @@ class PositionViewModel(val app: PlyGroundApp) : ViewModel() {
         val n = st.board.bar(player)
         val available = CHECKERS_PER_SIDE - (st.board.onBoard(player) - n)
         st.copy(board = setCount(st.board, player, BAR, (n + delta).coerceIn(0, available)))
-    }
-
-    /** A tap on [player]'s half of the bar at [slot] (from the centre): removes from there or adds one. */
-    fun tapBar(player: Int, slot: Int) = edit { st ->
-        val n = st.board.bar(player)
-        val want = if (slot < n) slot else minOf(n + 1, n + CHECKERS_PER_SIDE - st.board.onBoard(player))
-        st.copy(board = setCount(st.board, player, BAR, want))
     }
 
     fun clear() = edit { it.copy(board = Board.fromSides(IntArray(25), IntArray(25))) }
@@ -267,11 +235,20 @@ class PositionViewModel(val app: PlyGroundApp) : ViewModel() {
         st.copy(score = st.score.toMutableList().also { it[player] = v.coerceIn(0, maxOf(0, st.matchLength - 1)) })
     }
 
+    /** Both dice at once (chosen on the board). */
+    fun setRoll(d1: Int, d2: Int) = edit { it.copy(dice = listOf(d1, d2)) }
+
+    /** A quick or saved score: match length, score and Crawford in one step. */
+    fun setMatch(m: ScoreSetup) = edit { it.copy(matchLength = m.length, score = m.score, crawford = m.crawford) }
+
     fun setCrawford(on: Boolean) = edit { it.copy(crawford = on) }
     fun setJacoby(on: Boolean) = edit { it.copy(jacoby = on) }
 
     /** A cube decision: the player on roll decides ([on] false), or has doubled and the other player answers. */
     fun setOffered(on: Boolean) = edit { it.copy(offered = on) }
+
+    /** A double on offer, chosen on the board: the dice go, as only a cube decision has one. */
+    fun offerCube(on: Boolean) = edit { it.copy(offered = on, dice = if (on) listOf(null, null) else it.dice) }
 
     fun setCube(value: Int, owner: Int) = edit { st ->
         st.copy(cube = if (value <= 1) CubeState() else CubeState(value, if (owner == -1) Player.HUMAN else owner))
@@ -531,6 +508,31 @@ class PositionViewModel(val app: PlyGroundApp) : ViewModel() {
     companion object {
         private const val MAX_UNDO = 200
         private const val GESTURE_MILLIS = 1500L
+
+        /** What a click made of the board; [capped]: fewer checkers than asked for, as only 15 are a side. */
+        data class Clicked(val board: Board, val capped: Boolean)
+
+        /**
+         * A click in position setup on point [target] (human orientation) at checker [slot], by the button that places [player]'s
+         * checkers: as many as the slot clicked, the top one removed when it is clicked, one more when the fifth of a tall stack is,
+         * and the other side's checkers there go. On the bar ([target] = [BAR]) the half clicked, [barPlayer]'s, says whose.
+         */
+        fun clicked(b: Board, target: Int, slot: Int, barPlayer: Int, player: Int): Clicked {
+            val bar = target == BAR
+            val who = if (bar) barPlayer else player
+            val index = if (bar) BAR else if (who == Player.HUMAN) target else 23 - target
+            val n = b.count(who, index)
+            val want = when {
+                bar -> if (slot < n) slot else n + 1
+                b.count(Player.other(who), 23 - index) > 0 -> slot + 1
+                slot >= 4 && n >= 5 -> n + 1
+                n == slot + 1 -> slot
+                else -> slot + 1
+            }
+            val fit = want.coerceIn(0, CHECKERS_PER_SIDE - (b.onBoard(who) - n))
+            val cleared = if (!bar && fit > 0) setCount(b, Player.other(who), 23 - index, 0) else b
+            return Clicked(setCount(cleared, who, index, fit), want > fit)
+        }
 
         fun setCount(b: Board, player: Int, index: Int, n: Int): Board {
             val me = IntArray(25) { b.count(Player.HUMAN, it) }

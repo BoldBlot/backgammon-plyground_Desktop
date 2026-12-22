@@ -28,17 +28,16 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Switch
+import com.boldblot.backgammonplyground.ui.controls.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.boldblot.backgammonplyground.ui.controls.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import com.boldblot.backgammonplyground.ui.controls.OutlinedButton
+import com.boldblot.backgammonplyground.ui.controls.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Button
+import com.boldblot.backgammonplyground.ui.controls.Button
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.boldblot.backgammonplyground.ui.controls.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -75,57 +74,64 @@ import com.boldblot.backgammonplyground.ui.board.argb
 @Composable
 fun BoardSettings(s: Settings, update: ((Settings) -> Settings) -> Unit) {
     var designer by rememberSaveable { mutableStateOf(false) }
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        BoardTheme.entries.filter { it != BoardTheme.CUSTOM }.forEach { t ->
-            BoardTile(t.label, BoardThemes.palette(t), s, selected = s.boardTheme == t) { update { it.copy(boardTheme = t) } }
-        }
-        s.customBoards.forEachIndexed { i, b ->
-            if (b != null) BoardTile(b.name, BoardThemes.palette(b), s, selected = s.boardTheme == BoardTheme.CUSTOM && s.customSlot == i) {
-                update { it.copy(boardTheme = BoardTheme.CUSTOM, customSlot = i) }
+    Anchor(Prefs.boardTheme) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            BoardTheme.entries.filter { it != BoardTheme.CUSTOM }.forEach { t ->
+                BoardTile(t.label, BoardThemes.palette(t), s, selected = s.boardTheme == t) { update { it.copy(boardTheme = t) } }
+            }
+            s.customBoards.forEachIndexed { i, b ->
+                if (b != null) BoardTile(b.name, BoardThemes.palette(b), s, selected = s.boardTheme == BoardTheme.CUSTOM && s.customSlot == i) {
+                    update { it.copy(boardTheme = BoardTheme.CUSTOM, customSlot = i) }
+                }
             }
         }
     }
     val p = BoardThemes.palette(s)
-    Text("My checkers", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 10.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(ChipGapH)) {
-        CheckerSide.entries.forEach { side ->
-            FilterChip(
-                selected = s.checkerSide == side, onClick = { update { it.copy(checkerSide = side) } },
-                label = { Text(if (side == CheckerSide.FIRST) p.firstName else p.secondName) },
-                leadingIcon = { Dot(if (side == CheckerSide.FIRST) p.first else p.second) },
-            )
+    Anchor(Prefs.checkerSide) {
+        Text("My checkers", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(ChipGapH)) {
+            CheckerSide.entries.forEach { side ->
+                FilterChip(
+                    selected = s.checkerSide == side, onClick = { update { it.copy(checkerSide = side) } },
+                    label = { Text(if (side == CheckerSide.FIRST) p.firstName else p.secondName) },
+                    leadingIcon = { Dot(if (side == CheckerSide.FIRST) p.first else p.second) },
+                )
+            }
         }
     }
-    Text("Checker style", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp))
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(ChipGapH), verticalArrangement = Arrangement.spacedBy(ChipGapV)) {
-        CheckerStyle.entries.forEach { st ->
-            FilterChip(selected = s.checkerStyle == st, onClick = { update { it.copy(checkerStyle = st) } }, label = { Text(st.label) })
+    Anchor(Prefs.checkerStyle) {
+        Text("Checker style", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(ChipGapH), verticalArrangement = Arrangement.spacedBy(ChipGapV)) {
+            CheckerStyle.entries.forEach { st ->
+                FilterChip(selected = s.checkerStyle == st, onClick = { update { it.copy(checkerStyle = st) } }, label = { Text(st.label) })
+            }
         }
     }
-    Text("Bear off direction", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(ChipGapH)) {
-        FilterChip(selected = s.mirrorBoard, onClick = { update { it.copy(mirrorBoard = true) } }, label = { Text("Left") })
-        FilterChip(selected = !s.mirrorBoard, onClick = { update { it.copy(mirrorBoard = false) } }, label = { Text("Right") })
-    }
-    Text("Side panel", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(ChipGapH)) {
-        FilterChip(selected = !s.railRight, onClick = { update { it.copy(railRight = false) } }, label = { Text("Left") })
-        FilterChip(selected = s.railRight, onClick = { update { it.copy(railRight = true) } }, label = { Text("Right") })
-    }
-    Text(
-        "The column with the players and the game's chips. Put it on your bear-off side, where Roll and Double appear, to keep them all within easy reach.",
-        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Switch(s.onBoardMoveButtons, { v -> update { it.copy(onBoardMoveButtons = v) } }, modifier = Modifier.padding(end = 10.dp))
-        Column(Modifier.weight(1f)) {
-            Text("Undo and Done on the board", style = MaterialTheme.typography.bodyMedium)
-            Text(
-                "On: Undo appears on the board, in the half without the dice, and Done next to your dice once the move is complete. Off: they are chips in the side panel. Clicking the dice ends the turn either way.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+    Anchor(Prefs.mirrorBoard) {
+        Text("Bear off direction", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(ChipGapH)) {
+            FilterChip(selected = s.mirrorBoard, onClick = { update { it.copy(mirrorBoard = true) } }, label = { Text("Left") })
+            FilterChip(selected = !s.mirrorBoard, onClick = { update { it.copy(mirrorBoard = false) } }, label = { Text("Right") })
         }
     }
+    Anchor(Prefs.railRight) {
+        Text("Side panel", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(ChipGapH)) {
+            FilterChip(selected = !s.railRight, onClick = { update { it.copy(railRight = false) } }, label = { Text("Left") })
+            FilterChip(selected = s.railRight, onClick = { update { it.copy(railRight = true) } }, label = { Text("Right") })
+        }
+        HelpText(Prefs.railRight.help, Prefs.railRight.more)
+    }
+    Anchor(Prefs.moveButtons) {
+        Text("Roll, Double, Undo and Done", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(ChipGapH)) {
+            com.boldblot.backgammonplyground.data.ButtonPlace.entries.forEach { p ->
+                FilterChip(selected = s.moveButtons == p, onClick = { update { it.copy(moveButtons = p) } }, label = { Text(p.label) })
+            }
+        }
+        HelpText(Prefs.moveButtons.help, Prefs.moveButtons.more)
+    }
+    Toggle(Prefs.chipsInToolbar, s.chipsInToolbar) { v -> update { it.copy(chipsInToolbar = v) } }
     Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         OutlinedButton(onClick = { designer = true }) {
             Icon(Icons.Default.Palette, null)

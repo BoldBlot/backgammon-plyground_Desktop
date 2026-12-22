@@ -1,6 +1,7 @@
 package com.boldblot.backgammonplyground.ui.review
 
 import com.boldblot.backgammonplyground.ui.components.desktopVerticalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -11,14 +12,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
+import com.boldblot.backgammonplyground.ui.controls.AlertDialog
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Switch
+import com.boldblot.backgammonplyground.ui.controls.FilterChip
+import com.boldblot.backgammonplyground.ui.controls.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.boldblot.backgammonplyground.ui.controls.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -64,6 +63,8 @@ fun ReanalyzeDialog(
     /** Evaluating one move shows the checker play depth only, one cube decision the cube depth only. */
     showChecker: Boolean = true,
     showCube: Boolean = true,
+    /** The decisions the choice of game, match and computer covers, to say how long they take. */
+    counts: ((ReanalyzeRequest) -> com.boldblot.backgammonplyground.ui.components.LevelCounts?)? = null,
     onStart: (ReanalyzeRequest) -> Unit,
 ) {
     val landscape = true   // the desktop dialog is wide: Android's two-column form
@@ -72,17 +73,13 @@ fun ReanalyzeDialog(
     val options: @Composable () -> Unit = {
         if (gameNumber != null || wholeMatch) {
             Spacer(Modifier.height(if (landscape) 4.dp else 10.dp))
-            if (gameNumber != null) SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                listOf(false to "Game $gameNumber", true to "Whole match").forEachIndexed { i, (whole, label) ->
-                    SegmentedButton(
-                        selected = r.wholeMatch == whole, onClick = { r = r.copy(wholeMatch = whole) },
-                        shape = SegmentedButtonDefaults.itemShape(i, 2),
-                    ) { Text(label, maxLines = 1) }
-                }
+            if (gameNumber != null) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                for ((whole, label) in listOf(false to "Game $gameNumber", true to "Whole match"))
+                    FilterChip(selected = r.wholeMatch == whole, onClick = { r = r.copy(wholeMatch = whole) }, label = { Text(label, maxLines = 1) })
             }
             Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Switch(r.cpu, { r = r.copy(cpu = it) }, modifier = Modifier.padding(end = 10.dp))
                 Text("The computer's decisions too", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                Switch(r.cpu, { r = r.copy(cpu = it) })
             }
             Text(
                 "The new analysis replaces the old one, in the review and in your statistics.",
@@ -103,7 +100,7 @@ fun ReanalyzeDialog(
                     engine = r.engine, onEngine = { r = r.copy(engine = it) },
                     checker = r.checker, cube = r.cube, onChange = { c, cube -> r = r.copy(checker = c, cube = cube) }, match = match,
                     landscape = landscape, extra = if (landscape) options else null,
-                    showChecker = showChecker, showCube = showCube,
+                    showChecker = showChecker, showCube = showCube, counts = counts?.invoke(r),
                 )
                 if (note != null) {
                     Spacer(Modifier.height(6.dp))

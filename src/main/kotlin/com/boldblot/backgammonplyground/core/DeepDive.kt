@@ -104,8 +104,8 @@ object DeepDive {
     /** Whether [change] can be made in [base] at all, or why not. */
     fun problem(base: StudyPosition, change: Change): String? = when (change) {
         is Change.Checkers -> when {
-            change.slots.isEmpty() -> "Tap a checker on the board."
-            change.slots.any { it.targets.size < 2 } -> "Tap the points the checkers may stand on."
+            change.slots.isEmpty() -> "Click a checker on the board."
+            change.slots.any { it.targets.size < 2 } -> "Click the points the checkers may stand on."
             else -> null
         }
         is Change.Score -> when {

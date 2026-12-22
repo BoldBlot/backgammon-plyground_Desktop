@@ -2,7 +2,7 @@ package com.boldblot.backgammonplyground.ui.position
 
 import com.boldblot.backgammonplyground.ui.components.ChipGapH
 import com.boldblot.backgammonplyground.ui.components.ChipGapV
-import androidx.compose.material3.OutlinedButton
+import com.boldblot.backgammonplyground.ui.controls.OutlinedButton
 import com.boldblot.backgammonplyground.showMessage
 import com.boldblot.backgammonplyground.ui.shell.BoardAndPanel
 import com.boldblot.backgammonplyground.ui.shell.Cmd
@@ -15,14 +15,11 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -33,12 +30,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ContentPaste
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.OutlinedTextField
+import com.boldblot.backgammonplyground.ui.controls.AlertDialog
+import com.boldblot.backgammonplyground.ui.controls.OutlinedTextField
 import androidx.compose.ui.platform.LocalClipboardManager
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
@@ -46,31 +41,25 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Remove
-import androidx.compose.material3.Button
+import com.boldblot.backgammonplyground.ui.controls.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import com.boldblot.backgammonplyground.ui.controls.DropdownMenu
+import com.boldblot.backgammonplyground.ui.controls.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import com.boldblot.backgammonplyground.ui.controls.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.boldblot.backgammonplyground.ui.controls.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import com.boldblot.backgammonplyground.ui.controls.OutlinedButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Switch
+import com.boldblot.backgammonplyground.ui.controls.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.boldblot.backgammonplyground.ui.controls.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -87,6 +76,36 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.boldblot.backgammonplyground.core.StudyPosition
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import com.boldblot.backgammonplyground.KeyActions
+import com.boldblot.backgammonplyground.KeyHandler
+import com.boldblot.backgammonplyground.core.FavouriteScores
+import com.boldblot.backgammonplyground.core.QuickScore
+import com.boldblot.backgammonplyground.core.ScoreSetup
+import com.boldblot.backgammonplyground.ui.board.BoardPart
+import com.boldblot.backgammonplyground.ui.components.Tooltip
+import com.boldblot.backgammonplyground.ui.components.rowPointer
+import com.boldblot.backgammonplyground.ui.controls.CompactTextField
+import com.boldblot.backgammonplyground.ui.review.DragLine
 import com.boldblot.backgammonplyground.ui.positions.SaveToPositionsDialog
 import com.boldblot.backgammonplyground.core.BAR
 import com.boldblot.backgammonplyground.core.DecisionKind
@@ -115,8 +134,8 @@ import com.boldblot.backgammonplyground.ui.learning.beforeScene
 import com.boldblot.backgammonplyground.ui.learning.rememberTempMap
 
 /**
- * Set up any position and analyze it: tap the board to place checkers, choose who is on
- * roll, the dice (none = cube decision), the score and the cube, or import one as an XGID or a
+ * Set up any position and analyze it: click the board to place checkers (left and right button for the two players), set who is on
+ * roll, the dice (none = cube decision), the score and the cube on the board or in the panel, or type or paste an XGID or a
  * GNU Backgammon ID.
  */
 @Composable
@@ -129,20 +148,31 @@ fun PositionScreen(vm: PositionViewModel) {
         vm.dismissMessage()
     }
     val colors = boardColorsFor(st.settings)
-    // Results arriving bring their tab forward.
-    var tab by remember { mutableStateOf(0) }
-    LaunchedEffect(st.checker, st.cubeEval) { if (st.checker != null || st.cubeEval != null) tab = 1 }
     PositionCommands(vm, st, capture)
-    // Learning tools: the Temperature map takes the side panel; changing the position closes it.
+    // Learning tools: the practice takes the side panel (changing the position closes it); the Temperature map has a window.
     val temp = rememberTempMap(vm.app)
     LaunchedEffect(st.board, st.onRoll, st.dice, st.matchLength, st.score, st.cube) { temp.close() }
     RegisterLearning(
         temp, st.settings.tempDepth, positionRequest(st, TempMode.MAP), positionRequest(st, TempMode.PRACTICE), positionRequest(st, TempMode.HITS),
     )
+    // The text box of the position ID has the keys while it has the focus; a click elsewhere takes it away.
+    var typing by remember { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
+    val leaveField = { if (typing) focus.clearFocus() }
+    DisposableEffect(typing) {
+        val held = typing
+        if (held) KeyActions.hold()
+        onDispose { if (held) KeyActions.release() }
+    }
+    KeyHandler(enabled = !temp.isOpen, help = listOf("Enter" to "Analyze the position")) { e ->
+        if (e.type != KeyEventType.KeyDown || (e.key != Key.Enter && e.key != Key.NumPadEnter)) return@KeyHandler false
+        vm.analyze()
+        true
+    }
     BoardAndPanel(
         panelRight = st.settings.railRight,
-        board = { m -> EditorBoard(st, vm, colors, m.then(capture.modifier), temp.board()) },
-        under = { BrushRow(st, vm, colors) },
+        board = { m -> EditorBoard(st, vm, colors, m.then(capture.modifier).pressLeaves(leaveField), temp.board()) },
+        under = { Column(Modifier.fillMaxWidth().pressLeaves(leaveField), horizontalAlignment = Alignment.CenterHorizontally) { UnderBoard(st, vm) } },
     ) {
         if (temp.isOpen) {
             TempMapPanel(temp, st.settings, Modifier.fillMaxSize())
@@ -150,15 +180,63 @@ fun PositionScreen(vm: PositionViewModel) {
         }
         com.boldblot.backgammonplyground.ui.components.PanelTitle("Analyze Position")
         Spacer(Modifier.height(4.dp))
-        com.boldblot.backgammonplyground.ui.components.PanelTabs(listOf("Setup", "Analysis"), tab) { tab = it }
-        Column(Modifier.weight(1f).desktopVerticalScroll().padding(end = 10.dp)) {
-            if (tab == 0) Controls(st, vm) else if (st.checker == null && st.cubeEval == null) {
+        SetupAndResults(st, vm, colors, onTyping = { typing = it }, leaveField = leaveField)
+    }
+}
+
+/** A press anywhere on this, before what is pressed sees it, runs [leave]. */
+private fun Modifier.pressLeaves(leave: () -> Unit): Modifier = pointerInput(leave) {
+    awaitPointerEventScope {
+        while (true) if (awaitPointerEvent(PointerEventPass.Initial).type == PointerEventType.Press) leave()
+    }
+}
+
+/** The setup on top and the results under it, with a line between them to drag; each scrolls on its own. */
+@Composable
+private fun ColumnScope.SetupAndResults(st: PositionState, vm: PositionViewModel, colors: BoardColors, onTyping: (Boolean) -> Unit, leaveField: () -> Unit) {
+    val shell = com.boldblot.backgammonplyground.ui.shell.LocalShell.current
+    val density = LocalDensity.current.density
+    var total by remember { mutableIntStateOf(1) }
+    var setup by remember { mutableIntStateOf(0) }
+    var share by remember(shell.setupShare) { mutableFloatStateOf(shell.setupShare.toFloat()) }
+    Column(Modifier.weight(1f).fillMaxWidth().onSizeChanged { total = it.height.coerceAtLeast(1) }) {
+        val size = if (share > 0f) Modifier.height((total * share / 100f / density).dp) else Modifier.heightIn(max = (total * 0.65f / density).dp)
+        Box(size.fillMaxWidth()) {
+            Column(Modifier.fillMaxWidth().desktopVerticalScroll().onSizeChanged { setup = it.height }.padding(end = 10.dp)) {
+                Setup(st, vm, onTyping, leaveField)
+            }
+        }
+        Column(Modifier.fillMaxWidth().pressLeaves(leaveField)) { AnalyzeRow(st, vm) }
+        DragLine(
+            onDrag = { dy ->
+                val now = if (share > 0f) share else minOf(setup.toFloat(), total * 0.65f) / total * 100f
+                share = (now + dy * density / total * 100f).coerceIn(15f, 85f)
+            },
+            onEnd = { if (share > 0f) { shell.setupShare = share.toInt(); shell.dragged() } },
+        )
+        Column(Modifier.weight(1f).fillMaxWidth().pressLeaves(leaveField).desktopVerticalScroll().padding(end = 10.dp)) {
+            if (st.checker == null && st.cubeEval == null) {
                 Text(
-                    if (st.analyzing) "Analyzing…" else "Nothing analyzed yet. Set the position up, then press ${if (st.hasDice) "Best moves" else "Cube decision"}.",
+                    if (st.analyzing) "Analyzing…" else "Nothing analyzed yet. Set the position up, then press Analyze.",
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else Results(st, vm, colors)
         }
+    }
+}
+
+@Composable
+private fun AnalyzeRow(st: PositionState, vm: PositionViewModel) {
+    Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Button(onClick = vm::analyze, enabled = !st.analyzing) {
+            if (st.analyzing) {
+                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                Spacer(Modifier.width(8.dp))
+                Text("Analyzing…")
+            } else Text("Analyze")
+        }
+        Spacer(Modifier.width(10.dp))
+        Text(if (st.hasDice) "best moves" else "cube decision", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -280,12 +358,20 @@ private fun EditorBoard(st: PositionState, vm: PositionViewModel, colors: BoardC
     // "Your play" while a play is being entered: the board takes moves of the player on roll, not edits.
     val entering = st.playMode && st.hasDice && st.play == null
     val board = st.shownBoard
+    // What was clicked on the board or beside it, for its list at the pointer.
+    var pick by remember { mutableStateOf<Pick?>(null) }
+    val editing = !st.playMode
+    val shownDice = if (st.hasDice) listOf(st.dice[0]!!, st.dice[1]!!).sortedDescending() else emptyList()
     // The cube decision is made on the board (chips over it); the panel only says so.
-    BoardWithNames("Player 1" to "Player 2", st.matchLength, st.score, colors, if (st.isOffered) TurnMark(Player.other(st.onRoll), answer = true) else TurnMark(st.onRoll)) {
+    BoardWithNames(
+        "Player 1" to "Player 2", st.matchLength, st.score, colors, if (st.isOffered) TurnMark(Player.other(st.onRoll), answer = true) else TurnMark(st.onRoll),
+        onName = if (editing) { p -> vm.setOnRoll(p) } else null,
+        onScore = if (editing) { p -> pick = Pick.Score(p) } else null,
+    ) {
         Box(modifier) {
             BoardView(
                 board = board, modifier = Modifier.fillMaxSize(), colors = colors, mirrored = st.settings.mirrorBoard,
-                dice = if (st.hasDice) listOf(DiceView(st.onRoll, listOf(st.dice[0]!!, st.dice[1]!!).sortedDescending())) else emptyList(),
+                dice = if (st.hasDice) listOf(DiceView(st.onRoll, shownDice)) else emptyList(),
                 cube = if (st.isCrawford) com.boldblot.backgammonplyground.core.CubeState() else st.cube,
                 cubeOffered = st.isOffered,
                 pips = listOf(board.pipCount(Player.HUMAN), board.pipCount(Player.CPU)),
@@ -295,10 +381,69 @@ private fun EditorBoard(st: PositionState, vm: PositionViewModel, colors: BoardC
                 onDrag = if (entering) vm::dragPlay else null,
                 onRightClick = if (entering) vm::undoPlayStep else null,
                 dragPlayer = st.onRoll,
-                onEditTap = if (st.playMode) null else { target, slot, barPlayer -> if (target == BAR) vm.tapBar(barPlayer, slot) else vm.tapPoint(target, slot) },
-                onEditSwipe = if (st.playMode) null else { target, delta, barPlayer -> if (target == BAR) vm.swipeBar(barPlayer, delta) else vm.swipePoint(target, delta) },
+                onEditTap = if (editing) { target, slot, barPlayer -> vm.clickPoint(target, slot, barPlayer, Player.HUMAN) } else null,
+                onEditRightTap = if (editing) { target, slot, barPlayer -> vm.clickPoint(target, slot, barPlayer, Player.CPU) } else null,
+                onEditSwipe = if (editing) { target, delta, barPlayer -> if (target == BAR) vm.swipeBar(barPlayer, delta) else vm.swipePoint(target, delta) } else null,
+                onPartTap = if (editing) { part ->
+                    pick = when (part) {
+                        is BoardPart.Die -> Pick.Die(st.dice.indexOf(shownDice[part.index]))
+                        BoardPart.Roll -> Pick.Roll
+                        BoardPart.Cube -> Pick.Cube
+                    }
+                } else null,
             )
             if (st.playMode && st.entry == null) CubeChips(st, vm, Modifier.align(Alignment.Center))
+            pick?.let { PickList(it, st, vm) { pick = null } }
+        }
+    }
+}
+
+/** What a click on the board asks to choose. */
+private sealed interface Pick {
+    data class Die(val index: Int) : Pick
+    data object Roll : Pick
+    data object Cube : Pick
+    data class Score(val player: Int) : Pick
+}
+
+/** The list at the pointer for [pick]. */
+@Composable
+private fun PickList(pick: Pick, st: PositionState, vm: PositionViewModel, close: () -> Unit) {
+    fun choose(action: () -> Unit) { close(); action() }
+    @Composable
+    fun item(text: String, action: () -> Unit) = DropdownMenuItem(text = { Text(text) }, onClick = { choose(action) })
+    @Composable
+    fun cell(text: String, action: () -> Unit) = TextButton(
+        onClick = { choose(action) }, modifier = Modifier.width(48.dp), contentPadding = PaddingValues(0.dp),
+    ) { Text(text, maxLines = 1) }
+    DropdownMenu(true, onDismissRequest = close, atPointer = true) {
+        when (pick) {
+            is Pick.Die -> {
+                for (v in 1..6) item("$v") { vm.setDie(pick.index, v) }
+                item("No dice") { vm.clearDice() }
+            }
+            Pick.Roll -> for (a in 1..6) Row(Modifier.padding(horizontal = 4.dp)) {
+                for (b in 1..6) cell("$a$b") { vm.setRoll(a, b) }
+            }
+            Pick.Cube -> if (st.isCrawford) item("No doubling in the Crawford game") {} else {
+                Row(Modifier.padding(horizontal = 4.dp)) { for (v in listOf(2, 4, 8, 16)) cell("$v") { vm.setCube(v, st.cube.owner) } }
+                Row(Modifier.padding(horizontal = 4.dp)) { for (v in listOf(32, 64)) cell("$v") { vm.setCube(v, st.cube.owner) } }
+                HorizontalDivider()
+                item("Centred (1)") { vm.setCube(1, -1) }
+                // A cube that was in the middle is turned once to have an owner.
+                item("Player 1's") { vm.setCube(maxOf(2, st.cube.value), Player.HUMAN) }
+                item("Player 2's") { vm.setCube(maxOf(2, st.cube.value), Player.CPU) }
+                item(if (st.isOffered) "Not offered" else "Offered") { vm.offerCube(!st.isOffered) }
+            }
+            is Pick.Score -> {
+                for (v in 0 until st.matchLength) item("$v (${st.matchLength - v}-away)") { vm.setScore(pick.player, v) }
+                if (st.matchLength > 0) HorizontalDivider()
+                Text("Match length", Modifier.padding(horizontal = 12.dp, vertical = 4.dp), style = MaterialTheme.typography.labelLarge)
+                item("Unlimited game") { vm.setMatchLength(0) }
+                for (row in (1..25).chunked(5)) Row(Modifier.padding(horizontal = 4.dp)) {
+                    for (n in row) cell("$n") { vm.setMatchLength(n) }
+                }
+            }
         }
     }
 }
@@ -321,39 +466,26 @@ private fun CubeChips(st: PositionState, vm: PositionViewModel, modifier: Modifi
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun BrushRow(st: PositionState, vm: PositionViewModel, colors: BoardColors) {
+private fun UnderBoard(st: PositionState, vm: PositionViewModel) {
     // Setting the position up, or entering the decision made in it.
-    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(top = 4.dp)) {
-        listOf(false to "Set up", true to "Your decision").forEachIndexed { i, (on, label) ->
-            SegmentedButton(selected = st.playMode == on, onClick = { vm.setPlayMode(on) }, shape = SegmentedButtonDefaults.itemShape(i, 2)) {
-                Text(label, maxLines = 1)
-            }
+    Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
+        listOf(false to "Set up", true to "Your decision").forEach { (on, label) ->
+            com.boldblot.backgammonplyground.ui.controls.FilterChip(selected = st.playMode == on, onClick = { vm.setPlayMode(on) }, label = { Text(label, maxLines = 1) })
         }
     }
     if (st.playMode) {
         DecisionRow(st, vm)
         return
     }
-    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("Click places ", style = MaterialTheme.typography.labelLarge)
-        SingleChoiceSegmentedButtonRow(Modifier.weight(1f)) {
-            listOf(Player.HUMAN to "Yours", Player.CPU to "Opponent's").forEachIndexed { i, (p, label) ->
-                SegmentedButton(
-                    selected = st.brush == p, onClick = { vm.setBrush(p) },
-                    shape = SegmentedButtonDefaults.itemShape(i, 2),
-                    icon = { Swatch(if (p == Player.HUMAN) colors.human else colors.cpu) },
-                ) { Text(label, maxLines = 1) }
-            }
-        }
+    FlowRow(Modifier.padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(ChipGapH), verticalArrangement = Arrangement.spacedBy(ChipGapV)) {
+        val small = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
+        OutlinedButton(onClick = vm::clear, contentPadding = small) { Text("Clear board", maxLines = 1) }
+        OutlinedButton(onClick = vm::startPosition, contentPadding = small) { Text("Starting position", maxLines = 1) }
+        OutlinedButton(onClick = vm::swapSides, contentPadding = small) { Text("Swap sides", maxLines = 1) }
+        OutlinedButton(onClick = vm::undo, enabled = st.canUndo, contentPadding = small) { Text("Undo", maxLines = 1) }
     }
-    val off = listOf(st.board.off(Player.HUMAN), st.board.off(Player.CPU))
-    Text(
-        "Click a checker slot to set the count, click the top checker to remove it. Drag along a point towards the " +
-            "middle to add checkers, back to remove them. Not on the board = borne off " +
-            "(you ${off[0]}, opponent ${off[1]}).",
-        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
 }
 
 /** "Your decision": the play being entered (with Undo and Clear), or the cube decision as chips. */
@@ -416,105 +548,61 @@ private fun DecisionRow(st: PositionState, vm: PositionViewModel) {
     }
 }
 
+/** The position's ID and everything about it but the checkers, in rows. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Swatch(c: Color) {
-    Box(Modifier.size(14.dp).background(c, RoundedCornerShape(7.dp)).border(1.dp, Color(0x55000000), RoundedCornerShape(7.dp)))
-}
-
-@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
-@Composable
-private fun Controls(st: PositionState, vm: PositionViewModel) {
-    val clipboard = LocalClipboardManager.current
-    Column(Modifier.padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(ChipGapH), verticalArrangement = Arrangement.spacedBy(ChipGapV)) {
-            OutlinedButton(onClick = {
-                val text = clipboard.getText()?.text
-                if (text.isNullOrBlank()) com.boldblot.backgammonplyground.showMessage("The clipboard has no text.")
-                else vm.import(text.trim())?.let { com.boldblot.backgammonplyground.showMessage(it) }
-            }) { Text("Paste XGID", maxLines = 1) }
-            OutlinedButton(onClick = vm::startPosition) { Text("Starting position", maxLines = 1) }
-            OutlinedButton(onClick = vm::clear) { Text("Clear board", maxLines = 1) }
-            OutlinedButton(onClick = vm::swapSides) { Text("Swap sides", maxLines = 1) }
-            OutlinedButton(onClick = vm::undo, enabled = st.canUndo) { Text("Undo", maxLines = 1) }
-        }
-        Labelled("On roll") {
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                listOf(Player.HUMAN to "Player 1", Player.CPU to "Player 2").forEachIndexed { i, (p, label) ->
-                    SegmentedButton(selected = st.onRoll == p, onClick = { vm.setOnRoll(p) }, shape = SegmentedButtonDefaults.itemShape(i, 2)) { Text(label) }
-                }
-            }
-        }
-        Labelled("Dice") {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                DiePicker(st.dice[0]) { vm.setDie(0, it) }
+private fun Setup(st: PositionState, vm: PositionViewModel, onTyping: (Boolean) -> Unit, leaveField: () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(bottom = 2.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        IdRow(st, vm, onTyping)
+        Column(Modifier.fillMaxWidth().pressLeaves(leaveField), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            SetupRow("Score") {
+                MatchPicker(st.matchLength, vm::setMatchLength)
                 Spacer(Modifier.width(8.dp))
-                DiePicker(st.dice[1]) { vm.setDie(1, it) }
+                if (st.matchLength == 0) Check("Jacoby", st.jacoby, vm::setJacoby)
+                else if (st.crawfordPossible) Check("Crawford", st.crawford, vm::setCrawford)
+            }
+            if (st.matchLength > 0) SetupRow("") {
+                ScoreStepper("P1", st.score[0], st.matchLength) { vm.setScore(Player.HUMAN, it) }
                 Spacer(Modifier.width(10.dp))
-                if (st.dice.any { it != null }) {
-                    TextButton(onClick = vm::clearDice) { Text("No dice") }
-                } else {
-                    Text("None: cube decision", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                ScoreStepper("P2", st.score[1], st.matchLength) { vm.setScore(Player.CPU, it) }
+            }
+            QuickScoreRow(st, vm)
+            SetupRow("Turn") {
+                listOf(Player.HUMAN to "Player 1", Player.CPU to "Player 2").forEach { (p, label) ->
+                    FilterChip(selected = st.onRoll == p, onClick = { vm.setOnRoll(p) }, label = { Text(label) })
+                    Spacer(Modifier.width(6.dp))
                 }
             }
-        }
-        Labelled("Game") {
-            Column {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    MatchPicker(st.matchLength, vm::setMatchLength)
-                    Spacer(Modifier.width(8.dp))
-                    if (st.matchLength == 0) {
-                        Switch(st.jacoby, vm::setJacoby, modifier = Modifier.padding(end = 10.dp))
-                        Text("Jacoby")
-                    }
-                }
-                if (st.matchLength > 0) {
-                    FlowRow(verticalArrangement = Arrangement.Center, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        ScoreStepper("Player 1", st.score[0], st.matchLength) { vm.setScore(Player.HUMAN, it) }
-                        ScoreStepper("Player 2", st.score[1], st.matchLength) { vm.setScore(Player.CPU, it) }
-                    }
-                    if (st.crawfordPossible) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Switch(st.crawford, vm::setCrawford, modifier = Modifier.padding(end = 10.dp))
-                            Text("Crawford game")
-                        }
-                    }
-                }
+            SetupRow("Dice") {
+                DiePicker(st.dice[0]) { vm.setDie(0, it) }
+                Spacer(Modifier.width(6.dp))
+                DiePicker(st.dice[1]) { vm.setDie(1, it) }
+                Spacer(Modifier.width(8.dp))
+                if (st.dice.any { it != null }) TextButton(onClick = vm::clearDice) { Text("No dice") }
+                else Text("None: cube decision", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-        }
-        if (!st.isCrawford) {
-            Labelled("Cube") {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+            if (!st.isCrawford) {
+                SetupRow("Cube") {
                     CubePicker(st.cube.value) { v -> vm.setCube(v, st.cube.owner) }
                     Spacer(Modifier.width(8.dp))
                     if (st.cube.value > 1) {
-                        SingleChoiceSegmentedButtonRow(Modifier.weight(1f)) {
-                            listOf(Player.HUMAN to "Player 1's", Player.CPU to "Player 2's").forEachIndexed { i, (p, label) ->
-                                SegmentedButton(selected = st.cube.owner == p, onClick = { vm.setCube(st.cube.value, p) },
-                                    shape = SegmentedButtonDefaults.itemShape(i, 2)) { Text(label) }
-                            }
+                        listOf(Player.HUMAN to "Player 1's", Player.CPU to "Player 2's").forEach { (p, label) ->
+                            FilterChip(selected = st.cube.owner == p, onClick = { vm.setCube(st.cube.value, p) }, label = { Text(label) })
+                            Spacer(Modifier.width(6.dp))
                         }
-                    } else {
-                        Text("centred", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else Text("centred", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                // A cube decision: the whole decision of the player on roll, or a double already offered (take or pass).
+                if (!st.hasDice) SetupRow("") {
+                    listOf(false to "On roll decides", true to "Double offered").forEach { (on, label) ->
+                        FilterChip(selected = st.offered == on, onClick = { vm.setOffered(on) }, label = { Text(label) })
+                        Spacer(Modifier.width(6.dp))
                     }
                 }
             }
-            // A cube decision: the whole decision of the player on roll, or a double already offered (take or pass).
-            if (!st.hasDice) {
-                Labelled("Cube decision") {
-                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                        listOf(false to "On roll decides", true to "Double offered").forEachIndexed { i, (on, label) ->
-                            SegmentedButton(selected = st.offered == on, onClick = { vm.setOffered(on) }, shape = SegmentedButtonDefaults.itemShape(i, 2)) {
-                                Text(label, maxLines = 1)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        // The analysis settings sit behind a button; the line under it states what Analyze will run with.
-        var settingsOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
-        Column {
-            TextButton(onClick = { settingsOpen = !settingsOpen }, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp)) {
+            // The analysis settings sit behind a button; the line beside it states what Analyze will run with.
+            var settingsOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+            TextButton(onClick = { settingsOpen = !settingsOpen }, contentPadding = PaddingValues(horizontal = 4.dp)) {
                 Icon(Icons.Default.Tune, null, Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("Analysis settings")
@@ -526,7 +614,6 @@ private fun Controls(st: PositionState, vm: PositionViewModel) {
                 modifier = Modifier.padding(horizontal = 4.dp),
             )
             if (settingsOpen) {
-                Spacer(Modifier.height(4.dp))
                 AnalysisLevelPicker(
                     engine = st.engine, onEngine = vm::setEngine,
                     checker = st.checkerDepth, cube = st.cubeDepth, onChange = vm::setLevel, match = st.matchLength > 0,
@@ -534,16 +621,99 @@ private fun Controls(st: PositionState, vm: PositionViewModel) {
                 )
             }
         }
-        Button(onClick = vm::analyze, enabled = !st.analyzing, modifier = Modifier.fillMaxWidth()) {
-            if (st.analyzing) {
-                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-                Spacer(Modifier.width(8.dp))
-                Text("Analyzing…")
-            } else {
-                Text(if (st.hasDice) "Best moves" else "Cube decision")
-            }
+    }
+}
+
+/**
+ * The XGID of the position on the board, to copy, or to type or paste another over: Enter, or leaving the box after a change, sets it.
+ * A GNU ID is read too.
+ */
+@Composable
+private fun IdRow(st: PositionState, vm: PositionViewModel, onTyping: (Boolean) -> Unit) {
+    val id = remember(st.edited) { vm.exportId(xgid = true) }
+    // What was typed and not yet set.
+    var typed by remember { mutableStateOf<String?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val focus = LocalFocusManager.current
+    val clipboard = LocalClipboardManager.current
+    LaunchedEffect(id) { typed = null; error = null }
+    DisposableEffect(Unit) { onDispose { onTyping(false) } }
+    fun set(text: String): Boolean {
+        error = vm.import(text.trim())
+        typed = if (error == null) null else text
+        return error == null
+    }
+    SetupRow("ID") {
+        CompactTextField(
+            typed ?: id, { typed = it.takeIf { t -> t != id }; error = null },
+            Modifier.weight(1f).onFocusChanged {
+                onTyping(it.isFocused)
+                if (!it.isFocused && error == null) typed?.let(::set)
+            }.onPreviewKeyEvent { e ->
+                if (e.key != Key.Enter && e.key != Key.NumPadEnter) return@onPreviewKeyEvent false
+                if (e.type == KeyEventType.KeyDown && (typed?.let(::set) != false)) focus.clearFocus()
+                true
+            },
+            isError = error != null, textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+        )
+        Tooltip("Paste a position (XGID or GNU ID)") {
+            IconButton(onClick = {
+                val text = clipboard.getText()?.text
+                if (text.isNullOrBlank()) com.boldblot.backgammonplyground.showMessage("The clipboard has no text.") else set(text)
+            }) { Icon(Icons.Default.ContentPaste, "Paste", Modifier.size(18.dp)) }
+        }
+        Tooltip("Copy the XGID") {
+            IconButton(onClick = { com.boldblot.backgammonplyground.ui.review.PositionShare.text(id) }) { Icon(Icons.Default.ContentCopy, "Copy", Modifier.size(18.dp)) }
         }
     }
+    error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+}
+
+/** U, D, S and G as eXtreme Gammon has them, then the scores saved (right-click removes one). */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun QuickScoreRow(st: PositionState, vm: PositionViewModel) {
+    val scope = rememberCoroutineScope()
+    val away = com.boldblot.backgammonplyground.ui.components.LocalScoreAway.current
+    val saved = remember(st.settings.favouriteScores) { FavouriteScores.decode(st.settings.favouriteScores) }
+    fun change(f: (List<ScoreSetup>) -> List<ScoreSetup>) {
+        scope.launch { vm.app.settings.update { it.copy(favouriteScores = FavouriteScores.encode(f(FavouriteScores.decode(it.favouriteScores)))) } }
+    }
+    val now = ScoreSetup(st.matchLength, if (st.matchLength == 0) listOf(0, 0) else st.score, st.isCrawford)
+    val small = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+    SetupRow("Quick") {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            QuickScore.entries.forEach { q ->
+                Tooltip(q.tooltip) {
+                    OutlinedButton(onClick = { vm.setMatch(q.setup(st.matchLength, st.onRoll)) }, modifier = Modifier.width(36.dp), contentPadding = PaddingValues(0.dp)) { Text(q.letter) }
+                }
+            }
+            saved.forEach { m ->
+                Tooltip("Saved score (right-click to remove)") {
+                    OutlinedButton(
+                        onClick = { vm.setMatch(m) }, contentPadding = small,
+                        modifier = Modifier.rowPointer(onPress = { _, _ -> }, onMenu = { change { it - m } }),
+                    ) { Text(m.label(away), maxLines = 1) }
+                }
+            }
+            if (now !in saved && saved.size < FavouriteScores.MAX) TextButton(onClick = { change { FavouriteScores.add(it, now) } }, contentPadding = small) { Text("Save this score", maxLines = 1) }
+        }
+    }
+}
+
+/** A setting on one row: its name in a narrow column, then what sets it. */
+@Composable
+private fun SetupRow(label: String, content: @Composable RowScope.() -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 28.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.width(48.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        content()
+    }
+}
+
+@Composable
+private fun Check(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Switch(checked, onChange, modifier = Modifier.padding(end = 6.dp))
+    Text(label, style = MaterialTheme.typography.bodyMedium)
 }
 
 @Composable
@@ -614,26 +784,17 @@ private fun Results(st: PositionState, vm: PositionViewModel, colors: BoardColor
 }
 
 @Composable
-private fun Labelled(label: String, content: @Composable () -> Unit) {
-    Column {
-        Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.height(2.dp))
-        content()
-    }
-}
-
-@Composable
 private fun DiePicker(value: Int?, onPick: (Int?) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
         Box(
-            Modifier.size(44.dp)
-                .background(if (value == null) MaterialTheme.colorScheme.surfaceContainerHigh else Color(0xFFF7F3EA), RoundedCornerShape(8.dp))
-                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp))
+            Modifier.size(28.dp)
+                .background(if (value == null) MaterialTheme.colorScheme.surfaceContainerHigh else Color(0xFFF7F3EA), RoundedCornerShape(6.dp))
+                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(6.dp))
                 .clickable { open = true },
             contentAlignment = Alignment.Center,
         ) {
-            Text(value?.toString() ?: "–", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
+            Text(value?.toString() ?: "–", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold,
                 color = if (value == null) MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFF222222))
         }
         DropdownMenu(open, onDismissRequest = { open = false }) {
@@ -670,10 +831,10 @@ private fun CubePicker(value: Int, onPick: (Int) -> Unit) {
 private fun ScoreStepper(label: String, value: Int, length: Int, onChange: (Int) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(label, style = MaterialTheme.typography.bodyMedium)
-        IconButton(onClick = { onChange(value - 1) }, enabled = value > 0) { Icon(Icons.Default.Remove, "Less") }
-        Text("$value", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-        IconButton(onClick = { onChange(value + 1) }, enabled = value < length - 1) { Icon(Icons.Default.Add, "More") }
-        Text("(${length - value} away)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        IconButton(onClick = { onChange(value - 1) }, enabled = value > 0, modifier = Modifier.size(28.dp)) { Icon(Icons.Default.Remove, "Less", Modifier.size(18.dp)) }
+        Text("$value", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+        IconButton(onClick = { onChange(value + 1) }, enabled = value < length - 1, modifier = Modifier.size(28.dp)) { Icon(Icons.Default.Add, "More", Modifier.size(18.dp)) }
+        Text("${length - value}-away", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

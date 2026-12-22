@@ -17,15 +17,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Casino
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.AlertDialog
+import com.boldblot.backgammonplyground.ui.controls.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
+import com.boldblot.backgammonplyground.ui.controls.FilledTonalButton
+import com.boldblot.backgammonplyground.ui.controls.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import com.boldblot.backgammonplyground.ui.controls.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.boldblot.backgammonplyground.ui.controls.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -61,6 +61,13 @@ class TranscriptionMenu(
 ) {
     var enabled by mutableStateOf(enabled)
     var mirrored by mutableStateOf(mirrored)
+    /** The actions that can't be taken now. */
+    var unavailable by mutableStateOf(emptySet<TAction>())
+    /** What "Save" is called: a match saved before is saved again. */
+    var saveLabel by mutableStateOf(TAction.SAVE.label)
+
+    fun can(a: TAction): Boolean = enabled && a !in unavailable
+    fun label(a: TAction): String = if (a == TAction.SAVE) saveLabel else a.label
 }
 
 /** The dialog the state asks for, if any. */

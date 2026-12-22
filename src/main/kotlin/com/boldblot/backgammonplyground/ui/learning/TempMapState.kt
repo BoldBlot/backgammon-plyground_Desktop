@@ -71,6 +71,10 @@ class TempMapState(private val app: PlyGroundApp, private val scope: CoroutineSc
     var tab by mutableStateOf(TempTab.MAP)
     var selected by mutableStateOf<Dice?>(null)
         private set
+    /** Pointing at a roll shows its play (the window's own board), not only a click. */
+    var previews = false
+    /** The roll under the mouse, shown on the board in place of [selected]. */
+    var hovered by mutableStateOf<Dice?>(null)
     var plays by mutableStateOf<Map<Dice, RollPlay>>(emptyMap())
         private set
     var marks by mutableStateOf<Map<Dice, Boolean>>(emptyMap())
@@ -112,7 +116,16 @@ class TempMapState(private val app: PlyGroundApp, private val scope: CoroutineSc
         compute()
     }
 
+    /** The window's map goes to another position: the tab stays. */
+    fun follow(r: TempRequest, plies: Int) {
+        if (request == null) return open(r, plies)
+        val shown = tab
+        open(r, plies)
+        tab = shown
+    }
+
     fun close() {
+        hovered = null
         if (request == null) return
         AppLog.i(if (hits) "Rolls that hit closed" else "Temperature map closed: ${plays.size} of ${Rolls.ALL.size} rolls")
         job?.cancel()
@@ -189,7 +202,7 @@ class TempMapState(private val app: PlyGroundApp, private val scope: CoroutineSc
     fun board(): StudyBoard? {
         val s = scene ?: return null
         val roller = s.ctx.onRoll
-        val d = selected
+        val d = hovered?.takeIf { previews && showsValues && it in plays } ?: selected
         val play = d?.let { if (hits) hitPlays[it] else plays[it]?.move }
         return StudyBoard(
             board = if (play == null) s.board else s.board.applyMove(roller, play),
@@ -201,6 +214,7 @@ class TempMapState(private val app: PlyGroundApp, private val scope: CoroutineSc
     }
 
     private fun fresh() {
+        hovered = null
         selected = null
         marks = emptyMap()
         revealed = false

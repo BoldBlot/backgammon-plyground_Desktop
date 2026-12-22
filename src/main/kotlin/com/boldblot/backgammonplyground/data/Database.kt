@@ -264,6 +264,16 @@ interface MatchDao {
     @Query("UPDATE matches SET favourite = :favourite WHERE id = :id")
     suspend fun setFavourite(id: Long, favourite: Boolean)
 
+    /** For "Clear data": the finished matches, those that still have their records from before [before], and those in the statistics. */
+    @Query("SELECT COUNT(*) FROM matches WHERE status != ${MatchStatus.IN_PROGRESS}")
+    suspend fun countFinished(): Int
+
+    @Query("SELECT COUNT(*) FROM matches WHERE status != ${MatchStatus.IN_PROGRESS} AND recordsCleared = 0 AND startedAt < :before")
+    suspend fun countWithRecords(before: Long): Int
+
+    @Query("SELECT COUNT(*) FROM matches WHERE status != ${MatchStatus.IN_PROGRESS} AND inStats = 1")
+    suspend fun countInStats(): Int
+
     @Query("UPDATE matches SET inStats = 0 WHERE status != ${MatchStatus.IN_PROGRESS}")
     suspend fun excludeFinishedFromStats()
 
@@ -321,8 +331,9 @@ interface MatchDao {
     @Query("DELETE FROM current_match")
     suspend fun clearCurrent()
 
-    @Query("DELETE FROM games")
-    suspend fun deleteAllGames()
+    /** The games of every match but the one in progress. */
+    @Query("DELETE FROM games WHERE matchId NOT IN (SELECT id FROM matches WHERE status = ${MatchStatus.IN_PROGRESS})")
+    suspend fun deleteFinishedGames()
 
     @Query("DELETE FROM matches WHERE status != ${MatchStatus.IN_PROGRESS}")
     suspend fun deleteFinishedMatches()
@@ -430,6 +441,10 @@ interface PositionDao {
 
     @Query("DELETE FROM positions WHERE id = :id")
     suspend fun deletePosition(id: Long)
+
+    /** Every position, learned ones too. */
+    @Query("SELECT COUNT(*) FROM positions")
+    suspend fun countAllPositions(): Int
 
     @Query("DELETE FROM positions")
     suspend fun deleteAllPositions()

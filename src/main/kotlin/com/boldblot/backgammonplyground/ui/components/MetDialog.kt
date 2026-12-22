@@ -11,7 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.FilterChip
+import com.boldblot.backgammonplyground.ui.controls.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -38,14 +38,14 @@ data class MetRequest(val away: Pair<Int, Int>?, val postCrawford: Boolean)
  */
 @Composable
 fun MetContent(away: Pair<Int, Int>?, postCrawford: Boolean = false) {
-    var post by remember { mutableStateOf(postCrawford) }
+    var post by remember(away, postCrawford) { mutableStateOf(postCrawford) }
     val across = rememberScrollState()
     val down = rememberScrollState()
     val cellWidth = 40.dp
     val cellHeight = 24.dp
     val density = LocalDensity.current
-    LaunchedEffect(Unit) {
-        AppLog.i("Match equity table opened at " + (away?.let { "${it.first}-away ${it.second}-away" } ?: "no match"))
+    LaunchedEffect(away) {
+        AppLog.i("Match equity table at " + (away?.let { "${it.first}-away ${it.second}-away" } ?: "no match"))
         // Two cells before the current one stay in view.
         away?.let { (a, b) ->
             down.scrollTo(with(density) { (cellHeight * maxOf(0, a - 3)).roundToPx() })
@@ -57,7 +57,7 @@ fun MetContent(away: Pair<Int, Int>?, postCrawford: Boolean = false) {
     fun Cell(text: String, head: Boolean = false, here: Boolean = false) {
         Text(
             text,
-            Modifier.width(cellWidth).background(if (here) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface.copy(alpha = 0f)).padding(vertical = 4.dp),
+            Modifier.width(cellWidth).background(if (here) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface.copy(alpha = 0f)).padding(vertical = 2.dp),
             style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center, maxLines = 1,
             fontWeight = if (head || here) FontWeight.Bold else FontWeight.Normal,
         )

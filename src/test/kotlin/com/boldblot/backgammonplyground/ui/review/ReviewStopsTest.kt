@@ -51,4 +51,25 @@ class ReviewStopsTest {
         assertEquals(listOf(1), stops(Settings(reviewStopType = ReviewStopType.CHECKER)))
         assertEquals(listOf(3), stops(Settings(reviewStopType = ReviewStopType.CUBE)))
     }
+
+    @Test
+    fun aChartGoesToADecisionTheFilterHides() {
+        fun entity(n: Int) = GameEntity(matchId = 1, number = n, finishedAt = 0, winner = 0, winType = "SINGLE", points = 1, summary = "", record = "", scoreBeforeHuman = 0, scoreBeforeCpu = 0)
+        val games = listOf(entity(1) to game, entity(2) to game)
+        val mine = ReviewState(loading = false, games = games, filter = ReviewFilter.MINE)
+
+        // Listed: the filter stays.
+        val listed = mine.showing(2, 3)
+        assertEquals(1, listed.gameIndex)
+        assertEquals(ReviewFilter.MINE, listed.filter)
+        assertEquals(3, listed.decisions[listed.position].index)
+
+        // The computer's play is not in "Mine".
+        val hidden = mine.showing(1, 2)
+        assertEquals(ReviewFilter.ALL, hidden.filter)
+        assertEquals(2, hidden.decisions[hidden.position].index)
+
+        assertEquals(0, mine.showing(2, null).position)
+        assertEquals(mine, mine.showing(9, 1))
+    }
 }

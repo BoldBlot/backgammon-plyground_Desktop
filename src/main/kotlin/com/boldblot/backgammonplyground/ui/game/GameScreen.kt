@@ -84,29 +84,29 @@ import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Summarize
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
+import com.boldblot.backgammonplyground.ui.controls.AlertDialog
+import com.boldblot.backgammonplyground.ui.controls.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import com.boldblot.backgammonplyground.ui.controls.FilterChip
+import com.boldblot.backgammonplyground.ui.controls.DropdownMenu
+import com.boldblot.backgammonplyground.ui.controls.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
+import com.boldblot.backgammonplyground.ui.controls.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.boldblot.backgammonplyground.ui.controls.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import com.boldblot.backgammonplyground.ui.controls.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.boldblot.backgammonplyground.ui.controls.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -452,6 +452,9 @@ private fun gameRequest(st: GameUiState, m: MatchState, mode: TempMode, onHint: 
     )
 }
 
+/** How long a mistake is on show before a key can close it. */
+private const val MISTAKE_KEY_DELAY_NS = 300_000_000L
+
 /** True when an analysis panel (practice prompt or hint) should be visible. */
 private fun hasPanel(st: GameUiState) = st.feedback != null || st.hint != null || st.cubeHint != null
 
@@ -477,16 +480,20 @@ private fun GameContent(
     val moving = humanActs && g.phase == Phase.MOVING && humanTurn && !st.noLegalMove
     val preRoll = humanActs && g.phase == Phase.PRE_ROLL && humanTurn
     fun double() { if (st.settings.confirmDouble) askState.value = CubeAsk.DOUBLE else vm.double() }
-    // Keys: Enter rolls or finishes the move, D doubles, U undoes a checker, the arrows look back at earlier positions.
-    KeyHandler(enabled = st.gameOver == null && askState.value == null && !blocksPlay(st)) { e ->
+    // Keys: Space or Enter rolls or finishes the move, D doubles, Backspace or U undoes a checker, the arrows look back at earlier positions.
+    val keyHelp = listOfNotNull(
+        "Space, Enter" to "Roll, or end the turn", "D" to "Double", "U, Backspace" to "Take back a checker",
+        ("Left" to "Look back at earlier positions").takeIf { st.settings.pastPositions }, ("Right" to "Forward again").takeIf { st.settings.pastPositions },
+    )
+    KeyHandler(enabled = st.gameOver == null && askState.value == null && !blocksPlay(st), help = keyHelp) { e ->
         when (e.key) {
-            Key.Enter, Key.NumPadEnter -> when {
+            Key.Spacebar, Key.Enter, Key.NumPadEnter -> when {
                 preRoll -> { vm.roll(); true }
                 moving && st.moveComplete -> { vm.confirmMove(); true }
                 else -> false
             }
             Key.D -> if (preRoll && g.mayDouble(m.rules, m.score)) { double(); true } else false
-            Key.U -> if (moving && st.steps.isNotEmpty()) { vm.undo(); true } else false
+            Key.U, Key.Backspace -> if (moving && st.steps.isNotEmpty()) { vm.undo(); true } else false
             Key.DirectionLeft -> if (st.settings.pastPositions && st.canView) { vm.viewBack(); true } else false
             Key.DirectionRight -> if (st.viewing != null) { vm.viewForward(); true } else false
             else -> false
@@ -494,13 +501,24 @@ private fun GameContent(
     }
     GameCommands(st, m, vm, preRoll, moving, ::double, onAbandon, onResign, onSummary = { summary = true; summaryRaise++ }, onReview, onReviewMistakes, onReviewMarked)
     GameShareCommands(st, m, capture)
-    // Learning tools: the Temperature map and its practice take the side panel; a new game or its end closes them.
+    // Learning tools: the practice takes the side panel (a new game or its end closes it); the Temperature map has a window.
     val temp = rememberTempMap(vm.app)
     LaunchedEffect(m.id, m.gameNumber, st.gameOver != null) { temp.close() }
     RegisterLearning(
         temp, st.settings.tempDepth,
         gameRequest(st, m, TempMode.MAP, vm::markHinted), gameRequest(st, m, TempMode.PRACTICE, vm::markHinted), gameRequest(st, m, TempMode.HITS, vm::markHinted),
     )
+    // The shown mistake: Space or Enter is its Continue button. Not on a "Try again" prompt, where the answer is still to come.
+    val shownAt = remember(st.feedback) { System.nanoTime() }
+    KeyHandler(
+        enabled = st.feedback != null && st.retry?.revealed != false && st.gameOver == null && !temp.isOpen,
+        help = listOf("Space, Enter" to "Continue after a mistake"),
+    ) { e ->
+        val key = e.key == Key.Spacebar || e.key == Key.Enter || e.key == Key.NumPadEnter
+        // A double press on the end of the turn doesn't close a mistake that nobody has seen yet.
+        if (key && System.nanoTime() - shownAt > MISTAKE_KEY_DELAY_NS) vm.dismissFeedback()
+        key
+    }
     val shell = com.boldblot.backgammonplyground.ui.shell.LocalShell.current
     RegisterCommand(Cmd.MET_TABLE) {
         val away = if (m.rules.isMoney) null else (m.rules.length - m.score[Player.HUMAN]) to (m.rules.length - m.score[Player.CPU])
@@ -509,7 +527,7 @@ private fun GameContent(
         )
     }
     var confirmResignMatch by remember { mutableStateOf(false) }
-    RegisterCommand(Cmd.RESIGN_MATCH, enabled = !m.rules.isMoney && !m.isOver) { confirmResignMatch = true }
+    RegisterCommand(Cmd.RESIGN_MATCH, enabled = !m.rules.isMoney && !m.isOver && vm.practice == null) { confirmResignMatch = true }
     if (confirmResignMatch) AlertDialog(
         onDismissRequest = { confirmResignMatch = false },
         title = { Text("Resign match?") },
@@ -519,28 +537,61 @@ private fun GameContent(
     )
     BoardAndPanel(
         panelRight = st.settings.railRight,
-        board = { mod -> BoardArea(st, m, vm, mod, capture, askState, onBoardMoveButtons = st.settings.onBoardMoveButtons, study = temp.board()) },
+        board = { mod -> BoardArea(st, m, vm, mod, capture, askState, onBoardMoveButtons = st.settings.moveButtons != com.boldblot.backgammonplyground.data.ButtonPlace.PANEL, study = temp.board()) },
     ) {
         if (temp.isOpen) {
             TempMapPanel(temp, st.settings, Modifier.fillMaxSize())
             return@BoardAndPanel
         }
-        // The computer at the top and you at the bottom, each on its side of the board.
-        PlayerCard(st, m, Player.CPU)
-        Spacer(Modifier.height(6.dp))
-        Text(title(m), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-        Text(subtitle(m, st.inStats), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Column(Modifier.weight(1f).desktopVerticalScroll().padding(end = 10.dp)) {
-            // A hint leaves play going: the status, Undo / Done and the chips stay above it.
-            if (!blocksPlay(st)) {
-                StatusText(st)
-                Meter(st, vm, twoLines = true)
-                Actions(st, m, vm, vertical = true, onResign = onResign, askState = askState)
-            }
-            if (hasPanel(st)) Panels(st, m, vm)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(if (vm.practice != null) "Practice" else title(m), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            Text("  " + subtitle(m, st.inStats), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Spacer(Modifier.height(6.dp))
-        PlayerCard(st, m, Player.HUMAN)
+        // A hint leaves play going: the status, Undo / Done and the chips stay above it.
+        if (!blocksPlay(st)) {
+            StatusText(st)
+            Meter(st, vm, twoLines = true)
+            Actions(st, m, vm, vertical = true, onResign = onResign, askState = askState)
+        }
+        if (hasPanel(st)) Column(Modifier.weight(1.6f).desktopVerticalScroll().padding(end = 10.dp)) { Panels(st, m, vm) }
+        GameRecord(st, m, vm, Modifier.weight(1f))
+    }
+}
+
+/** The moves of this game so far, a click looks back at one; Esc, or the last arrow, returns to the game. */
+@Composable
+private fun GameRecord(st: GameUiState, m: MatchState, vm: GameViewModel, modifier: Modifier) {
+    val all = m.game.decisions
+    val turns = remember(all) { com.boldblot.backgammonplyground.ui.review.turnNumbers(all) }
+    // Rolling without doubling is no move worth a row.
+    val rows = remember(all) { all.withIndex().filter { it.value.kind != DecisionKind.NO_DOUBLE } }
+    val colors = boardColorsFor(st.settings)
+    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    LaunchedEffect(rows.size) { if (rows.isNotEmpty()) list.animateScrollToItem(rows.lastIndex) }
+    com.boldblot.backgammonplyground.BackHandler(enabled = st.viewing != null) { vm.backToGame() }
+    androidx.compose.foundation.lazy.LazyColumn(
+        modifier.fillMaxWidth().padding(top = 6.dp).background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(6.dp)), state = list,
+    ) {
+        items(rows.size) { at ->
+            val (i, d) = rows[at]
+            val mine = d.player == Player.HUMAN
+            val selected = st.viewing == i
+            val begins = at == 0 || turns[i] != turns[rows[at - 1].index]
+            Row(
+                Modifier.fillMaxWidth().background(if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent)
+                    .clickable { if (selected) vm.backToGame() else vm.view(i) }.padding(horizontal = 8.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    if (begins) "${turns[i]}" else "", Modifier.width(24.dp).padding(end = 6.dp), style = MaterialTheme.typography.labelSmall, maxLines = 1,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                )
+                com.boldblot.backgammonplyground.ui.components.CheckerIcon(if (mine) colors.human else colors.cpu, rim = if (mine) colors.humanRim else colors.cpuRim)
+                Spacer(Modifier.width(6.dp))
+                Text(d.dice?.toString() ?: "", Modifier.width(26.dp), fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(com.boldblot.backgammonplyground.ui.components.describePlayed(d), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+            }
+        }
     }
 }
 
@@ -577,7 +628,7 @@ private fun GameCommands(
     // With a mistake's card, the mark goes on the decision the card is about.
     val cardDecision = if (viewing == null) st.feedbackDecision else null
     RegisterCommand(
-        Cmd.MARK, enabled = viewing != null || cardDecision != null || myDecision,
+        Cmd.MARK, enabled = viewing in viewableDecisions(m) || cardDecision != null || myDecision,
         checked = when { viewing != null -> viewing in g.marked; cardDecision != null -> cardDecision in g.marked; else -> st.marking },
     ) { vm.toggleMark() }
     RegisterCommand(Cmd.MAX_BEAROFF, enabled = inPlay || st.maxBearOff, checked = st.maxBearOff) { vm.toggleMaxBearOff() }
@@ -593,7 +644,7 @@ private fun GameCommands(
     ) { if (queued) vm.cancelQueuedResign() else onResign() }
     RegisterCommand(Cmd.NEXT_GAME, enabled = over != null && !over.matchOver) { vm.nextGame() }
     RegisterCommand(Cmd.LAST_SUMMARY, enabled = m.gameNumber > 1) { onSummary() }
-    RegisterCommand(Cmd.TOGGLE_STATS, label = if (st.inStats) "Exclude from statistics" else "Count in statistics again") { vm.toggleInStats() }
+    RegisterCommand(Cmd.TOGGLE_STATS, enabled = vm.practice == null, label = if (st.inStats) "Exclude from statistics" else "Count in statistics again") { vm.toggleInStats() }
     RegisterCommand(Cmd.ABANDON, label = if (m.rules.isMoney) "End session" else "Abandon match") { onAbandon() }
     RegisterCommand(Cmd.ANALYZE_NOW, enabled = st.analysisLeft > 0) { vm.analyzeMatchNow(m.id) }
     RegisterCommand(Cmd.STOP_ANALYSIS, enabled = st.analysisLeft > 0) { vm.stopAnalysis(m.id) }
@@ -611,22 +662,6 @@ private fun StatusText(st: GameUiState) {
         text, style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis,
         modifier = Modifier.padding(vertical = 4.dp),
     )
-}
-
-@Composable
-private fun PlayerCard(st: GameUiState, m: MatchState, player: Int) {
-    val colors = boardColorsFor(st.settings)
-    val name = if (player == Player.HUMAN) LocalPlayerName.current else m.opponentLabel
-    Column(
-        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 6.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(14.dp).background(if (player == Player.HUMAN) colors.human else colors.cpu, RoundedCornerShape(7.dp)))
-            Spacer(Modifier.width(6.dp))
-            Text(name, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-            Text(scoreText(m.rules.length, m.score, player, st.settings.scoreAway), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-        }
-    }
 }
 
 @Composable
@@ -660,7 +695,8 @@ private fun BoardArea(
         }
     }
     val interactive = !previewing && g.phase == Phase.MOVING && g.turn == Player.HUMAN && !st.busy
-    BoardWithNames(LocalPlayerName.current to m.opponentLabel, m.rules.length, m.score, boardColorsFor(st.settings), TurnMark.of(g, viewed)) {
+    BoardWithNames(LocalPlayerName.current to m.opponentLabel, m.rules.length, m.score, boardColorsFor(st.settings), TurnMark.of(g, viewed),
+        pips = if (st.settings.showPips) listOf(showBoard.pipCount(Player.HUMAN), showBoard.pipCount(Player.CPU)) else null) {
         Column(modifier) {
             BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
                 BoardView(
@@ -702,7 +738,7 @@ private fun BoardArea(
                         Modifier.offset(x = halfLeft).width(pointW * 6).fillMaxHeight(),
                         contentAlignment = Alignment.Center,
                     ) {
-                        if (viewed == null) OnBoardButtons(st, m, vm, pointW, buttonH, onDouble = {
+                        if (viewed == null && onBoardMoveButtons) OnBoardButtons(st, m, vm, pointW, buttonH, onDouble = {
                             if (st.settings.confirmDouble) asking = CubeAsk.DOUBLE else vm.double()
                         })
                     }
@@ -1045,7 +1081,8 @@ private fun CubeMistakeSign(st: GameUiState, m: MatchState) {
         Severity.ERROR -> CUBE_ERROR_YELLOW to Color.Black
         else -> ArrowColors.inaccuracy to Color.Black
     }
-    Button(
+    // Material's own button: a sign on the board keeps the board's size, not the controls'.
+    androidx.compose.material3.Button(
         onClick = { if (!hidden) open = true },
         colors = ButtonDefaults.buttonColors(containerColor = container, contentColor = content),
         shape = RoundedCornerShape(SIGN_CORNER),
@@ -1124,7 +1161,7 @@ private fun Panels(st: GameUiState, m: MatchState, vm: GameViewModel) {
                 }
                 CandidateList(
                     board = g.board, player = Player.HUMAN, analysis = h, factor = XgRules.errorFactor(m.rules.length),
-                    highlightIndex = null, selectedIndex = st.previewCandidate, detailed = true,
+                    highlightIndex = null, selectedIndex = st.previewCandidate, detailed = true, oneLine = true, maxRows = 12,
                     moverColor = boardColorsFor(st.settings).human, opponentColor = boardColorsFor(st.settings).cpu,
                     moverRim = boardColorsFor(st.settings).humanRim, opponentRim = boardColorsFor(st.settings).cpuRim,
                     onSelect = { i, c -> if (st.previewCandidate == i) vm.clearHintPlay() else vm.showHintPlay(i, arrowsFor(Player.HUMAN, c.move, ArrowColors.best)) },
@@ -1171,7 +1208,8 @@ private fun Actions(st: GameUiState, m: MatchState, vm: GameViewModel, vertical:
             (g.phase == Phase.BEAVERED && humanTurn)
         )
     // In landscape, Undo and Done are chips here unless Preferences → Board puts them on the board.
-    val sideButtons = !vertical || !st.settings.onBoardMoveButtons
+    val sideButtons = st.settings.moveButtons != com.boldblot.backgammonplyground.data.ButtonPlace.BOARD
+    val chips = !st.settings.chipsInToolbar
     // Undo and Done: chips beside the board (landscape) or under it (portrait), always there during
     // play and greyed out when they can't be used, so nothing jumps about.
     // The mark sits with them, for any decision of the player's: to roll or double, to take or pass, to move.
@@ -1180,16 +1218,16 @@ private fun Actions(st: GameUiState, m: MatchState, vm: GameViewModel, vertical:
         Phase.DOUBLED -> g.responder == Player.HUMAN
         else -> false
     }
+    val viewList = viewableDecisions(m)
     val markChip: @Composable () -> Unit = {
         // Looking at an earlier position, the blot marks that one; with a mistake's card, the decision it is about.
         val cardDecision = if (viewing == null) st.feedbackDecision else null
         com.boldblot.backgammonplyground.ui.components.MarkChip(
             on = when { viewing != null -> viewing in g.marked; cardDecision != null -> cardDecision in g.marked; else -> st.marking },
-            enabled = viewing != null || cardDecision != null || myDecision, onClick = vm::toggleMark,
+            enabled = viewing in viewList || cardDecision != null || myDecision, onClick = vm::toggleMark,
         )
     }
     // Arrows to the positions of earlier turns: in the same place whatever else changes (Preferences → Display can turn them off).
-    val viewList = viewableDecisions(m)
     val arrows: @Composable () -> Unit = {
         if (st.settings.pastPositions) {
             com.boldblot.backgammonplyground.ui.components.ViewArrows(
@@ -1223,7 +1261,7 @@ private fun Actions(st: GameUiState, m: MatchState, vm: GameViewModel, vertical:
                     onUndo = vm::undo, onDone = vm::confirmMove,
                 )
             }
-            markChip()
+            if (chips) markChip()
             }
         }
     }
@@ -1232,9 +1270,9 @@ private fun Actions(st: GameUiState, m: MatchState, vm: GameViewModel, vertical:
             Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(ChipGapV),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            if (sideButtons || preRoll || viewing != null) moveChips() else markChip()
+            if (sideButtons || viewing != null) moveChips() else if (chips) markChip()
             // The side column: Resign takes Keep rolling's place and the arrows sit by it, so nothing needs scrolling.
-            GameChips(st, m, vm, canHint, onResign, sideArrows = arrows)
+            if (chips) GameChips(st, m, vm, canHint, onResign, sideArrows = arrows)
         }
     } else {
         Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) { moveChips() }
@@ -1465,11 +1503,11 @@ private fun gameOverText(info: GameOverInfo, opponent: String): Pair<String, Str
         WinType.BACKGAMMON -> "a backgammon"
     }
     val title = when {
-        info.matchOver -> if (info.matchWinner == Player.HUMAN) "You win the match!" else "$opponent wins the match"
+        info.matchOver && !info.practice -> if (info.matchWinner == Player.HUMAN) "You win the match!" else "$opponent wins the match"
         won -> "You win $kind"
         else -> "$opponent wins $kind"
     }
-    val subtitle = (if (info.matchOver) "Last game: ${if (won) "you" else opponent}" else if (won) "You" else opponent) +
+    val subtitle = (if (info.matchOver && !info.practice) "Last game: ${if (won) "you" else opponent}" else if (won) "You" else opponent) +
         " +${info.result.points} point${if (info.result.points > 1) "s" else ""}" +
         (if (info.result.resigned) "  (${if (won) opponent else "you"} resigned)" else "") +
         " · " + (if (info.isMoney) "session" else "score") + ": you ${info.score[0]}, $opponent ${info.score[1]}"
@@ -1512,7 +1550,6 @@ private fun GameOverDialog(
     val uiState by vm.state.collectAsState()
 
     val colors: BoardColors = boardColorsFor(uiState.settings)
-    val railRight = uiState.settings.railRight
 
     var analytics by remember(info.matchId, info.gameNumber) { mutableStateOf<MatchAnalytics?>(null) }
     var eloPair by remember(info.matchId, info.gameNumber) { mutableStateOf<Pair<Double?, Double?>>(info.match?.eloBefore to info.match?.eloAfter) }
@@ -1552,7 +1589,13 @@ private fun GameOverDialog(
     var savedGame by rememberSaveable(info.matchId, info.gameNumber) { mutableIntStateOf(-1) }
     var savedViewOrdinal by rememberSaveable(info.matchId, info.gameNumber) { mutableIntStateOf(SummaryViewKind.SUMMARY.ordinal) }
 
-    com.boldblot.backgammonplyground.ui.shell.SummaryWindow(onClose = onClose, raise = raise) {
+    // The main button, once the summary shows it: Enter presses it.
+    var main by remember { mutableStateOf<(() -> Unit)?>(null) }
+    com.boldblot.backgammonplyground.ui.shell.SummaryWindow(onClose = onClose, raise = raise, onEnter = {
+        val press = main?.takeIf { !deleting }
+        press?.invoke()
+        press != null
+    }) {
         if (deleting) {
             DeleteMatchDialog(
                 vm.app, info.matchId, onDismiss = { deleting = false },
@@ -1596,6 +1639,8 @@ private fun GameOverDialog(
             onDelete = if (info.matchOver) { { deleting = true } } else null,
         )
 
+        androidx.compose.runtime.SideEffect { main = actions.onPrimary }
+
         SummarySheet(
             match = a,
             games = a.games,
@@ -1607,7 +1652,6 @@ private fun GameOverDialog(
             youLabel = youLabel,
             cpuLabel = cpuLabel,
             winnerName = winnerName,
-            railRight = railRight,
             actions = actions,
             initialView = effectiveView,
             onModeChange = { savedMode = if (it) 1 else 0 },
@@ -1658,9 +1702,9 @@ private fun GameOverDialog(
                 if (info.afterMatch && analysisLeft == 0 && !info.offerAnalysis) {
                     Text(
                         when (info.mistakes) {
-                            0 -> "No errors or blunders this match. Well played!"
-                            1 -> "You made 1 error or blunder this match."
-                            else -> "You made ${info.mistakes} errors and blunders this match."
+                            0 -> "No errors or blunders this ${if (info.practice) "game" else "match"}. Well played!"
+                            1 -> "You made 1 error or blunder this ${if (info.practice) "game" else "match"}."
+                            else -> "You made ${info.mistakes} errors and blunders this ${if (info.practice) "game" else "match"}."
                         },
                         style = MaterialTheme.typography.titleSmall,
                     )

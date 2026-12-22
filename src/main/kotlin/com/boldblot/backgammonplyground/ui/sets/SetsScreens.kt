@@ -20,22 +20,22 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.FilterChip
+import com.boldblot.backgammonplyground.ui.controls.AlertDialog
+import com.boldblot.backgammonplyground.ui.controls.FilterChip
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Remove
-import androidx.compose.material3.Button
+import com.boldblot.backgammonplyground.ui.controls.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import com.boldblot.backgammonplyground.ui.controls.DropdownMenu
+import com.boldblot.backgammonplyground.ui.controls.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.boldblot.backgammonplyground.ui.controls.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import com.boldblot.backgammonplyground.ui.controls.OutlinedTextField
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Switch
+import com.boldblot.backgammonplyground.ui.controls.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.boldblot.backgammonplyground.ui.controls.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -118,7 +118,7 @@ fun SetsPane(app: PlyGroundApp, importing: Boolean, onImportingDone: () -> Unit,
     LaunchedEffect(reload) { sets = app.sets.sets() }
     val progress by app.setAnalysis.progress.collectAsState()
     val pending by app.pendingSet.collectAsState()
-    val picker = com.boldblot.backgammonplyground.rememberOpenFile("Import a set") { file ->
+    val picker = com.boldblot.backgammonplyground.rememberOpenFile("Import a set", com.boldblot.backgammonplyground.FileTypes.SET) { file ->
         val text = runCatching { file.readText() }.getOrNull()
         if (text == null) com.boldblot.backgammonplyground.showMessage("The file could not be read.")
         else app.pendingSet.value = PendingSet(text)
@@ -216,6 +216,7 @@ fun SetImportDialog(app: PlyGroundApp, pending: PendingSet, onDismiss: () -> Uni
                 if (n == 0) Text(SET_IMPORT_FORMATS, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 OutlinedTextField(name, { name = it.take(60) }, singleLine = true, label = { Text("Name") }, modifier = Modifier.fillMaxWidth())
                 Row(Modifier.fillMaxWidth().clickable(enabled = length != null) { fromMatch = !fromMatch }, verticalAlignment = Alignment.CenterVertically) {
+                    Switch(checked = fromMatch && length != null, onCheckedChange = { fromMatch = it }, enabled = length != null, modifier = Modifier.padding(end = 10.dp))
                     Column(Modifier.weight(1f)) {
                         Text("From one match", style = MaterialTheme.typography.titleSmall)
                         Text(
@@ -227,13 +228,13 @@ fun SetImportDialog(app: PlyGroundApp, pending: PendingSet, onDismiss: () -> Uni
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    Switch(checked = fromMatch && length != null, onCheckedChange = { fromMatch = it }, enabled = length != null)
                 }
                 if (fromMatch && length != null) {
                     OutlinedTextField(bottom, { bottom = it.take(40) }, singleLine = true, label = { Text("Player at the bottom") }, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(top, { top = it.take(40) }, singleLine = true, label = { Text("Player at the top") }, modifier = Modifier.fillMaxWidth())
                 }
                 Row(Modifier.fillMaxWidth().clickable { analyze = !analyze }, verticalAlignment = Alignment.CenterVertically) {
+                    Switch(checked = analyze, onCheckedChange = { analyze = it }, modifier = Modifier.padding(end = 10.dp))
                     Column(Modifier.weight(1f)) {
                         Text("Analyze the positions", style = MaterialTheme.typography.titleSmall)
                         Text(
@@ -241,7 +242,6 @@ fun SetImportDialog(app: PlyGroundApp, pending: PendingSet, onDismiss: () -> Uni
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    Switch(checked = analyze, onCheckedChange = { analyze = it })
                 }
             }
         },
@@ -487,6 +487,7 @@ private fun SetQuizDialog(size: Int, next: Int, lastCount: Int, onDismiss: () ->
                     Text("$n positions of the $size at random.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Row(Modifier.fillMaxWidth().clickable { friend = !friend }.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Switch(checked = friend, onCheckedChange = { friend = it }, modifier = Modifier.padding(end = 10.dp))
                     Column(Modifier.weight(1f)) {
                         Text("Quiz a friend", style = MaterialTheme.typography.titleSmall)
                         Text(
@@ -495,7 +496,6 @@ private fun SetQuizDialog(size: Int, next: Int, lastCount: Int, onDismiss: () ->
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    Switch(checked = friend, onCheckedChange = { friend = it })
                 }
             }
         },
@@ -519,8 +519,8 @@ private fun SetDetailsDialog(s: PositionSetEntity, length: Int?, onDismiss: () -
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 OutlinedTextField(name, { name = it.take(60) }, singleLine = true, label = { Text("Name") }, modifier = Modifier.fillMaxWidth())
                 Row(Modifier.fillMaxWidth().clickable(enabled = canMatch) { fromMatch = !fromMatch }, verticalAlignment = Alignment.CenterVertically) {
+                    Switch(checked = fromMatch, onCheckedChange = { fromMatch = it }, enabled = canMatch, modifier = Modifier.padding(end = 10.dp))
                     Text("From one match", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-                    Switch(checked = fromMatch, onCheckedChange = { fromMatch = it }, enabled = canMatch)
                 }
                 if (!canMatch) Text("The positions have different match lengths.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (fromMatch) {

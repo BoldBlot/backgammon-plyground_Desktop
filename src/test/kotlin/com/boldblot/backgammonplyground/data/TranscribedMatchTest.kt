@@ -140,4 +140,23 @@ class TranscribedMatchTest {
         store.deleteDraft(null)
         assertNull(store.draft(null))
     }
+
+    @Test
+    fun deletingAllMatchesKeepsTheGamesOfTheOneInProgress() = runBlocking {
+        val db = AppDatabase.create(folder.newFile("d.db").path)
+        try {
+            val repo = Repository(db)
+            val (done, _) = repo.saveTranscribed(null, twoGames.imported(), blundersBoth = false, watched = false)
+            val open = db.matches().insertMatch(MatchEntity(startedAt = 1, length = 5, cpuLevel = "", useCube = true, jacoby = false, crawford = true, games = 1))
+            db.matches().insertGame(db.matches().games(done).first().copy(id = 0, matchId = open))
+
+            repo.clearMatchHistory()
+
+            assertEquals(null, repo.match(done))
+            assertEquals(0, db.matches().games(done).size)
+            assertEquals(1, db.matches().games(open).size)
+        } finally {
+            db.close()
+        }
+    }
 }

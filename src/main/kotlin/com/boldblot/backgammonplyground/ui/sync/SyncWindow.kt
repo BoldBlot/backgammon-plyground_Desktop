@@ -12,13 +12,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
+import com.boldblot.backgammonplyground.ui.controls.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import com.boldblot.backgammonplyground.ui.controls.OutlinedButton
+import com.boldblot.backgammonplyground.ui.controls.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.boldblot.backgammonplyground.ui.controls.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -109,6 +109,8 @@ fun SyncContent(app: PlyGroundApp, onClose: () -> Unit) {
                 step = SyncStep.Waiting(link.encode(), "${addresses.joinToString { it.ip }} port ${s.port}", firewall)
                 AppLog.i("Sync: waiting on ${addresses.map { it.ip }} port ${s.port}" + (firewall?.let { ", firewall on" } ?: ""))
                 // The code expires if nothing comes; a sync under way takes as long as it takes.
+                // Matches deleted a moment ago go for good first: the sync must not send them.
+                app.deletions.finishAll()
                 val session = SyncSession(SyncStore(app.database.sync()), host)
                 val connected = CompletableDeferred<Unit>()
                 val watch = launch {

@@ -1,5 +1,11 @@
 package com.boldblot.backgammonplyground.ui.positions
 
+import com.boldblot.backgammonplyground.ui.components.desktopVerticalScroll
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.Key
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.Box
 import com.boldblot.backgammonplyground.decodeUri
 import com.boldblot.backgammonplyground.encodeUri
 import androidx.compose.foundation.clickable
@@ -13,25 +19,17 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.Button
+import com.boldblot.backgammonplyground.ui.controls.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import com.boldblot.backgammonplyground.ui.controls.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
+import com.boldblot.backgammonplyground.ui.controls.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
+import com.boldblot.backgammonplyground.ui.controls.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -59,7 +57,7 @@ import com.boldblot.backgammonplyground.core.Player
 import com.boldblot.backgammonplyground.core.Reanalysis
 import com.boldblot.backgammonplyground.ui.review.ReanalyzeDialog
 import com.boldblot.backgammonplyground.ui.review.ReanalyzeRequest
-import androidx.compose.material3.OutlinedButton
+import com.boldblot.backgammonplyground.ui.controls.OutlinedButton
 import androidx.compose.material3.LinearProgressIndicator
 import com.boldblot.backgammonplyground.core.PositionAnalysis
 import com.boldblot.backgammonplyground.core.StudyPosition
@@ -152,7 +150,7 @@ internal fun matchTitle(m: MatchEntity): String =
  * The game quiz's menu: a saved match ([matchId], or picked from the library's list here), which of its decisions
  * to stop at, how many, which ones stay and in what order, and how the opponent's decisions are shown.
  */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun GameQuizMenuScreen(app: PlyGroundApp, matchId: Long?, onBack: () -> Unit, onStart: (GameQuizSpec) -> Unit) {
     val settings by app.settings.settings.collectAsState(initial = null)
@@ -239,181 +237,191 @@ fun GameQuizMenuScreen(app: PlyGroundApp, matchId: Long?, onBack: () -> Unit, on
     }
     val r = rules
     val matching = if (r != null) decisions?.let { GameQuiz.matching(it, r).size } else null
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Title("Game quiz") },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
-                actions = {
-                    Button(
-                        onClick = {
-                            val spec = GameQuizSpec(chosen ?: return@Button, r ?: return@Button, theirView, friend)
-                            scope.launch { app.settings.update { it.copy(gameQuiz = spec.copy(matchId = 0, friend = false).encode()) } }
-                            onStart(spec)
-                        },
-                        enabled = chosen != null && (matching ?: 0) > 0, modifier = Modifier.padding(end = 8.dp),
-                    ) { Text("Start") }
-                },
-            )
-        },
-    ) { padding ->
-        Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
-            if (s == null || r == null) {
-                CircularProgressIndicator()
-                return@Column
-            }
+    val canStart = chosen != null && (matching ?: 0) > 0
+    fun start() {
+        val spec = GameQuizSpec(chosen ?: return, r ?: return, theirView, friend)
+        scope.launch { app.settings.update { it.copy(gameQuiz = spec.copy(matchId = 0, friend = false).encode()) } }
+        onStart(spec)
+    }
+    com.boldblot.backgammonplyground.KeyHandler(help = listOf("Enter" to "Start the quiz")) { e ->
+        val enter = canStart && (e.key == Key.Enter || e.key == Key.NumPadEnter)
+        if (enter) start()
+        enter
+    }
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        Column(Modifier.widthIn(max = 1000.dp).fillMaxSize()) {
             val m = match
-            if (chosen == null) {
-                Text("Match", style = MaterialTheme.typography.titleMedium)
-                val all = matches
-                when {
-                    all == null -> CircularProgressIndicator()
-                    all.isEmpty() -> Text("No saved matches yet.")
-                    else -> {
-                        val filter = LibraryFilter.decode(s.libraryFilter)
-                        val list = LibraryView.list(all, filter, s.librarySort)
-                        Text(
-                            (if (filter.active) "${list.size} of ${all.size} matches (the Match Library's filter: ${filter.parts().joinToString(" · ")})" else "${all.size} matches") +
-                                " · ${s.librarySort.label.lowercase()}. Filter and order are set in the Match Library.",
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        list.forEach { e -> MatchPickRow(e) { chosen = e.id } }
-                    }
-                }
-                return@Column
-            }
-            Text("Match", style = MaterialTheme.typography.titleMedium)
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(m?.let(::matchTitle) ?: "…", style = MaterialTheme.typography.bodyLarge)
-                    m?.let {
-                        Text(
-                            "${DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(it.startedAt))} · score ${it.humanScore}-${it.cpuScore}",
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-                TextButton(onClick = { chosen = null }) { Text("Change") }
-            }
-            if (m != null) {
-                val pr = progress
-                if (pr != null) {
-                    Text("Analyzing the match… ${pr.first} / ${pr.second} decisions", style = MaterialTheme.typography.bodyMedium)
-                    LinearProgressIndicator(progress = { if (pr.second == 0) 0f else pr.first / pr.second.toFloat() }, modifier = Modifier.fillMaxWidth())
-                    TextButton(onClick = { reviewJob?.cancel() }) { Text("Stop") }
-                } else {
-                    OutlinedButton(onClick = { askingAnalysis = true }) { Text("Analyze match") }
-                    reviewMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp)) }
-                }
-            }
-            if (askingAnalysis && m != null) {
-                ReanalyzeDialog(
-                    s, gameNumber = null, onDismiss = { askingAnalysis = false }, cpuDefault = true, match = m.length > 0, wholeMatch = true,
-                    onStart = { req -> askingAnalysis = false; startAnalysis(req) },
-                )
-            }
             val ds = decisions
-            if (ds != null && ds.isEmpty()) {
-                Text(
-                    "This match has no analyzed decisions to ask. Analyze it first with Analyze match above.",
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp),
-                )
-                return@Column
-            }
-            fun set(n: GameQuizRules) { rules = n }
-            Spacer(Modifier.height(12.dp))
-            Text("Stop at", style = MaterialTheme.typography.titleMedium)
-            Text("Any of the ticked kinds.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            GameQuizStop.entries.forEach { stop ->
-                val on = stop in r.stops
-                Row(Modifier.fillMaxWidth().clickable { set(r.copy(stops = if (on) r.stops - stop else r.stops + stop)) }, verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = on, onCheckedChange = null, modifier = Modifier.padding(8.dp))
-                    Text(
-                        when (stop) {
-                            GameQuizStop.CLOSE -> "Close decisions: the two best within"
-                            GameQuizStop.WRONG -> "Errors in the game: at least"
-                            GameQuizStop.ANY -> "Any decision (not forced or obvious)"
-                        },
-                    )
+            val body = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp)
+            if (s == null || r == null) {
+                CircularProgressIndicator(Modifier.padding(16.dp))
+            } else if (chosen == null) {
+                Column(body.desktopVerticalScroll().padding(vertical = 12.dp)) {
+                    Text("Match", style = MaterialTheme.typography.titleMedium)
+                    val all = matches
+                    when {
+                        all == null -> CircularProgressIndicator()
+                        all.isEmpty() -> Text("No saved matches yet.")
+                        else -> {
+                            val filter = LibraryFilter.decode(s.libraryFilter)
+                            val list = LibraryView.list(all, filter, s.librarySort)
+                            Text(
+                                (if (filter.active) "${list.size} of ${all.size} matches (the Match Library's filter: ${filter.parts().joinToString(" · ")})" else "${all.size} matches") +
+                                    " · ${s.librarySort.label.lowercase()}. Filter and order are set in the Match Library.",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            list.forEach { e -> MatchPickRow(e) { chosen = e.id } }
+                        }
+                    }
                 }
-                if (on && stop == GameQuizStop.CLOSE) {
-                    LevelChips(r.closeLevel, r.closeCustom, s.errorUnit, 0.005f..0.2f, { set(r.copy(closeLevel = it)) }) { set(r.copy(closeCustom = it)) }
-                }
-                if (on && stop == GameQuizStop.WRONG) {
-                    LevelChips(r.wrongLevel, r.wrongCustom, s.errorUnit, NewErrors.MIN_ERROR..NewErrors.MAX_ERROR, { set(r.copy(wrongLevel = it)) }) { set(r.copy(wrongCustom = it)) }
-                }
-            }
-            Text("Whose decisions", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                GameQuizSide.entries.forEach { o -> FilterChip(selected = r.side == o, onClick = { set(r.copy(side = o)) }, label = { Text(o.label) }) }
-            }
-            if (r.side != GameQuizSide.MINE && cpuTodo > 0 && progress == null) {
-                Card(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            } else Row(body, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                fun set(n: GameQuizRules) { rules = n }
+                Column(Modifier.weight(1f).desktopVerticalScroll().padding(vertical = 12.dp)) {
+                    Text("Match", style = MaterialTheme.typography.titleMedium)
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(m?.let(::matchTitle) ?: "…", style = MaterialTheme.typography.bodyLarge)
+                            m?.let {
+                                Text(
+                                    "${DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(it.startedAt))} · score ${it.humanScore}-${it.cpuScore}",
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        TextButton(onClick = { chosen = null }) { Text("Change") }
+                    }
+                    if (m != null) {
+                        val pr = progress
+                        if (pr != null) {
+                            Text("Analyzing the match… ${pr.first} / ${pr.second} decisions", style = MaterialTheme.typography.bodyMedium)
+                            LinearProgressIndicator(progress = { if (pr.second == 0) 0f else pr.first / pr.second.toFloat() }, modifier = Modifier.fillMaxWidth())
+                            TextButton(onClick = { reviewJob?.cancel() }) { Text("Stop") }
+                        } else {
+                            OutlinedButton(onClick = { askingAnalysis = true }) { Text("Analyze match") }
+                            reviewMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp)) }
+                        }
+                    }
+                    if (askingAnalysis && m != null) {
+                        ReanalyzeDialog(
+                            s, gameNumber = null, onDismiss = { askingAnalysis = false }, cpuDefault = true, match = m.length > 0, wholeMatch = true,
+                            onStart = { req -> askingAnalysis = false; startAnalysis(req) },
+                        )
+                    }
+                    if (ds != null && ds.isEmpty()) {
                         Text(
-                            "The opponent's moves in this match have not been reviewed ($cpuTodo decisions), so none of them can be asked.",
+                            "This match has no analyzed decisions to ask. Analyze it first with Analyze match above.",
+                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp),
+                        )
+                    } else {
+                        Spacer(Modifier.height(12.dp))
+                        Text("Stop at", style = MaterialTheme.typography.titleMedium)
+                        Text("Any of the ticked kinds.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        GameQuizStop.entries.forEach { stop ->
+                            val on = stop in r.stops
+                            Row(Modifier.fillMaxWidth().clickable { set(r.copy(stops = if (on) r.stops - stop else r.stops + stop)) }, verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(checked = on, onCheckedChange = null, modifier = Modifier.padding(8.dp))
+                                Text(
+                                    when (stop) {
+                                        GameQuizStop.CLOSE -> "Close decisions: the two best within"
+                                        GameQuizStop.WRONG -> "Errors in the game: at least"
+                                        GameQuizStop.ANY -> "Any decision (not forced or obvious)"
+                                    },
+                                )
+                            }
+                            if (on && stop == GameQuizStop.CLOSE) {
+                                LevelChips(r.closeLevel, r.closeCustom, s.errorUnit, 0.005f..0.2f, { set(r.copy(closeLevel = it)) }) { set(r.copy(closeCustom = it)) }
+                            }
+                            if (on && stop == GameQuizStop.WRONG) {
+                                LevelChips(r.wrongLevel, r.wrongCustom, s.errorUnit, NewErrors.MIN_ERROR..NewErrors.MAX_ERROR, { set(r.copy(wrongLevel = it)) }) { set(r.copy(wrongCustom = it)) }
+                            }
+                        }
+                        Text("Whose decisions", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            GameQuizSide.entries.forEach { o -> FilterChip(selected = r.side == o, onClick = { set(r.copy(side = o)) }, label = { Text(o.label) }) }
+                        }
+                        if (r.side != GameQuizSide.MINE && cpuTodo > 0 && progress == null) {
+                            Card(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        "The opponent's moves in this match have not been reviewed ($cpuTodo decisions), so none of them can be asked.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                    )
+                                    Button(onClick = { startAnalysis(null) }) { Text("Review the opponent's moves") }
+                                    Text(
+                                        "Uses the analysis depths of Settings → Analysis.",
+                                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                        Row(Modifier.fillMaxWidth().clickable { set(r.copy(cube = !r.cube)) }, verticalAlignment = Alignment.CenterVertically) {
+                            Switch(checked = r.cube, onCheckedChange = { set(r.copy(cube = it)) }, modifier = Modifier.padding(end = 10.dp))
+                            Text("Cube decisions too", Modifier.weight(1f))
+                        }
+                    }
+                }
+                if (ds == null || ds.isNotEmpty()) Column(Modifier.weight(1f).desktopVerticalScroll().padding(vertical = 12.dp)) {
+                    Text("Questions", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(5 to "5", 10 to "10", 20 to "20", 30 to "30", 0 to "All").forEach { (n, label) ->
+                            FilterChip(selected = r.limit == n, onClick = { set(r.copy(limit = n)) }, label = { Text(label) })
+                        }
+                    }
+                    Text("When the match has more: keep", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        GameQuizPriority.entries.forEach { o -> FilterChip(selected = r.priority == o, onClick = { set(r.copy(priority = o)) }, label = { Text(o.label) }) }
+                    }
+                    Text("Order", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        GameQuizOrder.entries.forEach { o -> FilterChip(selected = r.order == o, onClick = { set(r.copy(order = o)) }, label = { Text(o.label) }) }
+                    }
+                    if (r.side != GameQuizSide.MINE) {
+                        Text("The opponent's decisions", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            TheirView.entries.forEach { o -> FilterChip(selected = theirView == o, onClick = { theirView = o }, label = { Text(o.label) }) }
+                        }
+                        Text(theirView.note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Row(Modifier.fillMaxWidth().clickable { friend = !friend }.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Switch(checked = friend, onCheckedChange = { friend = it }, modifier = Modifier.padding(end = 10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("Quiz a friend", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "Off: the answers are kept in the quiz statistics. On: nothing is saved.",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+            HorizontalDivider()
+            val n = matching
+            val asked = if (n == null || r == null) null else if (r.limit > 0) minOf(r.limit, n) else n
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    if (chosen != null) {
+                        Text(
+                            when {
+                                n == null || r == null -> ""
+                                r.stops.isEmpty() -> "Tick what to stop at."
+                                n == 0 -> "No decisions of this match fit."
+                                asked != n -> "$n decisions fit; the quiz asks $asked."
+                                else -> if (n == 1) "1 decision fits." else "$n decisions fit."
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                         )
-                        Button(onClick = { startAnalysis(null) }) { Text("Review the opponent's moves") }
                         Text(
-                            "Uses the analysis depths of Settings → Analysis.",
+                            "A game quiz saves nothing: no quiz counts, and the positions do not go to My positions.",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
+                OutlinedButton(onClick = onBack) { Text("Cancel") }
+                Button(onClick = ::start, enabled = canStart) { Text("Start") }
             }
-            Row(Modifier.fillMaxWidth().clickable { set(r.copy(cube = !r.cube)) }, verticalAlignment = Alignment.CenterVertically) {
-                Text("Cube decisions too", Modifier.weight(1f))
-                Switch(checked = r.cube, onCheckedChange = { set(r.copy(cube = it)) })
-            }
-            Text("Questions", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(5 to "5", 10 to "10", 20 to "20", 30 to "30", 0 to "All").forEach { (n, label) ->
-                    FilterChip(selected = r.limit == n, onClick = { set(r.copy(limit = n)) }, label = { Text(label) })
-                }
-            }
-            Text("When the match has more: keep", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                GameQuizPriority.entries.forEach { o -> FilterChip(selected = r.priority == o, onClick = { set(r.copy(priority = o)) }, label = { Text(o.label) }) }
-            }
-            Text("Order", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                GameQuizOrder.entries.forEach { o -> FilterChip(selected = r.order == o, onClick = { set(r.copy(order = o)) }, label = { Text(o.label) }) }
-            }
-            if (r.side != GameQuizSide.MINE) {
-                Text("The opponent's decisions", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    TheirView.entries.forEach { o -> FilterChip(selected = theirView == o, onClick = { theirView = o }, label = { Text(o.label) }) }
-                }
-                Text(theirView.note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Row(Modifier.fillMaxWidth().clickable { friend = !friend }.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Quiz a friend", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        "Off: the answers are kept in the quiz statistics. On: nothing is saved.",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(checked = friend, onCheckedChange = { friend = it })
-            }
-            Spacer(Modifier.height(12.dp))
-            val n = matching
-            val asked = if (n == null) null else if (r.limit > 0) minOf(r.limit, n) else n
-            Text(
-                when {
-                    n == null -> ""
-                    r.stops.isEmpty() -> "Tick what to stop at."
-                    n == 0 -> "No decisions of this match fit."
-                    asked != n -> "$n decisions fit; the quiz asks $asked."
-                    else -> if (n == 1) "1 decision fits." else "$n decisions fit."
-                },
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            Text(
-                "A game quiz saves nothing: no quiz counts, and the positions do not go to My positions.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp),
-            )
         }
     }
 }

@@ -2,6 +2,62 @@
 
 The bracket is the Android version this one was last brought up to date with.
 
+## 0.7.0 (A0.11.20) — 2026-12-22
+
+Brought up to date with Android 0.11.20 (builds 164 and 165):
+
+- **Faster 2-ply, 3-ply and 4-ply searches with the same picks**: the networks use the processor's combined multiply-and-add instruction where it has one (AVX2 with FMA). Equities move by about 0.00001 at most. T-Roller's games are played exactly as before.
+- **New option: Fast search (approximate)**, in Preferences → Advanced engine settings, off by default. A small network picks the 8 most promising plays of each roll inside the search, and the full network chooses among those. T-Roller's games use it too, on the processor: the GPU is not used while the option is on. Analyses made this way end in "prefilter".
+- **The FSRS quick quiz can ask 10, 20, 30 or all positions** (Preferences → FSRS Quiz → Positions per quick quiz). Right-click the Quick quiz button in the toolbar to pick a number for one quiz.
+- **Shared pictures**: a long engine description is drawn smaller when it would run into "boldblot.com".
+- The GPU self-test runs once more after this update (the engine's code changed).
+- **Licence notes**: the copyright holder is named as Mateusz Tunkiel, also in the notice that modified versions must show.
+
+The interface, made for the mouse and the keyboard:
+
+- **Tabs**: Match Library, My positions, Statistics, each match, each Deep dive, the quiz and Analyze Position open in tabs of the main window and keep their place. Ctrl+Tab steps through them, Ctrl+W or a middle click closes one. The three lists can have windows of their own (right-click the tab, or Windows → In its own window).
+- **A path instead of the Back button** ("Match Library › Sage · 11 pt") above the side panel; Alt+Left goes back.
+- **A start page** instead of an idle board: the unfinished match (continue or discard), a compact form for a new game with presets such as "7-point vs Expert", the recent matches, and what is due to study.
+- **The toolbar** has two groups: places to go, and what can be done in the view on show. Small, medium or large icons, with or without names (Preferences → Display); the arrow at the right end of the tabs folds it away. Quick quiz shows a small red number when positions are due, instead of turning red.
+- **The side panel can be dragged** wider or narrower, remembered for each kind of view; a double-click puts it back.
+- **The status bar** shows the engine and level, what can be done here (View → Hints in the status bar), pip counts, score, and the XGID, which a click copies.
+- **Menus**: a Go menu for all the steps with their keys, File → Open recent, clearer names under Analyze, View → Board only (Ctrl+B), and the open tabs under Windows.
+- **Space** rolls and ends the turn, as Enter does, and **Backspace** takes back a checker. With "Show mistakes immediately", **Space** or **Enter** also closes the mistake and play goes on. On the start view **Enter** continues the match, or starts a new one with the last settings.
+- **Page Down and Page Up** work as in XG: Page Down goes to the next decision or turn, Page Up to the previous one, and with Ctrl to the next and previous mistake (they were the other way round).
+- Toolbar buttons show their shortcut when pointed at, and texts speak of clicks instead of taps.
+- Match Library, My positions, Statistics and Summary no longer grow a little each time they are opened.
+- **Right-click menus** on the board and the decisions of a review, on saved positions, and on the cards of My positions. In a game, the quiz and transcription the right button still takes a checker back.
+- **Ctrl+K finds** a command, a match or a folder by a part of its name; **Ctrl+/ lists the shortcuts** of the view on show and the general ones.
+- **Review**: the list of moves is compact and numbered by turn, with the game and a "Show" choice in one row above it. Each play in the analysis has a bar of its chances; the play picked shows them in numbers. The line between moves and analysis can be dragged, or the analysis goes under the board at full width (View → Review: analysis under the board).
+- **Steps in a review**: first, previous, next and last in grey, the previous and next mistake in red, with a choice of whose. A strip under the board shows the errors of the game; a click goes there. Up and Down pick another play, Space shows the position before or after the move.
+- **The summary** has its views as tabs, in a panel of the review or in its own window. A click in a graph takes the board to that decision or game. Copy puts the table on the clipboard as text.
+- **Luck markers** can be chosen for good and bad luck, and the opponent's luck can be shown from your side (Preferences → Display).
+- **Play from here** (Ctrl+P): a game against the computer from the position in a review, in My positions or in Analyze Position, either side, in a tab of its own. It counts in no statistics, files no errors, and leaves a match in progress as it is.
+- **Analysis queue**: decisions of a review, or all your mistakes in a match, can be queued for a deeper analysis, done in the background while you play or review (right-click a decision, or the Analyze menu; Windows → Analysis queue).
+- **Analyze Position**: setup and result together. The left button places the bottom player's checkers, the right button the top player's; a click on the dice, the cube, a score or a name changes it on the board. The XGID is always there to copy, type or paste. Quick scores as in XG (U, D, S, G) and your own.
+- **Race window** (Study → Learning tools → Race): pip counts, effective pip counts, wastage, and the Keith, Thorp and Trice rules, for the position on the board.
+- **Match Library**: a search box (Ctrl+F) and small lists instead of the filter dialog, columns that can be resized, moved and chosen, favourites and statistics with a click, and a preview of the selected match with the errors of each game and the biggest mistakes, which open the review there. The import dialog lets you choose the analysis level for each player, with an estimate of the time. A single imported match opens in a tab.
+- **My positions**: a table or board tiles instead of cards, with a preview of the selected position; the actions in the toolbar and the right-click menu; filters in the sidebar with counts; positions and folders can be dragged. A click selects, a double-click opens.
+- **Quiz**: Enter or Space ends the turn and goes on, Backspace takes back a checker, the number keys answer a cube question and grade the answer. The set-up is a compact form in two columns, and the header shows the question, the score and a progress bar.
+- **Statistics**: a dashboard that uses the width of the window, or the cards in two columns. Filters in one row, with a choice of opponent and the last 10, 25 or 50 matches. Pointing at a graph shows the match, a click opens it. Players are a table that can be sorted.
+- **Temperature map and match equity table** have windows of their own, which stay open and follow the position or the score on the board.
+- **Deep dive**: the side panel as in the other views. After a run the settings fold into one line, the grid comes first, and Up and Down step through the versions on the board.
+- **Preferences**: a search box (Ctrl+F) finds a setting on any page, checkboxes stand before their labels, the help is one line with the rest behind "?", and each page can go back to its defaults.
+- **Clear data…** (Preferences → Data and help) has everything that can be cleared in one dialog, with how much there is of each.
+- **Analysis levels** are chosen from the same list everywhere, with the time a decision takes once the speed test has run.
+- **File dialogs** are the system's own, show the right file types, and remember the last folder for imports and for exports.
+- **Welcome** fits its window without scrolling.
+- **Transcription**: the actions are in the toolbar and the Transcription menu, with keys (Insert, Delete, Ctrl+Delete, N, G, Ctrl+I). The turns are a numbered list that uses the whole panel, and a roll can be picked from a 6×6 grid as well as typed.
+- **Fixed**: "Delete all matches" also deleted the finished games of the match in progress.
+- Chosen chips have an outline and stand out on every background.
+- **Deleting a match can be undone** for ten seconds, with the bar below the library or Ctrl+Z.
+- **All lists** work with the keyboard: arrows, Enter, Delete, Ctrl+A, and typing a name. Match and position files can be dropped on any window.
+- **Playing**: the moves of the game stand beside the board, and a click looks back at one. Names, score and pips are smaller and shown once, so the board is larger. Hints take one line a play. Roll, Double, Undo and Done can be on the board, in the side panel or both, and the other buttons can move to the toolbar (Preferences → Display).
+- **Smaller buttons, chips, menus and lists**, sized for the mouse, with checkboxes instead of switches. Preferences → Display → Size of buttons and lists has the larger size, for a touch screen.
+- **Dialogs** have ordinary buttons at the bottom right. Enter presses the main one, Esc cancels, the first field is ready to type in, and the board's shortcuts rest while a dialog is open.
+- Menus of the right button open at the mouse pointer.
+- The played move of a saved position is readable in the dark theme; long choices in Preferences wrap; the last label of the Deep dive graph stays inside it.
+
 ## 0.6.4 (A0.11.18) — 2026-12-21
 
 Brought up to date with Android 0.11.18 (build 163), and one fix:

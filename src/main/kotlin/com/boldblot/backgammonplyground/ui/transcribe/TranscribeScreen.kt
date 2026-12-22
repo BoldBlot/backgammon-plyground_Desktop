@@ -1,12 +1,19 @@
 package com.boldblot.backgammonplyground.ui.transcribe
 
 import androidx.compose.foundation.background
+import com.boldblot.backgammonplyground.ui.components.CheckerIcon
+import com.boldblot.backgammonplyground.ui.board.BoardColors
+import com.boldblot.backgammonplyground.core.Turn
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.input.pointer.onPointerEvent
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,15 +22,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.boldblot.backgammonplyground.ui.controls.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -104,13 +107,20 @@ fun TranscribeScreen(vm: TranscribeViewModel, gameVm: GameViewModel, askDetails:
             TAction.BEARS_OFF_LEFT -> vm.setMirrored(true)
             TAction.BEARS_OFF_RIGHT -> vm.setMirrored(false)
             TAction.PIPS -> vm.togglePips()
+            TAction.INSERT -> vm.insertHere()
+            TAction.DELETE -> vm.delete()
+            TAction.DELETE_FROM -> vm.deleteFrom()
+            TAction.END_NOW -> vm.endNow()
+            TAction.GAME_STARTS -> vm.gameStartsHere()
+            TAction.ADD_VIDEO -> vm.showVideo()
+            TAction.DETAILS -> details = true
             TAction.NEW -> onNew()
             TAction.SAVE -> if (now.transcript.turnCount > 0) vm.save(gameVm)
         }
     }
     val free = !details && st.dialog == null && !vm.video.filesOpen && !st.loading && st.failed == null
     // Not while a dialog is open: the keys are its letters and digits.
-    KeyHandler(enabled = free, withCtrl = true) { keys(vm, st.video, it, ::perform) }
+    KeyHandler(enabled = free, withCtrl = true, help = transcriptionKeyHelp(st.video, st.edit != null)) { keys(vm, st.video, it, ::perform) }
     val menu = LocalCommands.current
     val run by rememberUpdatedState(::perform)
     val setMirrored by rememberUpdatedState(vm::setMirrored)
@@ -118,6 +128,8 @@ fun TranscribeScreen(vm: TranscribeViewModel, gameVm: GameViewModel, askDetails:
     SideEffect {
         mine.enabled = free
         mine.mirrored = st.transcript.mirrored
+        mine.unavailable = unavailable(st)
+        mine.saveLabel = if (st.matchId == null) TAction.SAVE.label else "Save"
     }
     DisposableEffect(menu) {
         menu.transcription = mine
@@ -139,7 +151,7 @@ fun TranscribeScreen(vm: TranscribeViewModel, gameVm: GameViewModel, askDetails:
         under = { Prompt(vm, st) },
         video = vm.video.takeIf { st.video },
     ) {
-        Panel(vm, gameVm, st, onDetails = { details = true })
+        Panel(vm, st)
     }
     TranscribeAsked(vm, st)
     if (details) {
@@ -149,6 +161,15 @@ fun TranscribeScreen(vm: TranscribeViewModel, gameVm: GameViewModel, askDetails:
             onDismiss = { details = false },
         )
     }
+}
+
+/** What can't be done as things stand. The beaver is only there in money play after a double. */
+private fun unavailable(st: TranscribeState): Set<TAction> = buildSet {
+    if (st.saving || st.transcript.turnCount == 0) add(TAction.SAVE)
+    if (st.transcript.length != 0 || st.at?.phase !in listOf(Phase.DOUBLED, Phase.BEAVERED)) add(TAction.BEAVER)
+    if (st.current == null) { add(TAction.INSERT); add(TAction.DELETE) }
+    if (st.turn >= st.turns.size) add(TAction.DELETE_FROM)
+    if (!st.video) { add(TAction.END_NOW); add(TAction.GAME_STARTS) } else add(TAction.ADD_VIDEO)
 }
 
 private fun keys(vm: TranscribeViewModel, video: Boolean, e: KeyEvent, perform: (TAction) -> Unit): Boolean {
@@ -255,7 +276,7 @@ private fun TranscribeBoard(vm: TranscribeViewModel, st: TranscribeState, modifi
     }
     if (banner) boardView() else BoardWithNames(
         st.transcript.names[0] to st.transcript.names[1], st.transcript.length, score, colors,
-        current?.let { TurnMark(it.player) } ?: TurnMark.of(s), boardView,
+        current?.let { TurnMark(it.player) } ?: TurnMark.of(s), board = boardView,
     )
     }
     if (banner) Banner(st, Player.HUMAN, shownDice.takeIf { dice?.owner == Player.HUMAN }, toPlay == Player.HUMAN)
@@ -298,9 +319,41 @@ private fun Prompt(vm: TranscribeViewModel, st: TranscribeState) {
     }
     Column(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(text, style = MaterialTheme.typography.titleSmall)
-        Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            for (v in 1..6) FilledTonalButton(onClick = { vm.typeDie(v) }, modifier = Modifier.width(48.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) {
-                Text("$v")
+        val phase = s?.phase
+        DiceGrid(enabled = st.edit == null && !st.resignedHere && phase != null && phase != Phase.DOUBLED && phase != Phase.OVER, onRoll = vm::enterRoll)
+    }
+}
+
+/** Both dice at a click: a row for the first die, a column for the second. The roll under the pointer is lit. */
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun DiceGrid(enabled: Boolean, onRoll: (Int, Int) -> Unit) {
+    var over by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    val line = MaterialTheme.colorScheme.outlineVariant
+    Column(Modifier.padding(top = 4.dp).border(1.dp, line)) {
+        for (first in 1..6) Row {
+            for (second in 1..6) {
+                val roll = first to second
+                val lit = enabled && over == roll
+                Box(
+                    Modifier.size(width = 44.dp, height = 22.dp)
+                        .background(if (lit) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Transparent)
+                        .border(0.5.dp, line)
+                        .onPointerEvent(PointerEventType.Enter) { over = roll }
+                        .onPointerEvent(PointerEventType.Exit) { if (over == roll) over = null }
+                        .clickable(enabled = enabled) { onRoll(first, second) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        "$first-$second", style = MaterialTheme.typography.labelMedium,
+                        color = when {
+                            lit -> MaterialTheme.colorScheme.onPrimary
+                            !enabled -> MaterialTheme.colorScheme.outline
+                            first == second -> MaterialTheme.colorScheme.primary
+                            else -> MaterialTheme.colorScheme.onSurface
+                        },
+                    )
+                }
             }
         }
     }
@@ -325,12 +378,19 @@ private fun lines(st: TranscribeState): List<Line> = buildList {
     st.transcript.resigned?.let { add(Line.GaveUp(it)) }
 }
 
-/** The turn as the list writes it. */
+/** The turn as the dialogs write it: the roll and the play, or what was done with the cube. */
 internal fun turnText(st: TranscribeState, g: Int, k: Int): String {
+    val turn = st.transcript.games[g].turns[k]
+    val text = playText(st, g, k)
+    return if (turn.kind == TurnKind.ROLL) "${turn.dice}: $text" else text
+}
+
+/** What was done in a turn, without its roll (the list has that in a column of its own). */
+private fun playText(st: TranscribeState, g: Int, k: Int): String {
     val turn = st.transcript.games[g].turns[k]
     val before = st.replay.games[g].before.getOrNull(k)
     return when (turn.kind) {
-        TurnKind.ROLL -> "${turn.dice}: " + when {
+        TurnKind.ROLL -> when {
             before == null -> ""
             turn.illegal != null -> if (turn.illegal.steps.isEmpty()) "illegal: board set up by hand"
                 else MoveNotation.formatLoose(before.board, turn.player, turn.illegal.steps) + " (illegal)"
@@ -349,64 +409,53 @@ internal fun turnText(st: TranscribeState, g: Int, k: Int): String {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+/**
+ * The number of each of a game's [turns], as in a match file: a turn of the player who began and the other's after it
+ * share it. An answer to a double belongs to the doubler's turn, a resignation to the turn it ends.
+ */
+internal fun transcriptNumbers(turns: List<Turn>): List<Int> {
+    var first: Int? = null
+    var before: Int? = null
+    var n = 1
+    return turns.map { t ->
+        val onRoll = when (t.kind) {
+            TurnKind.TAKE, TurnKind.DROP, TurnKind.BEAVER -> Player.other(t.player)
+            TurnKind.RESIGN -> before ?: t.player
+            else -> t.player
+        }
+        if (first == null) first = onRoll
+        if (onRoll == first && before != null && before != first) n++
+        before = onRoll
+        n
+    }
+}
+
 @Composable
-private fun androidx.compose.foundation.layout.ColumnScope.Panel(
-    vm: TranscribeViewModel, gameVm: GameViewModel, st: TranscribeState, onDetails: () -> Unit,
-) {
+private fun androidx.compose.foundation.layout.ColumnScope.Panel(vm: TranscribeViewModel, st: TranscribeState) {
     val t = st.transcript
     val colors = boardColorsFor(st.settings)
     PanelTitle("${t.names[0]} vs ${t.names[1]}")
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        val score = st.gameReplay?.score ?: st.replay.score
-        Text(
-            (if (t.length == 0) "Money game" else "${t.length}-point match") +
-                "  ·  game ${t.number(st.game)}  ·  ${score[0]} : ${score[1]}" + if (st.gameReplay?.crawford == true) "  ·  Crawford" else "",
-            style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f),
-        )
-        TextButton(onClick = onDetails) { Text("Details…") }
-    }
-    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-        Button(onClick = { vm.save(gameVm) }, enabled = !st.saving && t.turnCount > 0) {
-            Text(if (st.matchId == null) "Save to library" else "Save")
-        }
-        if (!st.video) OutlinedButton(onClick = vm::showVideo) { Text("Add video…") }
-        if (st.unsaved) Text("Not saved to the library", style = MaterialTheme.typography.labelMedium)
-    }
+    val score = st.gameReplay?.score ?: st.replay.score
+    Text(
+        (if (t.length == 0) "Money game" else "${t.length}-point match") +
+            "  ·  game ${t.number(st.game)}  ·  ${score[0]} : ${score[1]}" + if (st.gameReplay?.crawford == true) "  ·  Crawford" else "",
+        style = MaterialTheme.typography.labelMedium,
+    )
+    if (st.unsaved) Text("Not saved to the library", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     st.message?.let {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(it, style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
             TextButton(onClick = vm::dismissMessage) { Text("OK") }
         }
     }
-    FlowRow(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        OutlinedButton(onClick = vm::double) { Text("Double") }
-        OutlinedButton(onClick = vm::take) { Text("Take") }
-        OutlinedButton(onClick = vm::drop) { Text("Drop") }
-        if (t.length == 0 && st.at?.phase in listOf(Phase.DOUBLED, Phase.BEAVERED)) OutlinedButton(onClick = vm::beaver) { Text("Beaver") }
-        OutlinedButton(onClick = { vm.ask(TDialog.RESIGN) }) { Text("Resigns…") }
-        OutlinedButton(onClick = vm::toggleHint) { Text("Help") }
-        OutlinedButton(onClick = vm::undo, enabled = st.canUndo || st.entry.started) { Text("Undo") }
-    }
     st.hint?.let { HintBox(vm, it) }
     HorizontalDivider(Modifier.padding(top = 6.dp))
-    TurnList(vm, st, colors.human, colors.cpu, Modifier.weight(1f).fillMaxWidth())
-    HorizontalDivider()
-    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-        if (st.video) {
-            TextButton(onClick = vm::endNow) { Text("END = now") }
-            TextButton(onClick = vm::gameStartsHere) { Text("Game starts here") }
-        }
-        TextButton(onClick = vm::insertHere, enabled = st.current != null) { Text("Insert before") }
-        TextButton(onClick = vm::delete, enabled = st.current != null) { Text("Delete") }
-        TextButton(onClick = vm::deleteFrom, enabled = st.turn < st.turns.size) { Text("Delete from here") }
-    }
+    TurnList(vm, st, colors, Modifier.weight(1f).fillMaxWidth())
 }
 
 @Composable
 private fun TurnList(
-    vm: TranscribeViewModel, st: TranscribeState, bottom: androidx.compose.ui.graphics.Color, top: androidx.compose.ui.graphics.Color,
-    modifier: Modifier,
+    vm: TranscribeViewModel, st: TranscribeState, colors: BoardColors, modifier: Modifier,
 ) {
     val lines = remember(st.transcript, st.replay) { lines(st) }
     val list = rememberLazyListState()
@@ -419,6 +468,7 @@ private fun TurnList(
         }
     }
     val manyFiles = st.transcript.files.size > 1
+    val numbers = remember(st.transcript) { st.transcript.games.map { transcriptNumbers(it.turns) } }
     ScrollingLazyColumn(modifier, state = list) {
         items(lines) { line ->
             when (line) {
@@ -433,12 +483,14 @@ private fun TurnList(
                     "${st.transcript.names[line.player]} gives up the match",
                     style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
                 )
-                is Line.Next -> Text(
-                    "▸ next turn", style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.fillMaxWidth()
+                is Line.Next -> Row(
+                    Modifier.fillMaxWidth()
                         .background(if (st.game == line.g && st.turn == line.k) MaterialTheme.colorScheme.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent)
-                        .clickable { vm.select(line.g, line.k) }.padding(horizontal = 6.dp, vertical = 3.dp),
-                )
+                        .clickable { vm.select(line.g, line.k) }.padding(horizontal = 8.dp, vertical = 3.dp),
+                ) {
+                    TurnNumber("")
+                    Text("▸ next turn", style = MaterialTheme.typography.bodyMedium)
+                }
                 is Line.Turn -> {
                     val turn = st.transcript.games[line.g].turns[line.k]
                     val broken = st.replay.games[line.g].broken
@@ -452,13 +504,22 @@ private fun TurnList(
                                     else -> androidx.compose.ui.graphics.Color.Transparent
                                 },
                             )
-                            .clickable { vm.select(line.g, line.k) }.padding(horizontal = 6.dp, vertical = 3.dp),
+                            .clickable { vm.select(line.g, line.k) }.padding(horizontal = 8.dp, vertical = 3.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Box(Modifier.size(10.dp).background(if (turn.player == Player.HUMAN) bottom else top, CircleShape))
+                        // The turn's number, once: at its first row.
+                        val number = numbers[line.g].getOrNull(line.k)
+                        TurnNumber(if (number != null && number != numbers[line.g].getOrNull(line.k - 1)) "$number" else "")
+                        val mine = turn.player == Player.HUMAN
+                        CheckerIcon(if (mine) colors.human else colors.cpu, rim = if (mine) colors.humanRim else colors.cpuRim)
+                        Spacer(Modifier.width(6.dp))
                         Text(
-                            turnText(st, line.g, line.k), style = MaterialTheme.typography.bodyMedium, maxLines = 1,
-                            overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                            if (turn.kind == TurnKind.ROLL) turn.dice?.toString().orEmpty() else "", Modifier.width(26.dp),
+                            fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            playText(st, line.g, line.k), style = MaterialTheme.typography.bodyMedium, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
                             color = if (broken != null && line.k > broken) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.onSurface,
                         )
                         turn.end?.let {
@@ -470,3 +531,9 @@ private fun TurnList(
         }
     }
 }
+
+@Composable
+private fun TurnNumber(text: String) = Text(
+    text, Modifier.width(24.dp).padding(end = 6.dp), style = MaterialTheme.typography.labelSmall, maxLines = 1,
+    color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.End,
+)

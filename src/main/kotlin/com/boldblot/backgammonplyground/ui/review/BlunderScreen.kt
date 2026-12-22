@@ -52,25 +52,25 @@ import androidx.compose.material.icons.automirrored.filled.NavigateNext
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.AssistChipDefaults
-import androidx.compose.material3.AssistChip
+import com.boldblot.backgammonplyground.ui.controls.AssistChip
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
+import com.boldblot.backgammonplyground.ui.controls.Button
+import com.boldblot.backgammonplyground.ui.controls.DropdownMenu
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.boldblot.backgammonplyground.ui.controls.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import com.boldblot.backgammonplyground.ui.controls.OutlinedButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.boldblot.backgammonplyground.ui.controls.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -169,61 +169,6 @@ private fun BlunderContext(b: SavedBlunder, colors: BoardColors, style: androidx
         style = style, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = maxLines, matchLength = e.matchLength,
         awayBefore = (if (theirs) "Opponent's · " else "") + "$versus · ",
     )
-}
-
-/**
- * New errors as a list; a tap opens one. With [selection] (ids, null = not selecting) each row has a
- * check box and a tap selects; a long press starts selecting ([onLongClick]).
- */
-@Composable
-fun BlunderList(
-    blunders: List<SavedBlunder>, onOpen: (Long) -> Unit, modifier: Modifier = Modifier, filtered: Boolean = false,
-    selection: Set<Long>? = null, onLongClick: ((Long) -> Unit)? = null,
-    /** The board's colours, for the checkers by the score. */
-    colors: BoardColors = BoardColors.gray(),
-    mirrored: Boolean = false,
-    /** New Marked (for the empty list's line). */
-    marked: Boolean = false,
-    /** Keep and Delete in each row's bottom right corner (not while selecting). */
-    onKeep: ((SavedBlunder) -> Unit)? = null,
-    onDelete: ((SavedBlunder) -> Unit)? = null,
-) {
-    if (blunders.isEmpty()) {
-        com.boldblot.backgammonplyground.ui.positions.EmptyListText(if (marked) "No marked positions." else "No new errors.", filtered, modifier)
-        return
-    }
-    LazyColumn(modifier) {
-        items(blunders, key = { it.entity.id }) { b ->
-            val d = b.decision
-            val id = b.entity.id
-            // As in My positions: the player who decides at the bottom, with the dice.
-            val sp = com.boldblot.backgammonplyground.core.StudyPosition.of(d, b.entity.matchLength, true)
-            com.boldblot.backgammonplyground.ui.positions.ListRow(
-                selected = selection?.let { id in it }, onClick = { onOpen(id) }, onLongClick = onLongClick?.let { { it(id) } },
-                board = { m ->
-                    if (sp != null) BoardView(
-                        board = sp.board, modifier = m, colors = colors, mirrored = mirrored,
-                        dice = listOfNotNull(sp.dice?.let { DiceView(Player.HUMAN, it.highFirst) }),
-                        cube = sp.setup.cube, cubeOffered = sp.doubled, showNumbers = false,
-                    ) else BoardView(
-                        board = d.board, modifier = m, colors = colors, mirrored = mirrored,
-                        dice = listOfNotNull(d.dice?.let { DiceView(d.player, it.highFirst) }),
-                        cube = decisionCube(d).first, cubeOffered = decisionCube(d).second, showNumbers = false,
-                    )
-                },
-                title = (d.dice?.let { "$it  " } ?: "") + describeAction(d.kind, d.board, d.player, d.move),
-                pill = { ErrorPill(errText(-b.entity.error / XgRules.errorFactor(b.entity.matchLength)), XgRules.severity(b.entity.error), mono = true) },
-                actions = if (onKeep == null && onDelete == null) null else {
-                    {
-                        onKeep?.let { com.boldblot.backgammonplyground.ui.positions.RowAction(Icons.Default.Check, "Keep") { it(b) } }
-                        onDelete?.let { com.boldblot.backgammonplyground.ui.positions.RowAction(Icons.Default.Delete, "Delete") { it(b) } }
-                    }
-                },
-            ) {
-                BlunderContext(b, colors, MaterialTheme.typography.bodySmall, threeLines = true)
-            }
-        }
-    }
 }
 
 data class BlunderState(
@@ -379,11 +324,11 @@ private fun BlunderContent(st: BlunderState, b: SavedBlunder, vm: BlunderViewMod
         Box {
             IconButton(onClick = { open = true }) { Icon(Icons.Default.MoreVert, "More") }
             DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                androidx.compose.material3.DropdownMenuItem(
+                com.boldblot.backgammonplyground.ui.controls.DropdownMenuItem(
                     text = { Text("Analyze again") }, enabled = !st.analyzing, leadingIcon = { Icon(Icons.Default.Refresh, null) },
                     onClick = { open = false; ask = true },
                 )
-                androidx.compose.material3.DropdownMenuItem(
+                com.boldblot.backgammonplyground.ui.controls.DropdownMenuItem(
                     text = { Text("Settings") }, leadingIcon = { Icon(Icons.Default.Settings, null) },
                     onClick = { open = false; onSettings() },
                 )
@@ -402,7 +347,7 @@ private fun BlunderContent(st: BlunderState, b: SavedBlunder, vm: BlunderViewMod
     RegisterCommand(Cmd.SAVE_POSITION, enabled = onSave != null) { onSave?.invoke() }
     RegisterCommand(Cmd.PREVIOUS, enabled = st.index > 0) { vm.go(st.index - 1) }
     RegisterCommand(Cmd.NEXT, enabled = st.index < st.blunders.size - 1) { vm.go(st.index + 1) }
-    KeyHandler { e ->
+    KeyHandler(help = listOf("Left" to "Previous position", "Right" to "Next position")) { e ->
         when (e.key) {
             Key.DirectionLeft -> if (st.index > 0) { vm.go(st.index - 1); true } else false
             Key.DirectionRight -> if (st.index < st.blunders.size - 1) { vm.go(st.index + 1); true } else false
@@ -420,13 +365,14 @@ private fun BlunderContent(st: BlunderState, b: SavedBlunder, vm: BlunderViewMod
         }
     }
     RegisterCommand(Cmd.DEEP_DIVE, enabled = onDive != null) { onDive?.invoke() }
+    RegisterCommand(Cmd.KEEP_POSITION) { onKeep() }
+    RegisterCommand(Cmd.DELETE_POSITION) { onRemove() }
     BoardAndPanel(
         panelRight = st.settings.railRight,
-        board = { m -> Board(st, b.decision, m.then(capture.modifier)) },
-        under = { NavRow(st, vm, onKeep, onRemove) },
+        board = { m -> com.boldblot.backgammonplyground.ui.shell.BoardMenu { onRightClick -> Board(st, b.decision, m.then(capture.modifier), onRightClick) } },
+        under = { NavRow(st, vm, b.decision.move != null) },
     ) {
         PanelTitle(if (st.marked) "New marked" else "New errors")
-        ReviewViewChips(st.view, b.decision.move != null, vm::setView, onSave, Modifier.fillMaxWidth().padding(vertical = 4.dp), onDeepDive = onDive)
         Column(Modifier.weight(1f).desktopVerticalScroll().padding(end = 10.dp)) {
             PlayedBest(st, b.decision, vm)
             Detail(st, b, vm)
@@ -445,7 +391,7 @@ private fun blunderNames(b: SavedBlunder?): Pair<String, String> {
 }
 
 @Composable
-private fun Board(st: BlunderState, d: DecisionRecord, modifier: Modifier) {
+private fun Board(st: BlunderState, d: DecisionRecord, modifier: Modifier, onRightClick: (() -> Unit)? = null) {
     val (board, after) = reviewBoard(d, st.view, st.candidate)
     val dice = d.dice?.takeIf { !after }?.let { DiceView(d.player, it.highFirst) }
     BoardWithNames(blunderNames(st.current), st.current?.entity?.matchLength ?: 0, d.score, boardColorsFor(st.settings), TurnMark.of(d).takeIf { !after }) {
@@ -461,6 +407,7 @@ private fun Board(st: BlunderState, d: DecisionRecord, modifier: Modifier) {
             dmp = com.boldblot.backgammonplyground.core.Scoring.isDmp(st.current?.entity?.matchLength ?: 0, d.score, d.crawford),
             pips = listOf(board.pipCount(Player.HUMAN), board.pipCount(Player.CPU)),
             arrows = if (st.view.arrows) decisionArrows(d, st.candidate, st.factor) else emptyList(), arrowsAfter = after,
+            onRightClick = onRightClick,
         )
     }
 }
@@ -538,14 +485,15 @@ private fun PlayedBest(st: BlunderState, d: DecisionRecord, vm: BlunderViewModel
     }
 }
 
-/** ‹ n / N ›, Keep (filed into My positions as Settings → Sort into says) and Delete. */
+/** Under the board what changes the board: the view and ‹ n / N ›. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun NavRow(st: BlunderState, vm: BlunderViewModel, onKeep: () -> Unit, onRemove: () -> Unit) {
+private fun NavRow(st: BlunderState, vm: BlunderViewModel, hasMove: Boolean) {
     FlowRow(
         Modifier.fillMaxWidth(), itemVerticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(ChipGapH, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(ChipGapV),
     ) {
+        ReviewViewChips(st.view, hasMove, vm::setView, null)
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { vm.go(st.index - 1) }, enabled = st.index > 0) { Icon(Icons.AutoMirrored.Filled.NavigateBefore, "Previous") }
             Text("${st.index + 1} / ${st.blunders.size}", style = MaterialTheme.typography.titleSmall)
@@ -553,15 +501,6 @@ private fun NavRow(st: BlunderState, vm: BlunderViewModel, onKeep: () -> Unit, o
                 Icon(Icons.AutoMirrored.Filled.NavigateNext, "Next")
             }
         }
-        val colors = com.boldblot.backgammonplyground.ui.components.negativeChipColors()
-        AssistChip(
-            onClick = onKeep, label = { Text("Keep") }, colors = colors, border = null,
-            leadingIcon = { Icon(Icons.Default.Check, null, Modifier.size(AssistChipDefaults.IconSize)) },
-        )
-        AssistChip(
-            onClick = onRemove, label = { Text("Delete") }, colors = colors, border = null,
-            leadingIcon = { Icon(Icons.Default.Delete, null, Modifier.size(AssistChipDefaults.IconSize)) },
-        )
     }
 }
 

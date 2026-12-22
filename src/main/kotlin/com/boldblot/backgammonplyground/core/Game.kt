@@ -146,6 +146,10 @@ data class GameState(
      * and in matches imported before it was kept. Desktop only.
      */
     val importedPlayer: String? = null,
+    /** Where the game started, when that isn't the starting position (a practice game). Then there is no .mat file of it. */
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val start: Board? = null,
 ) {
     /** Player who must respond to a double. */
     val responder: Int get() = Player.other(turn)

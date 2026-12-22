@@ -149,7 +149,18 @@ data class HalfMovePoint(
     val checkerCount: List<Int>,
     val doubleCount: List<Int>,
     val takeCount: List<Int>,
-)
+    /** Index in [GameState.decisions] of the play, or of the last cube decision where no play followed. */
+    val decision: Int = -1,
+    /** Index of the cube decision with the largest error among those shown with this point; -1 when none erred. */
+    val cubeDecision: Int = -1,
+) {
+    /** Where a click on this point's error goes, with only the kinds shown: the cube decision when its error is the larger one. */
+    fun errorDecision(moves: Boolean, doubles: Boolean, takes: Boolean): Int {
+        val play = if (moves) checkerError.sum() else 0.0
+        val cube = (if (doubles) doubleError.sum() else 0.0) + (if (takes) takeError.sum() else 0.0)
+        return if (cubeDecision >= 0 && cube > play) cubeDecision else decision
+    }
+}
 
 /** Per-roll luck point (signed from [Player.HUMAN]'s perspective). */
 data class LuckPoint(
@@ -158,6 +169,8 @@ data class LuckPoint(
     val signedLuckEmg: Double?,
     val signedLuckWeightedEmg: Double?,
     val signedLuckMwc: Double?,
+    /** Index in [GameState.decisions] of the play made with this roll (the last decision for a roll without one). */
+    val decision: Int = -1,
 )
 
 /** Full analytics computed for one finished game. */
@@ -175,6 +188,14 @@ data class GameAnalytics(
     val luckAdjusted: Double?,
     val hasRecords: Boolean,
 )
+
+/** The first half-move that shows decision [decision] of the game or comes after it; null when there is none. */
+fun GameAnalytics.halfMoveOf(decision: Int): Int? =
+    halfMoves.indexOfFirst { it.decision == decision || it.cubeDecision == decision }.takeIf { it >= 0 }
+        ?: halfMoves.indexOfFirst { it.decision >= decision }.takeIf { it >= 0 }
+
+/** The roll of the luck series played at decision [decision] of the game, or the first after it; null when there is none. */
+fun GameAnalytics.rollOf(decision: Int): Int? = luckRolls.indexOfFirst { it.decision >= decision }.takeIf { it >= 0 }
 
 /** One row of the Match Game-per-Game table. */
 data class GamePerGameRow(
@@ -204,7 +225,17 @@ data class MatchAnalytics(
     val cpuLuckBasedElo: Int?,
     val eloBefore: Double?,
     val eloAfter: Double?,
-)
+) {
+    /** The game number and decision index at point [x] of [progression]; null outside it. */
+    fun progressionAt(x: Int): Pair<Int, Int>? {
+        var start = 0
+        for (g in games) {
+            if (x >= start && x < start + g.halfMoves.size) return g.gameNumber to g.halfMoves[x - start].decision
+            start += g.halfMoves.size
+        }
+        return null
+    }
+}
 
 /** Input for one game in match aggregation: [state] is null if records were cleared. */
 data class GameRecordInput(
@@ -322,6 +353,19 @@ object SummaryAnalytics {
         val rollCubes = state.rollCubes()
         val rollScore = state.decisions.firstOrNull()?.score ?: scoreBefore
 
+        // Each roll with the checker play that used it, paired as in [GameState.luckOf].
+        val play = IntArray(state.rolls.size) { state.decisions.lastIndex }
+        val nextRoll = IntArray(2)
+        state.decisions.forEachIndexed { k, d ->
+            val dice = d.dice
+            if (d.kind != DecisionKind.CHECKER || dice == null) return@forEachIndexed
+            var i = nextRoll[d.player]
+            while (i < state.rolls.size && !(state.rolls[i].player == d.player && sameRoll(state.rolls[i].dice, dice))) i++
+            if (i >= state.rolls.size) return@forEachIndexed
+            nextRoll[d.player] = i + 1
+            play[i] = k
+        }
+
         // Roll & luck accumulation
         val luckRolls = ArrayList<LuckPoint>(state.rolls.size)
         for ((i, r) in state.rolls.withIndex()) {
@@ -345,6 +389,7 @@ object SummaryAnalytics {
                 signedLuckEmg = l?.let { it.toDouble() * sign },
                 signedLuckWeightedEmg = l?.let { it.toDouble() * cube * sign },
                 signedLuckMwc = l?.let { it.toDouble() * mwcFactor * sign },
+                decision = play[i],
             )
         }
 
@@ -360,6 +405,9 @@ object SummaryAnalytics {
         var pendingDoubleCnt = IntArray(2)
         var pendingTakeCnt = IntArray(2)
         var hasPendingCube = false
+        var lastCube = -1
+        var worstCube = -1
+        var worstCubeError = 0.0
 
         fun flushPendingAsTerminal(passed: Boolean = false) {
             if (!hasPendingCube) return
@@ -390,7 +438,11 @@ object SummaryAnalytics {
                 checkerCount = listOf(0, 0),
                 doubleCount = pendingDoubleCnt.toList(),
                 takeCount = pendingTakeCnt.toList(),
+                decision = lastCube,
+                cubeDecision = worstCube,
             )
+            worstCube = -1
+            worstCubeError = 0.0
             pendingDoubleErr = DoubleArray(2)
             pendingTakeErr = DoubleArray(2)
             pendingDoubleMwc = DoubleArray(2)
@@ -403,7 +455,7 @@ object SummaryAnalytics {
             hasPendingCube = false
         }
 
-        for (d in state.decisions) {
+        for ((k, d) in state.decisions.withIndex()) {
             val p = d.player
             val t = d.firstTry
             val kind = t?.kind ?: d.kind
@@ -415,6 +467,13 @@ object SummaryAnalytics {
             val isBlunder = if (sev == Severity.BLUNDER) 1 else 0
             val mwcFactor = emgToMwcFactor(met, matchLength, d.score, d.crawford, d.cube.value)
             val mwcCost = rawErr * mwcFactor
+            if (kind != DecisionKind.CHECKER) {
+                lastCube = k
+                if (counted && weightedErr > worstCubeError) {
+                    worstCube = k
+                    worstCubeError = weightedErr
+                }
+            }
 
             when (kind) {
                 DecisionKind.CHECKER -> {
@@ -482,7 +541,11 @@ object SummaryAnalytics {
                         checkerCount = checkerCnt.toList(),
                         doubleCount = pendingDoubleCnt.toList(),
                         takeCount = pendingTakeCnt.toList(),
+                        decision = k,
+                        cubeDecision = worstCube,
                     )
+                    worstCube = -1
+                    worstCubeError = 0.0
                     pendingDoubleErr = DoubleArray(2)
                     pendingTakeErr = DoubleArray(2)
                     pendingDoubleMwc = DoubleArray(2)
@@ -570,6 +633,8 @@ object SummaryAnalytics {
             hasRecords = true,
         )
     }
+
+    private fun sameRoll(a: Dice, b: Dice) = (a.d1 == b.d1 && a.d2 == b.d2) || (a.d1 == b.d2 && a.d2 == b.d1)
 
     /** Computes detailed dice statistics (doubles streaks, bar entry actual/expected, race dice) from [state]. */
     fun computeDiceStats(state: GameState): List<PlayerDiceStats> {

@@ -32,6 +32,10 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.onPointerEvent
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -43,6 +47,7 @@ import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.log10
 import kotlin.math.pow
+import kotlin.math.roundToInt
 
 /**
  * Chart colours from the dataviz reference palette (categorical slots 1 and 2,
@@ -59,6 +64,10 @@ object ChartColors {
     }
 }
 
+/** The point of [count] nearest to [x] in a chart [width] wide with these margins. */
+private fun pointAt(x: Float, width: Float, left: Float, right: Float, count: Int): Int =
+    if (count <= 1) 0 else (((x - left) / (width - left - right)) * (count - 1)).roundToInt().coerceIn(0, count - 1)
+
 private fun niceStep(range: Double, ticks: Int): Double {
     val raw = range / ticks
     val mag = 10.0.pow(floor(log10(raw)))
@@ -74,9 +83,11 @@ private fun niceStep(range: Double, ticks: Int): Double {
 
 /**
  * Single-series line chart with recessive grid, a marker on the last point and a
- * tap-to-inspect tooltip (crosshair on the nearest point).
- * [labels] describe each point for the tooltip (e.g. a date).
+ * tooltip while the mouse points at it (crosshair on the nearest point).
+ * [labels] describe each point at the ends of the axis and, unless [tips] does, in the tooltip.
+ * [onPick] gets the point clicked.
  */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 fun LineChart(
     values: List<Double>,
@@ -89,8 +100,12 @@ fun LineChart(
     floorAt: Double? = null,
     /** …nor above this (100 for per cents). */
     ceilingAt: Double? = null,
+    tips: List<String>? = null,
+    onPick: ((Int) -> Unit)? = null,
+    height: androidx.compose.ui.unit.Dp = 180.dp,
 ) {
     if (values.isEmpty()) return
+    val pick by androidx.compose.runtime.rememberUpdatedState(onPick)
     val color = ChartColors.series(0)
     val ink = MaterialTheme.colorScheme.onSurface
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
@@ -110,14 +125,15 @@ fun LineChart(
         Canvas(
             Modifier
                 .fillMaxWidth()
-                .height(180.dp)
+                .height(height)
+                .then(if (onPick != null) Modifier.pointerHoverIcon(PointerIcon.Hand) else Modifier)
+                .onPointerEvent(PointerEventType.Move) { e -> selected = pointAt(e.changes.first().position.x, size.width.toFloat(), 44.dp.toPx(), 8.dp.toPx(), values.size) }
+                .onPointerEvent(PointerEventType.Exit) { selected = null }
                 .pointerInput(values) {
                     detectTapGestures { pos ->
-                        val left = 44.dp.toPx()
-                        val w = size.width - left - 8.dp.toPx()
-                        val i = if (values.size == 1) 0 else (((pos.x - left) / w) * (values.size - 1)).toInt()
-                            .coerceIn(0, values.size - 1)
-                        selected = if (selected == i) null else i
+                        val i = pointAt(pos.x, size.width.toFloat(), 44.dp.toPx(), 8.dp.toPx(), values.size)
+                        selected = i
+                        pick?.invoke(i)
                     }
                 },
         ) {
@@ -172,7 +188,7 @@ fun LineChart(
                 drawCircle(surface, 7.dp.toPx(), Offset(px, y(values[i])))
                 drawCircle(color, 5.dp.toPx(), Offset(px, y(values[i])))
                 val tip = measurer.measure(
-                    "${labels[i]}: ${valueFormat(values[i])}",
+                    "${tips?.getOrNull(i) ?: labels[i]}: ${valueFormat(values[i])}",
                     TextStyle(color = ink, fontSize = 14.sp),
                 )
                 val tx = (px - tip.size.width / 2).coerceIn(left, right - tip.size.width)

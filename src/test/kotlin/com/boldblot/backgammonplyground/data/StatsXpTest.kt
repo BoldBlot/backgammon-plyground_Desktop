@@ -24,6 +24,13 @@ class StatsXpTest {
     }
 
     @Test
+    fun lastMatchesTakesTheMostRecentFinishedOnesAndSkipsUnlimited() {
+        val list = listOf(match(1, 5, 1000), match(2, 0, 4000), match(3, 7, 3000), match(4, 1, 2000))
+        assertEquals(setOf(3L, 4L), lastMatches(list, 2))
+        assertEquals(setOf(3L, 4L, 1L), lastMatches(list, 10))
+    }
+
+    @Test
     fun rollingXpPrIsDecisionWeightedNotSimpleAverage() {
         // Match 1: 10 decisions, totalError = 0.20 (PR = 10.0), length 5
         // Match 2: 90 decisions, totalError = 0.36 (PR = 2.0), length 5
