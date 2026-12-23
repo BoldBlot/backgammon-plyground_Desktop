@@ -20,6 +20,9 @@ data class RaceVerdict(
  */
 object RaceCounts {
 
+    /** How many quarters of the board [player]'s checkers still have to cross to be home; one on the bar has four. */
+    fun crossovers(board: Board, player: Int): Int = (0..24).sumOf { i -> board.count(player, i) * (i / 6) }
+
     /** Null unless the position is a race with checkers of both sides still on the board. */
     fun of(board: Board, onRoll: Int): List<RaceVerdict>? {
         val other = Player.other(onRoll)

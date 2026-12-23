@@ -1,5 +1,6 @@
 package com.boldblot.backgammonplyground.ui.review
 
+import com.boldblot.backgammonplyground.ui.components.dateText
 import com.boldblot.backgammonplyground.LocalApp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -125,8 +126,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.text.DateFormat
-import java.util.Date
 import com.boldblot.backgammonplyground.ui.board.BoardWithNames
 import com.boldblot.backgammonplyground.ui.board.TurnMark
 import com.boldblot.backgammonplyground.ui.board.LocalPlayerName
@@ -156,14 +155,14 @@ private fun BlunderContext(b: SavedBlunder, colors: BoardColors, style: androidx
                 "", d.score.takeIf { isMatch }, (if (isMatch && d.crawford) "Crawford · " else "") + "cube ${d.cube.value}", colors,
                 style = style, color = grey, maxLines = 1, matchLength = e.matchLength,
             )
-            Text(DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(e.playedAt)), style = style, color = grey, maxLines = 1)
+            Text(dateText(e.playedAt), style = style, color = grey, maxLines = 1)
         }
         return
     }
     val what = (if (theirs) "Opponent's · " else "") + if (e.matchLength == 0) "Unlimited" else "${e.matchLength}-pt match"
     val match = e.matchLength != 0
     val cube = if (d.cube.value > 1) " · cube ${d.cube.value}" else ""
-    val after = (if (match && d.crawford) " Crawford" else "") + "$cube · ${DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(e.playedAt))}"
+    val after = (if (match && d.crawford) " Crawford" else "") + "$cube · ${dateText(e.playedAt)}"
     ScoreText(
         "$what $versus" + if (match) " · " else "", d.score.takeIf { match }, after, colors,
         style = style, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = maxLines, matchLength = e.matchLength,
@@ -317,7 +316,7 @@ fun BlunderScreen(vm: BlunderViewModel, onBack: () -> Unit, onSettings: () -> Un
 private fun BlunderContent(st: BlunderState, b: SavedBlunder, vm: BlunderViewModel, onBack: () -> Unit, onRemove: () -> Unit, onSettings: () -> Unit) {
     var saving by remember { mutableStateOf(false) }
     var ask by remember { mutableStateOf(false) }
-    if (ask) ReanalyzeDialog(st.settings, gameNumber = null, onDismiss = { ask = false }, match = (st.current?.entity?.matchLength ?: 0) > 0, onStart = { ask = false; vm.reanalyze(it) })
+    if (ask) ReanalyzeDialog(st.settings, gameNumber = null, onDismiss = { ask = false }, match = (st.current?.entity?.matchLength ?: 0) > 0, only = b.decision.kind, onStart = { ask = false; vm.reanalyze(it) })
     // The ⋯ menu: Analyze again and Settings (My positions, where Keep's sorting is set).
     val more: @Composable () -> Unit = {
         var open by remember { mutableStateOf(false) }
@@ -344,7 +343,7 @@ private fun BlunderContent(st: BlunderState, b: SavedBlunder, vm: BlunderViewMod
     val onSave = { saving = true }.takeIf { study != null }
     val capture = rememberBoardCapture()
     ShareCommands(b.decision, b.entity.matchLength, jacoby, PositionShare.title(b.decision, b.entity.matchLength, com.boldblot.backgammonplyground.ui.components.LocalScoreAway.current), capture, b.entity.cpuLevel)
-    RegisterCommand(Cmd.SAVE_POSITION, enabled = onSave != null) { onSave?.invoke() }
+    RegisterCommand(Cmd.SAVE_POSITION, enabled = onSave != null, label = "Save to a folder…") { onSave?.invoke() }
     RegisterCommand(Cmd.PREVIOUS, enabled = st.index > 0) { vm.go(st.index - 1) }
     RegisterCommand(Cmd.NEXT, enabled = st.index < st.blunders.size - 1) { vm.go(st.index + 1) }
     KeyHandler(help = listOf("Left" to "Previous position", "Right" to "Next position")) { e ->
@@ -366,6 +365,12 @@ private fun BlunderContent(st: BlunderState, b: SavedBlunder, vm: BlunderViewMod
     }
     RegisterCommand(Cmd.DEEP_DIVE, enabled = onDive != null) { onDive?.invoke() }
     RegisterCommand(Cmd.KEEP_POSITION) { onKeep() }
+    val tab = com.boldblot.backgammonplyground.ui.shell.LocalTab.current
+    LaunchedEffect(b.entity.id) {
+        val d = b.decision
+        tab?.title = com.boldblot.backgammonplyground.ui.shell.positionTitle(d.dice?.highFirst?.joinToString(""), d.kind.isResponse, b.entity.matchLength, d.score)
+        tab?.place = "blunder/${b.entity.id}?marked=${st.marked}"
+    }
     RegisterCommand(Cmd.DELETE_POSITION) { onRemove() }
     BoardAndPanel(
         panelRight = st.settings.railRight,

@@ -164,21 +164,21 @@ fun PositionScreen(vm: PositionViewModel) {
         if (held) KeyActions.hold()
         onDispose { if (held) KeyActions.release() }
     }
-    KeyHandler(enabled = !temp.isOpen, help = listOf("Enter" to "Analyze the position")) { e ->
+    KeyHandler(enabled = !temp.shown, help = listOf("Enter" to "Analyze the position")) { e ->
         if (e.type != KeyEventType.KeyDown || (e.key != Key.Enter && e.key != Key.NumPadEnter)) return@KeyHandler false
         vm.analyze()
         true
     }
     BoardAndPanel(
         panelRight = st.settings.railRight,
-        board = { m -> EditorBoard(st, vm, colors, m.then(capture.modifier).pressLeaves(leaveField), temp.board()) },
+        board = { m -> EditorBoard(st, vm, colors, m.then(capture.modifier).pressLeaves(leaveField), temp.board().takeIf { temp.shown }) },
+        views = com.boldblot.backgammonplyground.ui.shell.practiceTab(temp, com.boldblot.backgammonplyground.ui.shell.LocalShell.current), onView = { temp.front = false },
         under = { Column(Modifier.fillMaxWidth().pressLeaves(leaveField), horizontalAlignment = Alignment.CenterHorizontally) { UnderBoard(st, vm) } },
     ) {
-        if (temp.isOpen) {
+        if (temp.shown) {
             TempMapPanel(temp, st.settings, Modifier.fillMaxSize())
             return@BoardAndPanel
         }
-        com.boldblot.backgammonplyground.ui.components.PanelTitle("Analyze Position")
         Spacer(Modifier.height(4.dp))
         SetupAndResults(st, vm, colors, onTyping = { typing = it }, leaveField = leaveField)
     }
@@ -264,7 +264,7 @@ private fun PositionCommands(vm: PositionViewModel, st: PositionState, capture: 
     val unit = com.boldblot.backgammonplyground.ui.components.LocalErrorUnit.current
     val scope = rememberCoroutineScope()
     val away = com.boldblot.backgammonplyground.ui.components.LocalScoreAway.current
-    fun shareTitle() = vm.study()?.let { com.boldblot.backgammonplyground.ui.review.PositionShare.title(it, away) } ?: "Analyze Position"
+    fun shareTitle() = vm.study()?.let { com.boldblot.backgammonplyground.ui.review.PositionShare.title(it, away) } ?: "Position"
         // The decision entered is marked in the picture, with its error level.
     fun shareLines(s: PositionState) = com.boldblot.backgammonplyground.ui.review.PositionShare.analysisLines(
             s.board, s.onRoll, s.checker, s.cubeEval, response = s.isOffered, beavers = false,
@@ -600,6 +600,7 @@ private fun Setup(st: PositionState, vm: PositionViewModel, onTyping: (Boolean) 
                     }
                 }
             }
+            com.boldblot.backgammonplyground.ui.shell.ShowLevels(st.checkerDepth, st.cubeDepth)
             // The analysis settings sit behind a button; the line beside it states what Analyze will run with.
             var settingsOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
             TextButton(onClick = { settingsOpen = !settingsOpen }, contentPadding = PaddingValues(horizontal = 4.dp)) {

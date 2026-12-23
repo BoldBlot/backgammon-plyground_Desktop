@@ -1,5 +1,13 @@
 package com.boldblot.backgammonplyground.ui.shell
 
+import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.draw.clip
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.foundation.background
+import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.clickable
 import androidx.compose.material3.MaterialTheme
@@ -55,6 +63,10 @@ fun BoardAndPanel(
     under: (@Composable ColumnScope.() -> Unit)? = null,
     /** The room [under] needs. */
     underHeight: Dp = UNDER_BOARD,
+    /** What the view has besides its own panel, for the side panel's sub-tabs: its practice, a review's summary. */
+    views: List<ViewTab> = emptyList(),
+    /** The view's own sub-tab was clicked: [views] go to the back. */
+    onView: () -> Unit = {},
     /** The view's video: its panel in the middle, between the board and the side panel, or in its own window. */
     video: VideoSession? = null,
     panel: @Composable ColumnScope.() -> Unit,
@@ -72,9 +84,24 @@ fun BoardAndPanel(
     }
     val docked = video != null && !shell.videoUndocked
     val path = LocalPath.current
+    val docks = shell.docked
+    DisposableEffect(Unit) { shell.canDock = true; onDispose { shell.canDock = false } }
+    val tool = shell.dockTab?.takeIf { it in docks }
+    val part = views.firstOrNull { it.selected }?.content?.takeIf { tool == null }
     val content: @Composable ColumnScope.() -> Unit = {
         if (path.isNotEmpty()) PathLine(path)
-        panel()
+        if (tool == null && part == null) panel()
+        // The view's own panel stays at work behind what covers it: its commands and keys are its own.
+        else Box(Modifier.weight(1f).fillMaxWidth()) {
+            Column(Modifier.fillMaxSize().hidden()) { panel() }
+            if (tool != null) ToolContent(tool, shell, docked = true) else part?.invoke()
+        }
+    }
+    val side: @Composable (Dp) -> Unit = { w ->
+        Column(Modifier.width(w).fillMaxHeight()) {
+            SubTabs(shell, kind, views, tool, onView)
+            PanelSurface(Modifier.weight(1f).fillMaxWidth(), content)
+        }
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val boardHeight: Dp = maxHeight - 12.dp - if (under != null) underHeight else 0.dp
@@ -98,18 +125,21 @@ fun BoardAndPanel(
         val height = maxHeight
         Row(Modifier.fillMaxSize()) {
             if (showPanel && !panelRight) {
-                PanelSurface(Modifier.width(width), content)
+                side(width)
                 divider()
             }
             if (!docked) boardColumn(Modifier.weight(1f).fillMaxHeight())
             else VideoAndBoard(video!!, shell, boardFirst = panelRight, stacked = middle / height < 1.15f, width = middle, boardColumn, Modifier.weight(1f).fillMaxHeight())
             if (showPanel && panelRight) {
                 divider()
-                PanelSurface(Modifier.width(width), content)
+                side(width)
             }
         }
     }
 }
+
+/** At work, but not drawn and out of the mouse's reach. */
+private fun Modifier.hidden(): Modifier = layout { m, c -> val p = m.measure(c); layout(p.width, p.height) {} }
 
 /** The line between the board and the side panel: drag it to share the room, double-click for the usual width. */
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)

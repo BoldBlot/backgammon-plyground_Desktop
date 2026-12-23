@@ -1,5 +1,7 @@
 package com.boldblot.backgammonplyground.ui.sets
 
+import com.boldblot.backgammonplyground.ui.components.dateTimeText
+import com.boldblot.backgammonplyground.ui.components.dateText
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Arrangement
@@ -72,8 +74,6 @@ import com.boldblot.backgammonplyground.ui.positions.RowAction
 import com.boldblot.backgammonplyground.ui.positions.SaveAllToPositionsDialog
 import com.boldblot.backgammonplyground.ui.positions.SaveToPositionsDialog
 import kotlinx.coroutines.launch
-import java.text.DateFormat
-import java.util.Date
 
 /** A set quiz: the positions of set [setId], in its order or [shuffle]d; with [friend] nothing is kept. */
 data class SetQuizSpec(
@@ -103,7 +103,7 @@ internal fun setSummary(s: SetCount): String = listOfNotNull(
     "${s.count} position${if (s.count == 1) "" else "s"}",
     if (!s.fromMatch) null else if (s.matchLength > 0) "${s.matchLength}-pt match" else "unlimited",
     if (s.fromMatch) "${s.bottomName.ifBlank { "Bottom" }} vs ${s.topName.ifBlank { "Top" }}" else null,
-    DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(s.createdAt)),
+    dateText(s.createdAt),
 ).joinToString(" · ")
 
 /**
@@ -178,7 +178,7 @@ fun SetImportDialog(app: PlyGroundApp, pending: PendingSet, onDismiss: () -> Uni
     val preview = remember(pending) { PositionSeries.read(pending.text, played = pending.played) }
     val scope = rememberCoroutineScope()
     val length = preview.matchLength
-    var name by remember(pending) { mutableStateOf(pending.name ?: "Set ${DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date())}") }
+    var name by remember(pending) { mutableStateOf(pending.name ?: "Set ${dateTimeText(System.currentTimeMillis())}") }
     var fromMatch by remember(pending) { mutableStateOf(length != null) }
     var bottom by remember(pending) { mutableStateOf(pending.bottomName.orEmpty()) }
     var top by remember(pending) { mutableStateOf(pending.topName ?: "Opponent") }
@@ -427,7 +427,7 @@ fun SetScreen(app: PlyGroundApp, setId: Long, onBack: () -> Unit, onOpen: (Long)
 private fun AnalysisProgressLine(p: SetProgress) {
     Column(Modifier.padding(vertical = 2.dp)) {
         Text("Analyzing: ${p.left} of ${p.total} left", style = MaterialTheme.typography.labelMedium)
-        androidx.compose.material3.LinearProgressIndicator(
+        com.boldblot.backgammonplyground.ui.controls.LinearProgressIndicator(
             progress = { if (p.total == 0) 0f else (p.total - p.left).toFloat() / p.total }, modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
         )
     }

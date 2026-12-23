@@ -97,14 +97,21 @@ data class DiceView(
  *   i in 0..11  -> bottom row, column 11 - i (right to left)
  *   i in 12..23 -> top row, column i - 12 (left to right)
  */
+/** The height of the strip with the point numbers, at least, in dp. */
+const val NUMBER_EDGE = 17f
+
 /**
  * Where everything sits on a board [width] × [height]. [mirrored]: the human's home board on the
  * left and the bear-off tray on the left (checkers move clockwise); otherwise home on the right.
  */
-class BoardGeometry(val width: Float, val height: Float, val mirrored: Boolean = false) {
+class BoardGeometry(
+    val width: Float, val height: Float, val mirrored: Boolean = false,
+    /** The least the strip above and below the points may be, so that the point numbers fit it ([NUMBER_EDGE] in the units of the size). */
+    edge: Float = 0f,
+) {
     val margin = width * 0.018f
     /** Strip above and below the playing surface (point numbers). */
-    val vMargin = height * 0.04f
+    val vMargin = maxOf(height * 0.04f, edge)
     val surfaceTop = vMargin
     val surfaceBottom = height - vMargin
     val trayW = width * 0.075f
@@ -281,7 +288,7 @@ fun BoardView(
     mirrored: Boolean = false,
     /** A click with Ctrl held (transcribing: both dice). */
     onCtrlTap: ((Int) -> Unit)? = null,
-    /** A click on the cube (transcribing: a double). */
+    /** A click on the cube (a double); the mouse is a hand over it. */
     onCubeTap: (() -> Unit)? = null,
     /** The mouse over point [target] (null: over none), with the player whose half of the bar it is in. */
     onHover: ((target: Int?, barPlayer: Int) -> Unit)? = null,
@@ -455,8 +462,21 @@ fun BoardView(
     val offeredNow by rememberUpdatedState(cubeOffered)
     val asideNow by rememberUpdatedState(cubeAside)
     val cubeTap by rememberUpdatedState(onCubeTap)
-    if (onTap != null || onDiceTap != null) {
-        mod = mod.pointerInput(onTap, onDiceTap, dragPlayer) {
+    if (onCubeTap != null) {
+        var over by remember { mutableStateOf(false) }
+        mod = mod.pointerInput(Unit) {
+            awaitPointerEventScope {
+                while (true) {
+                    val e = awaitPointerEvent(PointerEventPass.Initial)
+                    val g = geometry ?: continue
+                    val pos = e.changes.firstOrNull()?.position ?: continue
+                    over = e.type != PointerEventType.Exit && cubeShows && cubeRect(g, Size(size.width.toFloat(), size.height.toFloat()), cubeNow, offeredNow, asideNow).contains(pos)
+                }
+            }
+        }.pointerHoverIcon(if (over) PointerIcon.Hand else PointerIcon.Default)
+    }
+    if (onTap != null || onDiceTap != null || onCubeTap != null) {
+        mod = mod.pointerInput(onTap, onDiceTap, onCubeTap != null, dragPlayer) {
             detectTapGestures(
                 onTap = { pos ->
                     val g = geometry
@@ -499,7 +519,7 @@ fun BoardView(
     }
 
     Canvas(mod) {
-        val g = BoardGeometry(size.width, size.height, mirrored)
+        val g = BoardGeometry(size.width, size.height, mirrored, if (showNumbers) NUMBER_EDGE.dp.toPx() else 0f)
         geometry = g
         drawBoard(g, colors, measurer, showNumbers)
         drawFlags(g, flagged)
@@ -549,8 +569,10 @@ private fun DrawScope.drawBoard(g: BoardGeometry, c: BoardColors, measurer: Text
         drawPath(path, if (i % 2 == 0) c.pointDark else c.pointLight)
         if (numbers) {
             val label = measurer.measure((i + 1).toString(), TextStyle(color = c.label, fontSize = 14.sp))
-            val y = if (top) 0f else size.height - label.size.height
-            drawText(label, topLeft = Offset(left + (g.pointW - label.size.width) / 2, y - (if (top) 1f else -1f)))
+            // In the middle of the strip; a board too small for its numbers goes without them.
+            if (label.size.width > g.pointW * 1.1f) continue
+            val y = (if (top) 0f else size.height - g.vMargin) + (g.vMargin - label.size.height) / 2
+            drawText(label, topLeft = Offset(left + (g.pointW - label.size.width) / 2, y))
         }
     }
 }
@@ -811,20 +833,14 @@ private fun DrawScope.drawPips(r: Rect, v: Int, color: Color) {
 fun boardColorsFor(s: com.boldblot.backgammonplyground.data.Settings): BoardColors =
     BoardThemes.palette(s).colors(s.checkerSide, s.checkerStyle)
 
-/** Fixed arrow colours (readable on every board theme). */
+/** The arrows' colours: the levels as chosen in Preferences → Display. */
 object ArrowColors {
-    val best = Color(0xFF2ECC71)
-    val inaccuracy = Color(0xFFFFE066)
-    val error = Color(0xFFFFA43A)
-    val blunder = Color(0xFFFF4D4D)
+    val best: Color get() = forSeverity(com.boldblot.backgammonplyground.core.Severity.NONE)
     val neutral = Color(0xFF6EC1FF)
+    /** A right answer, whatever the colours of the mistakes. */
+    val right = Color(0xFF2ECC71)
 
-    fun forSeverity(s: com.boldblot.backgammonplyground.core.Severity): Color = when (s) {
-        com.boldblot.backgammonplyground.core.Severity.NONE -> best
-        com.boldblot.backgammonplyground.core.Severity.INACCURACY -> inaccuracy
-        com.boldblot.backgammonplyground.core.Severity.ERROR -> error
-        com.boldblot.backgammonplyground.core.Severity.BLUNDER -> blunder
-    }
+    fun forSeverity(s: com.boldblot.backgammonplyground.core.Severity): Color = com.boldblot.backgammonplyground.ui.theme.Quality.board(s)
 }
 
 /** An arrow from [from] to [to], in [player]'s own orientation (0..23, [BAR] or [OFF]). */
@@ -874,7 +890,10 @@ fun arrowsFor(player: Int, move: com.boldblot.backgammonplyground.core.Move, col
 private fun DrawScope.drawPips(g: BoardGeometry, c: BoardColors, pips: List<Int>, measurer: TextMeasurer) {
     val style = TextStyle(color = c.label, fontSize = 14.sp, fontWeight = FontWeight.Bold)
     for (player in 0..1) {
-        val t = measurer.measure(pips[player].toString(), style)
+        // Never wider than the bar.
+        val full = measurer.measure(pips[player].toString(), style)
+        val fit = g.barW * 0.92f / full.size.width
+        val t = if (fit >= 1f) full else measurer.measure(pips[player].toString(), style.copy(fontSize = 14.sp * fit))
         val y = if (player == Player.HUMAN) size.height * 0.83f - t.size.height / 2 else size.height * 0.17f - t.size.height / 2
         drawText(t, topLeft = Offset(g.barCenterX - t.size.width / 2f, y))
     }

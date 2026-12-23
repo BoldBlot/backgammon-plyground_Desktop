@@ -62,14 +62,19 @@ fun errorHeight(error: Float): Float = kotlin.math.sqrt((error / 0.2f).coerceIn(
  * decision on the board; a click goes to another.
  */
 @Composable
-fun ErrorStrip(st: ReviewState, human: Color, cpu: Color, onGo: (Int) -> Unit, modifier: Modifier = Modifier) =
-    DecisionStrip(st.decisions.map { it.value }, st.factor, st.position, human, cpu, onGo, modifier)
+fun ErrorStrip(st: ReviewState, human: Color, cpu: Color, onGo: (Int) -> Unit, modifier: Modifier = Modifier, rims: Pair<Color, Color>? = null) =
+    DecisionStrip(
+        st.decisions.map { it.value }, st.factor, st.position, human, cpu, onGo, modifier, rims,
+        names = st.watched?.let { (a, b) -> com.boldblot.backgammonplyground.ui.board.shortPlayerName(a, 7) to com.boldblot.backgammonplyground.ui.board.shortPlayerName(b, 7) } ?: ("You" to "Opp."),
+    )
 
 /** [ErrorStrip] for the decisions of any game; [position]: the one marked, null for none. [onGo] gets an index in [list]. */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun DecisionStrip(
     list: List<DecisionRecord>, factor: Float, position: Int?, human: Color, cpu: Color, onGo: (Int) -> Unit, modifier: Modifier = Modifier,
+    /** The checkers' rims, for the legend at the left end: whose errors stand above the line and whose below. */
+    rims: Pair<Color, Color>? = null, names: Pair<String, String> = "You" to "Opp.",
 ) {
     if (list.size < 2) { Box(modifier.height(STRIP_HEIGHT)); return }
     var pointed by remember { mutableStateOf<Int?>(null) }
@@ -77,9 +82,24 @@ fun DecisionStrip(
     val axis = MaterialTheme.colorScheme.outlineVariant
     val mark = MaterialTheme.colorScheme.onSurface
     val at = pointed?.let(list::getOrNull)
+    androidx.compose.foundation.layout.Row(modifier.fillMaxWidth().height(STRIP_HEIGHT), verticalAlignment = Alignment.CenterVertically) {
+    Tooltip("The height is the size of the error: ${names.first} above the line, ${names.second} below, in the colours of the checkers") {
+        androidx.compose.foundation.layout.Column(Modifier.padding(start = 8.dp)) {
+            for ((name, fill, rim) in listOf(Triple(names.first, human, rims?.first ?: axis), Triple(names.second, cpu, rims?.second ?: axis))) {
+                androidx.compose.foundation.layout.Row(Modifier.height(STRIP_HEIGHT / 2), verticalAlignment = Alignment.CenterVertically) {
+                    com.boldblot.backgammonplyground.ui.components.CheckerIcon(fill, rim = rim)
+                    androidx.compose.material3.Text(
+                        name, Modifier.padding(start = 4.dp), maxLines = 1, softWrap = false, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelSmall.copy(lineHeight = androidx.compose.ui.unit.TextUnit(15f, androidx.compose.ui.unit.TextUnitType.Sp)),
+                    )
+                }
+            }
+        }
+    }
+    Box(Modifier.weight(1f)) {
     Tooltip(at?.let { d -> "${d.dice ?: ""} ${describePlayed(d)}".trim() + (d.scoredError?.takeIf { it > 0.0005f }?.let { " (${errText(-it)})" } ?: "") } ?: "The errors of this game") {
         Canvas(
-            modifier.fillMaxWidth().height(STRIP_HEIGHT).padding(horizontal = 8.dp).pointerHoverIcon(PointerIcon.Hand)
+            Modifier.fillMaxWidth().height(STRIP_HEIGHT).padding(horizontal = 8.dp).pointerHoverIcon(PointerIcon.Hand)
                 .onPointerEvent(PointerEventType.Move) { e -> pointed = (e.changes.first().position.x / size.width * list.size).toInt().coerceIn(list.indices) }
                 .pointerInput(list.size) { detectTapGestures { o -> go((o.x / size.width * list.size).toInt().coerceIn(0, list.size - 1)) } },
         ) {
@@ -101,9 +121,11 @@ fun DecisionStrip(
             }
         }
     }
+    }
+    }
 }
 
-val STRIP_HEIGHT = 30.dp
+val STRIP_HEIGHT = 34.dp
 
 /** A line between two parts, one above the other: [onDrag] gets how far it was dragged down, in dp; [onEnd] once let go. */
 @Composable

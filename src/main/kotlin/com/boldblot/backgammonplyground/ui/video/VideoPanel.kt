@@ -148,7 +148,7 @@ fun VideoPanel(session: VideoSession, undocked: Boolean, onUndock: () -> Unit, m
             Control(on, { session.message = null; session.picked = if (session.picked == null) emptyList() else null }) {
                 Icon(Icons.Default.Palette, "Match the board's colours to the video")
             }
-            if (undocked) TextButton(onClick = onUndock) { Text("Dock") }
+            if (undocked) TextButton(onClick = onUndock) { Text("Back to tab") }
             else Control(true, onUndock) { Icon(Icons.AutoMirrored.Filled.OpenInNew, "Undock into its own window") }
         }
     }

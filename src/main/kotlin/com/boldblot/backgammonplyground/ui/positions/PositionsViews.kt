@@ -1,5 +1,6 @@
 package com.boldblot.backgammonplyground.ui.positions
 
+import com.boldblot.backgammonplyground.data.QuizVerdict
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -70,6 +71,8 @@ import com.boldblot.backgammonplyground.ui.controls.DropdownMenu
 import com.boldblot.backgammonplyground.ui.controls.FilterChip
 import com.boldblot.backgammonplyground.ui.controls.TextButton
 import com.boldblot.backgammonplyground.ui.shell.ShellState
+import com.boldblot.backgammonplyground.ui.shell.PositionsPane
+import androidx.compose.foundation.layout.widthIn
 
 /** One position of a list of My positions, as the table and the tiles show it. */
 class PosEntry(
@@ -77,7 +80,29 @@ class PosEntry(
     /** The move or the cube action. */
     val title: String,
     val error: String?, val severity: Severity, val score: String, val labels: List<String>, val date: Long,
+    /** Where it comes from, the note, and the last answer in a quiz (with its [verdict]'s colour); empty or null: nothing to say. */
+    val about: String = "", val note: String = "", val quiz: String? = null, val verdict: QuizVerdict = QuizVerdict.NEUTRAL,
+    /** How often it was right, neutral and missed; null: never asked. */
+    val counts: QuizCounts? = null,
+    /** The folders it is in, by id and name. */
+    val folders: List<Pair<Long, String>> = emptyList(),
 )
+
+/** Quiz answers to a position so far. */
+data class QuizCounts(val right: Int, val neutral: Int, val missed: Int) {
+    val balance: Int get() = right - missed
+    /** "+2", "0", "-1", as everywhere else. */
+    val balanceText: String get() = if (balance > 0) "+$balance" else "$balance"
+}
+
+/** What a list of My positions keeps while another tab, or another list, is on show. */
+class ListKept {
+    val selection = mutableStateOf(RowSelection<Long>())
+    val rows = androidx.compose.foundation.lazy.LazyListState()
+    val tiles = androidx.compose.foundation.lazy.grid.LazyGridState()
+    /** What is typed to filter by opponent, in the lists that know it. */
+    val opponent = mutableStateOf("")
+}
 
 /** The filter of the list on show, for the sidebar: its choices are those of the lists' filter menus. */
 class FilterSpec(
@@ -89,6 +114,8 @@ class FilterSpec(
 class PositionsChrome {
     var filter by mutableStateOf<FilterSpec?>(null)
     val drag = PositionDrag()
+    /** The list on show keeps errors not saved yet: what is dropped on a folder ([Long], its name) is saved there. */
+    var saveTo: ((Set<Long>, Long, String) -> Unit)? = null
 }
 
 /** "2–3 to 5", "Unlimited", with the cube when it was turned. */
@@ -104,15 +131,20 @@ internal fun scoreText(matchLength: Int, score: IntArray, crawford: Boolean, cub
 @Composable
 fun PositionsList(
     shell: ShellState, settings: Settings, entries: List<PosEntry>?, filtered: Boolean, empty: String,
-    selection: RowSelection<Long>, onSelect: (RowSelection<Long>) -> Unit,
-    onOpen: (Long) -> Unit, onDelete: (Set<Long>) -> Unit,
+    kept: ListKept, onOpen: (Long) -> Unit, onDelete: (Set<Long>) -> Unit,
     /** What the right button offers for these positions. */
     menu: @Composable ColumnScope.(ids: Set<Long>, close: () -> Unit) -> Unit,
+    /** Under the text of an empty list: what to do next. */
+    next: (@Composable () -> Unit)? = null,
     filter: FilterSpec?, sort: @Composable () -> Unit, actions: @Composable RowScope.() -> Unit,
     drag: PositionDrag? = null, note: (@Composable () -> Unit)? = null,
+    /** False while something else, such as a filter being typed, is to keep the keyboard. */
+    focusList: () -> Boolean = { true },
     preview: @Composable (id: Long, number: String) -> Unit,
 ) {
     val prefs = shell.lists
+    val selection = kept.selection.value
+    val onSelect: (RowSelection<Long>) -> Unit = { kept.selection.value = it }
     val order = entries.orEmpty().map { it.id }
     val focus = remember { FocusRequester() }
     BackHandler(enabled = selection.selected.isNotEmpty()) { onSelect(RowSelection()) }
@@ -124,7 +156,7 @@ fun PositionsList(
             actions()
             Spacer(Modifier.weight(1f))
             sort()
-            FilterChip(selected = !prefs.tiles, onClick = { shell.lists { it.copy(tiles = false) } }, label = { Text("Table") })
+            FilterChip(selected = !prefs.tiles, onClick = { shell.lists { it.copy(tiles = false) } }, label = { Text("List") })
             FilterChip(selected = prefs.tiles, onClick = { shell.lists { it.copy(tiles = true) } }, label = { Text("Tiles") })
             if (prefs.tiles) Slider(
                 value = prefs.tileSize.toFloat(), onValueChange = { v -> shell.lists(save = false) { it.copy(tileSize = v.toInt()) } },
@@ -153,15 +185,18 @@ fun PositionsList(
                 Box(Modifier.weight(1f).fillMaxHeight()) {
                     when {
                         entries == null -> ListLoading(Modifier.fillMaxSize())
-                        entries.isEmpty() -> EmptyListText(empty, filtered = filtered)
+                        entries.isEmpty() -> Column {
+                            EmptyListText(empty, filtered = filtered)
+                            if (!filtered) next?.let { Box(Modifier.padding(horizontal = 24.dp)) { it() } }
+                        }
                         else -> {
-                            LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+                            LaunchedEffect(Unit) { if (focusList()) runCatching { focus.requestFocus() } }
                             val press: (Long, Boolean, Boolean) -> Unit = { id, ctrl, shift ->
                                 runCatching { focus.requestFocus() }
                                 onSelect(selection.press(id, order, ctrl, shift))
                             }
-                            if (prefs.tiles) Tiles(shell, settings, entries, focus, selection, onSelect, press, onOpen, onDelete, menu, drag)
-                            else Table(settings, entries, focus, selection, onSelect, press, onOpen, onDelete, menu, drag)
+                            if (prefs.tiles) Tiles(kept.tiles, shell, settings, entries, focus, selection, onSelect, press, onOpen, onDelete, menu, drag)
+                            else Rows(kept.rows, shell, settings, entries, focus, selection, onSelect, press, onOpen, onDelete, menu, drag)
                         }
                     }
                 }
@@ -198,7 +233,7 @@ private fun Cell(
                 onPress = { ctrl, shift ->
                     if (drag != null && !ctrl && !shift && on && selection.selected.size > 1) alone = true else press(e.id, ctrl, shift)
                 },
-                onOpen = { onOpen(e.id) }, onMenu = { open = true },
+                onOpen = { onOpen(e.id) }, onMenu = { if (!on) press(e.id, false, false); open = true },
             )
             .dragSource(
                 drag, start = { alone = false; drag?.positions = selection.targets(e.id) },
@@ -210,6 +245,28 @@ private fun Cell(
     }
 }
 
+/** "Last quiz: right · balance +2 · 3 right · 1 neutral · 1 missed", each number in its answer's colour. */
+@Composable
+private fun QuizLine(e: PosEntry, style: androidx.compose.ui.text.TextStyle) {
+    if (e.quiz == null && e.counts == null) return
+    val grey = MaterialTheme.colorScheme.onSurfaceVariant
+    val colours = QuizVerdict.entries.associateWith { verdictColor(it) }
+    val text = androidx.compose.ui.text.buildAnnotatedString {
+        fun part(t: String, c: androidx.compose.ui.graphics.Color) {
+            if (length > 0) append(" · ")
+            pushStyle(androidx.compose.ui.text.SpanStyle(color = c)); append(t); pop()
+        }
+        e.quiz?.let { part(it, colours.getValue(e.verdict)) }
+        e.counts?.let { n ->
+            part("balance ${n.balanceText}", grey)
+            part("${n.right} right", if (n.right > 0) colours.getValue(QuizVerdict.RIGHT) else grey)
+            part("${n.neutral} neutral", if (n.neutral > 0) colours.getValue(QuizVerdict.NEUTRAL) else grey)
+            part("${n.missed} missed", if (n.missed > 0) colours.getValue(QuizVerdict.WRONG) else grey)
+        }
+    }
+    Text(text, style = style, color = grey, maxLines = 2, overflow = TextOverflow.Ellipsis)
+}
+
 @Composable
 private fun SmallBoard(e: PosEntry, settings: Settings, modifier: Modifier) {
     BoardView(
@@ -218,64 +275,80 @@ private fun SmallBoard(e: PosEntry, settings: Settings, modifier: Modifier) {
     )
 }
 
+/** The list as in the phone app: a board to look at, the play and its numbers beside it, and all the labels in a row beneath. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Table(
+private fun Rows(
+    state: androidx.compose.foundation.lazy.LazyListState, shell: ShellState,
     settings: Settings, entries: List<PosEntry>, focus: FocusRequester, selection: RowSelection<Long>, onSelect: (RowSelection<Long>) -> Unit,
     press: (Long, Boolean, Boolean) -> Unit, onOpen: (Long) -> Unit, onDelete: (Set<Long>) -> Unit,
     menu: @Composable ColumnScope.(Set<Long>, () -> Unit) -> Unit, drag: PositionDrag?,
 ) {
-    val state = rememberLazyListState()
     val order = entries.map { it.id }
     LaunchedEffect(selection.cursor) {
         val i = order.indexOf(selection.cursor)
-        val seen = state.layoutInfo.visibleItemsInfo
-        if (i >= 0 && seen.isNotEmpty() && (i <= seen.first().index || i >= seen.last().index)) {
-            state.scrollToItem(if (i <= seen.first().index) i else (i - seen.size + 2).coerceAtLeast(0))
+        val info = state.layoutInfo
+        // The row whole in the window: a click on one half hidden brings it in, any other stays where it is.
+        val row = info.visibleItemsInfo.firstOrNull { it.index == i }
+        when {
+            i < 0 || info.visibleItemsInfo.isEmpty() -> {}
+            row == null && i > info.visibleItemsInfo.last().index -> {
+                val fit = (info.viewportSize.height / info.visibleItemsInfo.first().size.coerceAtLeast(1)).coerceAtLeast(1)
+                state.scrollToItem((i - fit + 1).coerceAtLeast(0))
+            }
+            row == null || row.offset < 0 -> state.scrollToItem(i)
+            row.offset + row.size > info.viewportEndOffset -> state.scroll { scrollBy((row.offset + row.size - info.viewportEndOffset).toFloat()) }
         }
     }
     val small = MaterialTheme.typography.bodySmall
-    Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
-            val head = MaterialTheme.typography.labelMedium
-            Spacer(Modifier.width(72.dp))
-            Text("Move or cube action", Modifier.weight(1.4f), style = head, maxLines = 1)
-            Text("Error", Modifier.width(80.dp), style = head, maxLines = 1)
-            Text("Score", Modifier.width(120.dp), style = head, maxLines = 1)
-            Text("Labels", Modifier.weight(1f), style = head, maxLines = 1)
-            Text("Date", Modifier.width(100.dp), style = head, maxLines = 1)
-        }
-        HorizontalDivider()
-        ScrollingLazyColumn(
-            Modifier.weight(1f).fillMaxWidth().listKeys(
-                focus, order, selection, onSelect, onOpen, onDelete, name = { id -> entries.firstOrNull { it.id == id }?.title.orEmpty() },
-                page = { (state.layoutInfo.visibleItemsInfo.size - 1).coerceAtLeast(1) },
-            ),
-            state,
-        ) {
-            items(entries, key = { it.id }) { e ->
-                Cell(e, Modifier.fillMaxWidth(), selection, press, onOpen, menu, drag) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                        SmallBoard(e, settings, Modifier.width(64.dp).height(46.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(e.title, Modifier.weight(1.4f).padding(end = 6.dp), style = small, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Box(Modifier.width(80.dp)) { e.error?.let { ErrorPill(it, e.severity, mono = true) } }
-                        Text(e.score, Modifier.width(120.dp).padding(end = 6.dp), style = small, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Box(Modifier.weight(1f).height(46.dp), contentAlignment = Alignment.CenterStart) { LabelTags(e.labels) }
-                        Text(dateText(e.date), Modifier.width(100.dp), style = small, maxLines = 1)
+    val grey = MaterialTheme.colorScheme.onSurfaceVariant
+    val openFolder: (Long) -> Unit = { shell.openPositions(PositionsPane.Folder(it)) }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+    // The folders beside the text, at the top right; where the list is narrow, on a line of their own above.
+    val beside = maxWidth >= 520.dp
+    val foldersWidth = ((maxWidth - 190.dp) * 0.45f).coerceAtMost(420.dp)
+    ScrollingLazyColumn(
+        Modifier.fillMaxSize().listKeys(
+            focus, order, selection, onSelect, onOpen, onDelete, name = { id -> entries.firstOrNull { it.id == id }?.title.orEmpty() },
+            page = { (state.layoutInfo.visibleItemsInfo.size - 1).coerceAtLeast(1) },
+        ),
+        state,
+    ) {
+        items(entries, key = { it.id }) { e ->
+            Cell(e, Modifier.fillMaxWidth(), selection, press, onOpen, menu, drag) {
+                Column(Modifier.fillMaxWidth()) {
+                    Column(Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (!beside && e.folders.isNotEmpty()) FolderChips(e.folders, openFolder, Modifier.fillMaxWidth())
+                        Row(Modifier.fillMaxWidth()) {
+                            SmallBoard(e, settings, Modifier.width(160.dp).aspectRatio(1.38f))
+                            Column(Modifier.weight(1f).padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(e.title, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    e.error?.let { Box(Modifier.padding(start = 10.dp)) { ErrorPill(it, e.severity, mono = true) } }
+                                }
+                                Text(e.score, style = small, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(listOf(e.about, dateText(e.date)).filter { it.isNotBlank() }.joinToString(" · "), style = small, color = grey, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                QuizLine(e, small)
+                                if (e.note.isNotBlank()) Text(e.note.replace('\n', ' '), style = small, color = grey, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            if (beside && e.folders.isNotEmpty()) FolderChips(e.folders, openFolder, Modifier.padding(start = 12.dp).widthIn(max = foldersWidth))
+                        }
+                        LabelTags(e.labels)
                     }
+                    HorizontalDivider()
                 }
             }
         }
+    }
     }
 }
 
 @Composable
 private fun Tiles(
-    shell: ShellState, settings: Settings, entries: List<PosEntry>, focus: FocusRequester, selection: RowSelection<Long>,
+    state: androidx.compose.foundation.lazy.grid.LazyGridState, shell: ShellState, settings: Settings, entries: List<PosEntry>, focus: FocusRequester, selection: RowSelection<Long>,
     onSelect: (RowSelection<Long>) -> Unit, press: (Long, Boolean, Boolean) -> Unit, onOpen: (Long) -> Unit, onDelete: (Set<Long>) -> Unit,
     menu: @Composable ColumnScope.(Set<Long>, () -> Unit) -> Unit, drag: PositionDrag?,
 ) {
-    val state = rememberLazyGridState()
     val order = entries.map { it.id }
     val size = shell.lists.tileSize
     BoxWithConstraints(Modifier.fillMaxSize()) {

@@ -1,5 +1,9 @@
 package com.boldblot.backgammonplyground.ui.shell
 
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -118,11 +122,63 @@ class ShellState(val app: PlyGroundApp) {
     var metRequests by androidx.compose.runtime.mutableIntStateOf(0)
         private set
 
-    /** The Temperature map's window. */
-    var tempOpen by mutableStateOf(false)
-    var tempRequests by androidx.compose.runtime.mutableIntStateOf(0)
+    fun openTempMap() = openTool(Tool.TEMP_MAP)
+    /** The Temperature map's own board; null: only in a window, where the main board may be out of sight. */
+    var tempBoard by mutableStateOf<Boolean?>(null)
+
+    /** One of the small tools: [open], and [out] in a window instead of in the side panel. */
+    inner class ToolState(val tool: Tool) {
+        var open by mutableStateOf(false)
+        var out by mutableStateOf(false)
+        var requests by androidx.compose.runtime.mutableIntStateOf(0)
+    }
+    private val toolStates = Tool.entries.associateWith { ToolState(it) }
+    fun tool(t: Tool): ToolState = toolStates.getValue(t)
+    /** The tools docked in the side panel now, and the one on show there (null: the view's own panel). */
+    val docked: List<Tool> get() = Tool.entries.filter { tool(it).let { s -> s.open && !s.out } }
+    var dockTab: Tool?
+        get() = tabs.selected.dockTab
+        set(value) { tabs.selected.dockTab = value }
+    /** A view with a board is on show, whose side panel takes the tools. */
+    var canDock by mutableStateOf(false)
+
+    /** Opens [t] where the user last had it; without a board on show, in a window this time. [inTab]: asked for by its sub-tab, so there. */
+    fun openTool(t: Tool, inTab: Boolean = false) {
+        val s = tool(t)
+        // Used in the side panel, it opens there the next time too.
+        if (inTab && t.key in toolsOut) { toolsOut = toolsOut - t.key; saveView() }
+        if (!s.open) s.out = !inTab && t.key in toolsOut || !canDock
+        else if (!s.out && !canDock) s.out = true
+        s.open = true
+        s.requests++
+        SubTabKind.entries.firstOrNull { it.tool == t }?.let(::reviveSubTab)
+        if (!s.out) { dockTab = t; tabs.selected.tools.let { if (t !in it) it.add(t) }; showPanel() }
+    }
+    fun closeTool(t: Tool) {
+        tool(t).open = false
+        tabs.list.forEach { it.tools.remove(t); if (it.dockTab == t) it.dockTab = null }
+    }
+    /** The side panel's sub-tabs the user closed; opening one from a menu, the toolbar or the search brings its sub-tab back. */
+    var closedSubTabs by mutableStateOf(view.closedSubTabs)
         private set
-    fun openTempMap() { tempOpen = true; tempRequests++ }
+    fun closeSubTab(k: SubTabKind) { closedSubTabs = closedSubTabs + k.key; saveView() }
+    fun reviveSubTab(k: SubTabKind) { if (k.key in closedSubTabs) { closedSubTabs = closedSubTabs - k.key; saveView() } }
+    /** The view's own panel comes in front of the tools. */
+    fun showView() { dockTab = null; showPanel() }
+    /** What was just opened needs the side panel. */
+    private fun showPanel() {
+        boardOnly = false
+        if (!panelVisible) togglePanel()
+    }
+    /** A match whose review is to open on its summary (from the summary's own window). */
+    var summaryOf by mutableStateOf<Long?>(null)
+    /** Out of the side panel into a window ([out]), or back; kept for the next time. */
+    fun moveTool(t: Tool, out: Boolean) {
+        toolsOut = if (out) toolsOut + t.key else toolsOut - t.key
+        saveView()
+        tool(t).out = out
+        if (out) tabs.list.forEach { it.tools.remove(t); if (it.dockTab == t) it.dockTab = null } else { dockTab = t; tabs.selected.tools.let { if (t !in it) it.add(t) }; showPanel(); raiseMain() }
+    }
     /** What the view on the main board offers the Temperature map (null: only the position on the board, if any). */
     var tempSource by mutableStateOf<com.boldblot.backgammonplyground.ui.learning.TempRequest?>(null)
     /** A practice on the board's rolls is under way: the map keeps its values to itself. */
@@ -200,6 +256,35 @@ class ShellState(val app: PlyGroundApp) {
         if (save) saveView()
     }
 
+    /** The tabs as they are now, kept for the next start; a start with nothing but Play leaves the ones before. */
+    private var lastTabs = view.lastTabs
+    /** File → Reopen last tabs: what was open when the app was last used. */
+    val tabsBefore: List<SavedTab> = decodeTabs(view.lastTabs)
+    fun keepTabs(now: List<SavedTab>) {
+        val text = encodeTabs(now)
+        if (now.isEmpty() || text == lastTabs) return
+        lastTabs = text
+        saveView()
+    }
+    fun reopenTabs() {
+        app.appScope.launch(kotlinx.coroutines.Dispatchers.Main) {
+            // A match deleted since has nothing to show.
+            val there = tabsBefore.filter { t ->
+                val id = t.place.takeIf { it.startsWith("review/") }?.removePrefix("review/")?.substringBefore('?')?.toLongOrNull()
+                id == null || app.repository.match(id) != null
+            }
+            tabs.reopen(there)
+        }
+    }
+
+    /** The tool windows the user took out of the side panel. */
+    private var toolsOut by mutableStateOf(view.toolsOut)
+
+    /** The actions of the list on show, in the right half of the toolbar (see [ViewTools]). */
+    var viewTools by mutableStateOf<(@androidx.compose.runtime.Composable androidx.compose.foundation.layout.RowScope.() -> Unit)?>(null)
+    /** The levels the view on show analyzes at, checker play and cube, where they are its own; null: those of the settings. */
+    var levels by mutableStateOf<Pair<com.boldblot.backgammonplyground.core.Depth, com.boldblot.backgammonplyground.core.Depth>?>(null)
+
     /** View → Board only: the board without the toolbar, the tabs, the side panel and the status bar. Not remembered. */
     var boardOnly by mutableStateOf(false)
     /** The Start page has no board: Board only and the side panel do nothing there. */
@@ -227,7 +312,7 @@ class ShellState(val app: PlyGroundApp) {
     }
 
     private fun saveView() = ViewPrefs.save(
-        ViewPrefs.Saved(panelVisible, toolbarVisible, places.filter { it.inWindow }.map { it.key }.toSet(), toolbarIcons, toolbarNames, hints, panelWidths, recent, analysisUnder, listShare, analysisHeight, setupShare, lists, statsDashboard),
+        ViewPrefs.Saved(panelVisible, toolbarVisible, places.filter { it.inWindow }.map { it.key }.toSet(), toolbarIcons, toolbarNames, hints, panelWidths, recent, analysisUnder, listShare, analysisHeight, setupShare, lists, statsDashboard, lastTabs, toolsOut, closedSubTabs),
     )
 
     /** The XGID of the position on the board, for the status bar (null: none, as in the lists). */
@@ -237,28 +322,20 @@ class ShellState(val app: PlyGroundApp) {
             if (value != shownPosition) racePosition = null
             shownPosition = value
         }
+    /** [position] is written from the opponent's side. */
+    var positionFlipped by mutableStateOf(false)
     private var shownPosition by mutableStateOf<String?>(null)
 
     /** Play from here: the position asked for (its XGID), while its dialog is open. */
     var practiceFrom by mutableStateOf<String?>(null)
-    /** The analysis queue's window. */
-    var queueOpen by mutableStateOf(false)
-    var queueRequests by mutableStateOf(0)
-        private set
-    fun openQueue() { queueOpen = true; queueRequests++ }
+    fun openQueue() = openTool(Tool.QUEUE)
 
-    /** The Race window; [racePosition] is a position it was opened with, shown until the board's changes. */
-    var raceOpen by mutableStateOf(false)
+    /** A position Race was opened with, shown until the board's changes. */
     var racePosition by mutableStateOf<String?>(null)
         private set
-    /** Counts the requests to open the Race window: each one brings it to the front. */
-    var raceRequests by mutableStateOf(0)
-        private set
-
     fun openRace(xgid: String? = null) {
         racePosition = xgid
-        raceOpen = true
-        raceRequests++
+        openTool(Tool.RACE)
     }
 
     /** Shows [route] in its tab and brings the main window forward. */
@@ -277,9 +354,22 @@ class ShellState(val app: PlyGroundApp) {
         preferencesOpen = true
     }
 
+    /** The setting Preferences goes to as it opens (from the search). */
+    var preference by mutableStateOf<com.boldblot.backgammonplyground.ui.home.Pref?>(null)
+    fun openPreference(p: com.boldblot.backgammonplyground.ui.home.Pref) {
+        preference = p
+        openPreferences(p.page)
+    }
+
     fun openPositions(pane: PositionsPane? = null) {
         pane?.let { positionsPane = it }
         positionsOpen = true
+    }
+
+    /** All positions with this label. The app's own scope sets the filter: the view that asks goes away at once, and its jobs with it. */
+    fun openLabel(label: String) {
+        app.appScope.launch { app.settings.update { it.copy(positionsFilter = setOf(label)) } }
+        openPositions(PositionsPane.Folder(null))
     }
 
     /** The view on the main board, to refresh what depends on it (the Quick quiz button). Set by the navigation. */
@@ -330,21 +420,69 @@ class ShellState(val app: PlyGroundApp) {
     }
 }
 
+/** The small tools that dock in the side panel, or stand in a window of their own of this size. */
+enum class Tool(val key: String, val title: String, val width: Int, val height: Int) {
+    TEMP_MAP("tempmap", "Temperature map", 860, 640), RACE("race", "Race", 520, 560), QUEUE("queue", "Analysis queue", 560, 420);
+
+    companion object {
+        /** The practices' sub-tabs. */
+        const val PRACTICE_TITLE = "Practice rolls"
+        const val HITS_TITLE = "Rolls that hit"
+    }
+}
+
 const val START_ROUTE = "start"
 
 /** Tells the status bar which position the view shows, while it shows it. */
 @androidx.compose.runtime.Composable
-fun ShowPosition(xgid: String?) {
+fun ShowPosition(xgid: String?, /** Written from the opponent's side, who is on roll. */ flipped: Boolean = false) {
     val shell = LocalShell.current
     // A game can be played on from here; not from a game that is on, nor from a quiz.
     val kind = LocalTab.current?.kind
     if (kind == TabKind.MATCH || kind == TabKind.POSITION || kind == TabKind.ANALYZE) {
         RegisterCommand(Cmd.PLAY_FROM, enabled = xgid != null) { shell.practiceFrom = xgid }
     }
-    androidx.compose.runtime.DisposableEffect(xgid) {
+    androidx.compose.runtime.DisposableEffect(xgid, flipped) {
         shell.position = xgid
+        shell.positionFlipped = flipped
         onDispose { if (shell.position == xgid) shell.position = null }
     }
+}
+
+/** Tells the status bar the levels this view analyzes at, while it shows. */
+@androidx.compose.runtime.Composable
+fun ShowLevels(checker: com.boldblot.backgammonplyground.core.Depth, cube: com.boldblot.backgammonplyground.core.Depth) {
+    val shell = LocalShell.current
+    androidx.compose.runtime.DisposableEffect(checker, cube) {
+        val mine = checker to cube
+        shell.levels = mine
+        onDispose { if (shell.levels === mine) shell.levels = null }
+    }
+}
+
+/**
+ * The actions of a list: in the right half of the main toolbar while the list is a tab, else (a window of its own, or the toolbar
+ * hidden) in a row of their own on top of it.
+ */
+@androidx.compose.runtime.Composable
+fun ViewTools(content: @androidx.compose.runtime.Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
+    val shell = LocalShell.current
+    if (LocalTab.current != null && shell.toolbarVisible) {
+        val now by androidx.compose.runtime.rememberUpdatedState(content)
+        androidx.compose.runtime.DisposableEffect(Unit) {
+            val tools: @androidx.compose.runtime.Composable androidx.compose.foundation.layout.RowScope.() -> Unit = { now() }
+            shell.viewTools = tools
+            onDispose { if (shell.viewTools === tools) shell.viewTools = null }
+        }
+        return
+    }
+    androidx.compose.material3.Surface(color = androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerLow) {
+        androidx.compose.foundation.layout.Row(
+            androidx.compose.ui.Modifier.fillMaxWidth().height(40.dp).padding(horizontal = 6.dp),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, content = content,
+        )
+    }
+    androidx.compose.material3.HorizontalDivider()
 }
 
 val LocalShell = staticCompositionLocalOf<ShellState> { error("No shell") }

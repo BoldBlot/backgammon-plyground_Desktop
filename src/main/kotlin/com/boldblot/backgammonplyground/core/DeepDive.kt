@@ -109,7 +109,7 @@ object DeepDive {
             else -> null
         }
         is Change.Score -> when {
-            base.setup.matchLength == 0 -> "An unlimited game has no score. Set a match length in Analyze Position."
+            base.setup.matchLength == 0 -> "An unlimited game has no score. Set a match length in Set up position."
             steps(base, change).isEmpty() ->
                 if (deadAtOne(base, change.player)) "The doubler has no cube at 1-away: turn on Pre-Crawford and start from 2-away or more."
                 else "Turn on Pre-Crawford, or reach 1-away with the Crawford game or post-Crawford."

@@ -15,11 +15,17 @@ class LibraryColumnsTest {
     }
 
     @Test
+    fun aListFromBeforeThePlayedColumnGetsItBesideDate() {
+        val c = libraryColumns("OPPONENT:160,DATE:185,PR:60")
+        assertEquals(listOf(LibraryColumn.OPPONENT, LibraryColumn.DATE, LibraryColumn.PLAYED, LibraryColumn.PR), c.take(4).map { it.column })
+    }
+
+    @Test
     fun aDraggedColumnPassesTheMiddlesItGoesBeyond() {
         val c = libraryColumns("")
         val widths = c.associate { it.column to 100 }
         assertEquals(c, movedColumn(c, LibraryColumn.DATE, 40f, widths))
         assertEquals(LibraryColumn.DATE, movedColumn(c, LibraryColumn.DATE, 160f, widths)[2].column)
-        assertEquals(LibraryColumn.OPPONENT, movedColumn(c, LibraryColumn.OPPONENT, -260f, widths)[0].column)
+        assertEquals(LibraryColumn.OPPONENT, movedColumn(c, LibraryColumn.OPPONENT, -360f, widths)[0].column)
     }
 }

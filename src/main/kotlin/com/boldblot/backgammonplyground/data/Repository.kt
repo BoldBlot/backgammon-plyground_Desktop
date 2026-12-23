@@ -450,6 +450,12 @@ class Repository(private val db: AppDatabase) {
         recomputeRatings()
     }
 
+    /** Counts all of [ids] in the statistics and rating, recomputing the ratings once. */
+    suspend fun countInStats(ids: List<Long>) {
+        ids.forEach { dao.setInStats(it, true) }
+        recomputeRatings()
+    }
+
     /**
      * Recomputes the FIBS-formula rating along the finished matches that count, oldest first
      * (the same formula as when each match finished); matches left out get no rating.
@@ -551,6 +557,40 @@ class Repository(private val db: AppDatabase) {
     suspend fun removeBlunders(ids: Collection<Long>) = ids.chunked(500).forEach { dao.deleteBlunders(it) }
 
     // ---- imported matches ------------------------------------------------------------
+
+    /**
+     * Changes what is known of the imported match [id], wherever it is stored: [playedAt] (null = unknown) and the names (null: as they
+     * are), [first] of the player in the user's place, which only a match of two others has in its key, and [second] of the other.
+     * It stays on this computer: a sync carries a match's names and date only when the match is new to the other device. The game
+     * records are left alone, as a changed record counts as a newer analysis there. False if there is no such imported match.
+     */
+    suspend fun updateMatchDetails(id: Long, first: String?, second: String?, playedAt: Long?): Boolean = db.withTransaction {
+        val m = dao.match(id)?.takeIf { it.imported } ?: return@withTransaction false
+        val watched = Opponent.watchedNames(m.cpuLevel)
+        val key = when {
+            watched != null -> Opponent.watched(first ?: watched.first, second ?: watched.second)
+            second != null -> Opponent.imported(second)
+            else -> m.cpuLevel
+        }
+        if (key != m.cpuLevel || playedAt != m.playedAt) dao.upsertMatch(m.copy(cpuLevel = key, playedAt = playedAt))
+        if (key != m.cpuLevel) dao.renameErrors(id, key)
+        true
+    }
+
+    /**
+     * Whom the positions [wanted] (XGID, and whether it is the answer to a double) were played against, as far as the matches in the
+     * library tell: a saved position doesn't say. The opponents' keys, for [Opponent.nameMatches].
+     */
+    suspend fun opponentsOf(wanted: Set<Pair<String, Boolean>>): Map<Pair<String, Boolean>, Set<String>> {
+        val found = HashMap<Pair<String, Boolean>, MutableSet<String>>()
+        if (wanted.isEmpty()) return found
+        for (m in history()) for ((_, g) in games(m.id)) for (d in g.decisions) {
+            val p = StudyPosition.of(d, m.length, m.jacoby) ?: continue
+            val key = p.xgid to p.doubled
+            if (key in wanted) found.getOrPut(key) { HashSet() } += m.cpuLevel
+        }
+        return found
+    }
 
     /**
      * Stores a match read from a .mat file ([MatImport]) as a finished match, left out of the

@@ -1,5 +1,9 @@
 package com.boldblot.backgammonplyground.ui.home
 
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.runtime.collectAsState
+import com.boldblot.backgammonplyground.ui.controls.Button
 import com.boldblot.backgammonplyground.ui.components.ChipGapH
 import com.boldblot.backgammonplyground.ui.components.ChipGapV
 import com.boldblot.backgammonplyground.showMessage
@@ -130,7 +134,7 @@ fun MatchImportDialog(
         confirmButton = {
             // The importer's side of the board first; neither: the first player takes it.
             val order = if (you == 1) listOf(1, 0) else listOf(0, 1)
-            TextButton(onClick = { onImport(you, both, chosenLevels(levels, order)) }) { Text("Import") }
+            Button(onClick = { onImport(you, both, chosenLevels(levels, order)) }) { Text("Import") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
@@ -186,109 +190,136 @@ private fun LevelChoice(
 }
 
 /**
- * Importing several match files at once whose players have [names] in common: which of them is "you" (in
- * every file), and whose mistakes go to New errors. [onImport] gets the name chosen.
+ * Importing several match files at once: a list of them, each with who "you" are in it ([defaults]: the index in the file's names, -1:
+ * neither), then whose mistakes go to New errors and the levels, for all of them. [onImport] gets the choices in the files' order.
  */
 @Composable
 fun MatchesImportDialog(
-    files: List<com.boldblot.backgammonplyground.core.MatchFileRead>, names: List<String>, defaultYou: String,
-    onDismiss: () -> Unit, settings: Settings? = null,
+    files: List<com.boldblot.backgammonplyground.core.MatchFileRead>, defaults: List<Int>, onDismiss: () -> Unit, settings: Settings,
     /** The levels are for "you" and for the other player, in that order (null: as in Preferences). */
-    onImport: (you: String, both: Boolean, levels: List<Pair<Int, Int>?>?) -> Unit,
+    onImport: (sides: List<Int>, both: Boolean, levels: List<Pair<Int, Int>?>?) -> Unit,
 ) {
-    var you by remember { mutableStateOf(defaultYou) }
+    var sides by remember(files) { mutableStateOf(defaults) }
     var both by remember { mutableStateOf(false) }
     var levels by remember { mutableStateOf(listOf<ReanalyzeRequest?>(null, null)) }
-    val games = files.sumOf { it.match.games.size }
+    val watched = sides.all { it < 0 }
     val xg = files.count { it.xg != null }
+    val grey = MaterialTheme.colorScheme.onSurfaceVariant
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Import ${files.size} matches") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text("${files.size} matches · $games games", style = MaterialTheme.typography.bodyMedium)
-                Text("Which player are you?", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp))
-                (names + "").forEach { name ->
-                    fun pick() { if (name.isEmpty() != you.isEmpty()) both = false; you = name }
-                    Row(Modifier.fillMaxWidth().clickable { pick() }, verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(selected = you == name, onClick = { pick() })
-                        Text(name.ifEmpty { NEITHER })
+                Text("Which player are you?", style = MaterialTheme.typography.titleSmall)
+                // A long list scrolls by itself, so that the choices under it stay in sight.
+                Column(Modifier.fillMaxWidth().padding(top = 4.dp).heightIn(max = 260.dp).verticalScroll(rememberScrollState())) {
+                    files.forEachIndexed { i, f ->
+                        val r = f.match.rules
+                        Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text(f.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                Text(
+                                    f.match.names.joinToString(" – ") + (if (r.isMoney) " · money" else " · ${r.length} pt") + " · ${f.match.games.size} game${if (f.match.games.size == 1) "" else "s"}",
+                                    style = MaterialTheme.typography.bodySmall, color = grey, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                )
+                            }
+                            SidePicker(f.match.names, sides[i]) { side ->
+                                val was = sides
+                                // A name picked in one file is picked in the others that have it.
+                                val name = f.match.names.getOrNull(side)
+                                sides = was.mapIndexed { k, old -> if (k == i) side else if (name != null) files[k].match.names.indexOf(name).takeIf { it >= 0 } ?: old else old }
+                                if (sides.all { it < 0 } != was.all { it < 0 }) both = false
+                            }
+                        }
                     }
                 }
-                ErrorChoice(watched = you.isEmpty(), both = both) { both = it }
-                if (settings != null) LevelChoice(
-                    settings, files.any { !it.match.rules.isMoney },
-                    if (you.isEmpty()) listOf("First player", "Second player") else listOf(you, "Opponent"),
+                ErrorChoice(watched = watched, both = both) { both = it }
+                LevelChoice(
+                    settings, files.any { !it.match.rules.isMoney }, if (watched) listOf("First player", "Second player") else listOf("You", "Opponent"),
                     levels, { i, l -> levels = levels.mapIndexed { k, old -> if (k == i) l else old } }, null,
                 )
                 Text(
                     (if (xg > 0) "Matches from .xg files come with the analysis in the file (eXtreme Gammon); " +
                         "the rest, and decisions without one, are analyzed in the background. "
-                    else "The matches are analyzed in the background, at the depths in Preferences → Analysis. ") +
-                        if (you.isEmpty()) "They are kept out of your statistics and rating, and nothing in them counts as yours."
-                        else "They are left out of your statistics and rating (each match's menu can count it).",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 12.dp),
-                )
-                Text(
-                    files.joinToString("\n") { it.name },
-                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 8.dp),
+                    else "The matches are analyzed in the background. ") +
+                        "They are left out of your statistics and rating (each match's menu can count it).",
+                    style = MaterialTheme.typography.bodySmall, color = grey, modifier = Modifier.padding(top = 12.dp),
                 )
             }
         },
-        confirmButton = { TextButton(onClick = { onImport(you, both, chosenLevels(levels, listOf(0, 1))) }) { Text("Import") } },
+        confirmButton = { Button(onClick = { onImport(sides, both, chosenLevels(levels, listOf(0, 1))) }) { Text("Import ${files.size}") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
 
-/**
- * New errors' Save to My positions: [errors] (those the filter shows) are copied to My positions with
- * their labels, sorted into the Checker and Cube folders or into no folder, and leave
- * New errors. [onAdded] runs once they are gone from the list.
- */
+/** Who the user is in a file, as a small list: its players, or neither (-1). */
 @Composable
-fun AddErrorsDialog(app: PlyGroundApp, errors: List<SavedBlunder>, onDismiss: () -> Unit, onAdded: () -> Unit) {
-    val cube = errors.count { AutoLabel.CUBE.name in it.labels }
-    val checker = errors.size - cube
-    val n = errors.size
-    fun add(split: Boolean) {
-        onDismiss()
-        app.appScope.launch {
-            val jacoby: suspend (Long) -> Boolean = { m -> app.repository.match(m)?.jacoby ?: true }
-            val filed = app.positions.fileErrors(errors, split, jacoby)
-            val added = filed.added
-            val max = app.settings.settings.first().positionsMax
-            val text = when {
-                filed.refused.isNotEmpty() ->
-                    "Added $added. ${com.boldblot.backgammonplyground.data.PositionsRepository.fullText(max)} The other ${filed.refused.size} stay in New errors."
-
-                added == 0 -> "All of them were already there."
-                split -> "Added $added to Checker and Cube."
-                else -> "Added $added to My positions."
-            }
-            app.repository.removeBlunders(errors.map { it.entity.id }.filterNot { it in filed.refused })
-            withContext(Dispatchers.Main) {
-                showMessage(text)
-                onAdded()
+private fun SidePicker(names: List<String>, side: Int, onPick: (Int) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    androidx.compose.foundation.layout.Box {
+        com.boldblot.backgammonplyground.ui.controls.OutlinedButton(
+            onClick = { open = true }, contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 10.dp, end = 4.dp),
+        ) {
+            Text(names.getOrNull(side) ?: NEITHER, maxLines = 1)
+            androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Default.ArrowDropDown, "Choose who you are")
+        }
+        com.boldblot.backgammonplyground.ui.controls.DropdownMenu(open, onDismissRequest = { open = false }) {
+            (names.mapIndexed { i, n -> i to n } + (-1 to NEITHER)).forEach { (i, n) ->
+                com.boldblot.backgammonplyground.ui.controls.DropdownMenuItem(text = { Text(n) }, onClick = { open = false; onPick(i) })
             }
         }
     }
+}
+
+/**
+ * New errors' Save: [errors] are copied to My positions with their labels, sorted into the Checker and Cube folders ([split]) or into no
+ * folder, and leave New errors. [onAdded] runs once they are gone from the list.
+ */
+fun saveErrors(app: PlyGroundApp, errors: List<SavedBlunder>, split: Boolean, /** This folder instead: its id and name. */ folder: Pair<Long, String>? = null, onAdded: () -> Unit) {
+    if (errors.isEmpty()) return
+    app.appScope.launch {
+        val jacoby: suspend (Long) -> Boolean = { m -> app.repository.match(m)?.jacoby ?: true }
+        val filed = if (folder != null) app.positions.addBlunders(errors, folder.first, jacoby) else app.positions.fileErrors(errors, split, jacoby)
+        val added = filed.added
+        val max = app.settings.settings.first().positionsMax
+        val text = when {
+            filed.refused.isNotEmpty() ->
+                "Saved $added. ${com.boldblot.backgammonplyground.data.PositionsRepository.fullText(max)} The other ${filed.refused.size} stay in New errors."
+
+            added == 0 -> "All of them were already there."
+            folder != null -> "Saved $added to \u201c${folder.second}\u201d."
+            split -> "Saved $added to Checker and Cube."
+            else -> "Saved $added to My positions."
+        }
+        app.repository.removeBlunders(errors.map { it.entity.id }.filterNot { it in filed.refused })
+        withContext(Dispatchers.Main) {
+            showMessage(text)
+            onAdded()
+        }
+    }
+}
+
+/** Before all of a list is saved ([saveErrors]): how many, and the folder, which is remembered. */
+@Composable
+fun AddErrorsDialog(app: PlyGroundApp, errors: List<SavedBlunder>, onDismiss: () -> Unit, onAdded: () -> Unit) {
+    val settings by app.settings.settings.collectAsState(initial = null)
+    val sort = settings?.errorsSort ?: return
+    val cube = errors.count { AutoLabel.CUBE.name in it.labels }
+    val n = errors.size
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Save $n error${if (n == 1) "" else "s"} to My positions") },
+        title = { Text("Save $n position${if (n == 1) "" else "s"} to My positions") },
         text = {
-            Text(
-                "Sort them into the Checker ($checker) and Cube ($cube) folders, or add them to no folder? " +
-                    "Missing folders are made. Positions already there are skipped; each one keeps its labels. " +
-                    "Added errors leave New errors.",
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                FolderChoice(sort) { v -> app.appScope.launch { app.settings.update { it.copy(errorsSort = v) } } }
+                Text(
+                    (if (sort == com.boldblot.backgammonplyground.data.ErrorsSort.SPLIT) "${n - cube} go to the Checker folder and $cube to the Cube folder. " else "") +
+                        "Positions already there are skipped; each one keeps its labels and leaves this list.",
+                )
+            }
         },
         confirmButton = {
-            Row {
-                TextButton(onClick = { add(split = false) }) { Text("No folder") }
-                TextButton(onClick = { add(split = true) }) { Text("Checker and Cube") }
-            }
+            Button(onClick = { onDismiss(); saveErrors(app, errors, sort == com.boldblot.backgammonplyground.data.ErrorsSort.SPLIT, onAdded = onAdded) }) { Text("Save") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )

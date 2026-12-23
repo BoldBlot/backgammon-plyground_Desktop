@@ -71,6 +71,12 @@ object ViewPrefs {
         val lists: ListPrefs = ListPrefs(),
         /** Statistics → Games as a dashboard, else as cards in two columns. */
         val statsDashboard: Boolean = true,
+        /** The tabs of the last time any were open (File → Reopen last tabs). */
+        val lastTabs: String = "",
+        /** The tool windows shown as windows instead of docked in the side panel. */
+        val toolsOut: Set<String> = emptySet(),
+        /** The side panel's sub-tabs the user closed, until a menu opens them again. */
+        val closedSubTabs: Set<String> = emptySet(),
     )
 
     private val file get() = DataDirs.file("view.properties")
@@ -89,6 +95,9 @@ object ViewPrefs {
         listShare = p.getProperty("listShare")?.toIntOrNull() ?: 50, analysisHeight = p.getProperty("analysisHeight")?.toIntOrNull() ?: 230,
         setupShare = p.getProperty("setupShare")?.toIntOrNull()?.coerceIn(0, 85) ?: 0,
         statsDashboard = p.getProperty("statsDashboard") != "false",
+        lastTabs = p.getProperty("lastTabs").orEmpty(),
+        toolsOut = p.getProperty("toolsOut").orEmpty().split(',').filter { it.isNotBlank() }.toSet(),
+        closedSubTabs = p.getProperty("closedSubTabs").orEmpty().split(',').filter { it.isNotBlank() }.toSet(),
         lists = ListPrefs().let { d ->
             fun int(k: String, v: Int) = p.getProperty(k)?.toIntOrNull() ?: v
             ListPrefs(
@@ -109,6 +118,7 @@ object ViewPrefs {
         p["recent"] = s.recent.joinToString(",")
         p["analysisUnder"] = s.analysisUnder.toString(); p["listShare"] = s.listShare.toString(); p["analysisHeight"] = s.analysisHeight.toString()
         p["setupShare"] = s.setupShare.toString(); p["statsDashboard"] = s.statsDashboard.toString()
+        p["lastTabs"] = s.lastTabs; p["toolsOut"] = s.toolsOut.joinToString(","); p["closedSubTabs"] = s.closedSubTabs.joinToString(",")
         val l = s.lists
         p["tiles"] = l.tiles.toString(); p["tileSize"] = l.tileSize.toString(); p["preview"] = l.preview.toString(); p["previewWidth"] = l.previewWidth.toString()
         p["filtersOpen"] = l.filtersOpen.toString(); p["libraryColumns"] = l.columns; p["libraryPreview"] = l.libraryPreview.toString()

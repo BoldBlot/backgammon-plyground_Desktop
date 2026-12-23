@@ -136,10 +136,6 @@ class PositionViewModel(val app: PlyGroundApp) : ViewModel() {
     private val _state = MutableStateFlow(PositionState())
     val state: StateFlow<PositionState> = _state.asStateFlow()
 
-    init {
-        viewModelScope.launch { app.settings.settings.collect { s -> _state.update { it.copy(settings = s) } } }
-    }
-
     private val history = ArrayDeque<Edited>()
     private var lastKey: String? = null
     private var lastAt = 0L
@@ -540,5 +536,10 @@ class PositionViewModel(val app: PlyGroundApp) : ViewModel() {
             (if (player == Player.HUMAN) me else opp)[index] = n
             return Board.fromSides(me, opp)
         }
+    }
+
+    // Last, after every property: what it starts can run right here, before the constructor is done.
+    init {
+        viewModelScope.launch { app.settings.settings.collect { s -> _state.update { it.copy(settings = s) } } }
     }
 }

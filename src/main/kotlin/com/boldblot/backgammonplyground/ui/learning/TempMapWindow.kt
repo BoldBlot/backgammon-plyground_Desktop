@@ -37,11 +37,11 @@ private fun requestOf(xgid: String): TempRequest? = runCatching {
 }.getOrNull()
 
 /**
- * The Temperature map's window: it follows the position on the main board, and shows the play of the roll pointed at or
- * clicked on a board of its own.
+ * The Temperature map, in its window or [docked] in the side panel: it follows the position on the main board, and shows the play of
+ * the roll pointed at or clicked, also on a board of its own if that is on.
  */
 @Composable
-fun TempMapWindow(shell: ShellState) {
+fun TempMapWindow(shell: ShellState, docked: Boolean) {
     val settings by shell.app.settings.settings.collectAsState(initial = null)
     val s = settings ?: return
     val temp = rememberTempMap(shell.app).also { it.previews = true }
@@ -61,9 +61,11 @@ fun TempMapWindow(shell: ShellState) {
         }
         return
     }
+    val board = shell.tempBoard ?: !docked
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val panel: @Composable (Modifier) -> Unit = { m -> TempMapPanel(temp, s, m.padding(8.dp), onClose = { shell.tempOpen = false }) }
-        if (maxWidth >= 700.dp) Row(Modifier.fillMaxSize()) {
+        val panel: @Composable (Modifier) -> Unit = { m -> TempMapPanel(temp, s, if (docked) m else m.padding(8.dp), onClose = { shell.closeTool(com.boldblot.backgammonplyground.ui.shell.Tool.TEMP_MAP) }, board = board, onBoard = { shell.tempBoard = it }) }
+        if (!board) panel(Modifier.fillMaxSize())
+        else if (maxWidth >= 700.dp) Row(Modifier.fillMaxSize()) {
             SmallBoard(temp, s, Modifier.weight(1f).fillMaxHeight())
             panel(Modifier.width(380.dp).fillMaxHeight())
         } else Column(Modifier.fillMaxSize()) {

@@ -52,6 +52,21 @@ class TranscriptStore(private val dir: File = DataDirs.dir("video")) {
 
     fun saveDraft(matchId: Long?, startedAt: Long, transcript: Transcript) = write(draftFile(matchId), Saved(startedAt, transcript))
 
+    /**
+     * Gives the match's transcripts the names and date it has in the library now, so that saving one does not bring the old
+     * ones back. [first] stands in the user's place; null leaves a value as it is.
+     */
+    fun setDetails(matchId: Long, first: String?, second: String?, date: String?) {
+        for (f in listOf(saved(matchId), draftFile(matchId))) {
+            val s = read(f) ?: continue
+            val t = s.transcript
+            // The user may sit at the top of a transcript.
+            val names = if (t.you == Player.CPU) listOf(second ?: t.names[0], first ?: t.names[1])
+            else listOf(first ?: t.names[0], second ?: t.names[1])
+            write(f, s.copy(transcript = t.copy(names = names, date = date ?: t.date)))
+        }
+    }
+
     fun deleteDraft(matchId: Long?) {
         draftFile(matchId).delete()
     }

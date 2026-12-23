@@ -276,41 +276,6 @@ class GameViewModel(
     private var pendingNext: MatchState? = null
     private var noticeJob: Job? = null
 
-    init {
-        viewModelScope.launch {
-            app.settings.settings.collect { s ->
-                val checker = s.playCheckerCode
-                controller.settings = AnalysisSettings(
-                    plies = checker, cubePlies = s.playCubeCode, cpuPlies = if (s.cpuAnalysis) checker else null,
-                    deferred = s.quietPlay && s.analysisTiming == AnalysisTiming.BACKGROUND,
-                    none = s.quietPlay && s.analysisTiming == AnalysisTiming.NONE,
-                    autoPlies = s.autoFinishDepth.plies, autoChecker = s.autoCheckerCode, autoCube = s.autoCubeCode,
-                    quickCubePlies = if (s.quietPlay || s.quickCubeCheck == QuickCubeCheck.OFF) 0 else Depth(s.quickCubeCheck.plies).code,
-                )
-                val meterOn = s.meter != MeterMode.OFF && _state.value.settings.meter == MeterMode.OFF
-                _state.update { it.copy(settings = s) }
-                // The meter switched on (in Settings during a match): show it now, not after the next move.
-                if (meterOn) _state.value.match?.let { updateMeter(it) }
-            }
-        }
-        viewModelScope.launch {
-            if (practice != null) {
-                startPractice(practice)
-                return@launch
-            }
-            val current = repo.loadCurrent()
-            repo.dropUnfinishedPractice(current?.id)
-            val inStats = current?.let { repo.match(it.id)?.inStats } ?: true
-            _state.update { it.copy(loading = false, inStats = inStats) }
-            if (current != null) resume(current)
-            // Decisions left for the background analysis when the app was closed.
-            enqueue(repo.gamesWithPending())
-            // Games imported without luck (before 0.10.12, or closed before it was worked out).
-            repo.gamesMissingLuck().forEach { luckGames.putIfAbsent(it, true) }
-            startBackgroundAnalysis()
-        }
-    }
-
     private val settings: Settings get() = _state.value.settings
 
     // ---- lifecycle of a match ----------------------------------------------------------
@@ -1907,6 +1872,42 @@ class GameViewModel(
 
         const val OFF_TARGET = -1
         const val BAR_TARGET = BAR
+    }
+
+    // Last, after every property: what it starts can run right here, before the constructor is done.
+    init {
+        viewModelScope.launch {
+            app.settings.settings.collect { s ->
+                val checker = s.playCheckerCode
+                controller.settings = AnalysisSettings(
+                    plies = checker, cubePlies = s.playCubeCode, cpuPlies = if (s.cpuAnalysis) checker else null,
+                    deferred = s.quietPlay && s.analysisTiming == AnalysisTiming.BACKGROUND,
+                    none = s.quietPlay && s.analysisTiming == AnalysisTiming.NONE,
+                    autoPlies = s.autoFinishDepth.plies, autoChecker = s.autoCheckerCode, autoCube = s.autoCubeCode,
+                    quickCubePlies = if (s.quietPlay || s.quickCubeCheck == QuickCubeCheck.OFF) 0 else Depth(s.quickCubeCheck.plies).code,
+                )
+                val meterOn = s.meter != MeterMode.OFF && _state.value.settings.meter == MeterMode.OFF
+                _state.update { it.copy(settings = s) }
+                // The meter switched on (in Settings during a match): show it now, not after the next move.
+                if (meterOn) _state.value.match?.let { updateMeter(it) }
+            }
+        }
+        viewModelScope.launch {
+            if (practice != null) {
+                startPractice(practice)
+                return@launch
+            }
+            val current = repo.loadCurrent()
+            repo.dropUnfinishedPractice(current?.id)
+            val inStats = current?.let { repo.match(it.id)?.inStats } ?: true
+            _state.update { it.copy(loading = false, inStats = inStats) }
+            if (current != null) resume(current)
+            // Decisions left for the background analysis when the app was closed.
+            enqueue(repo.gamesWithPending())
+            // Games imported without luck (before 0.10.12, or closed before it was worked out).
+            repo.gamesMissingLuck().forEach { luckGames.putIfAbsent(it, true) }
+            startBackgroundAnalysis()
+        }
     }
 }
 

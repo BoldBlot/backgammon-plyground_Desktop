@@ -76,7 +76,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material3.LinearProgressIndicator
+import com.boldblot.backgammonplyground.ui.controls.LinearProgressIndicator
 import androidx.compose.material3.CircularProgressIndicator
 import com.boldblot.backgammonplyground.ui.controls.DropdownMenu
 import com.boldblot.backgammonplyground.ui.controls.DropdownMenuItem
@@ -147,7 +147,12 @@ import com.boldblot.backgammonplyground.ui.components.CandidateList
 import com.boldblot.backgammonplyground.ui.components.CubeTable
 import com.boldblot.backgammonplyground.ui.components.Labelled
 import com.boldblot.backgammonplyground.ui.components.PlayedBestBar
-import com.boldblot.backgammonplyground.ui.components.SeverityBadge
+import com.boldblot.backgammonplyground.ui.components.LocalErrorUnit
+import com.boldblot.backgammonplyground.ui.components.severityFill
+import com.boldblot.backgammonplyground.ui.theme.isDarkTheme
+import androidx.compose.foundation.border
+import androidx.compose.material.icons.filled.HorizontalSplit
+import androidx.compose.material.icons.filled.VerticalSplit
 import com.boldblot.backgammonplyground.ui.components.CheckerIcon
 import com.boldblot.backgammonplyground.ui.components.ErrorPill
 import com.boldblot.backgammonplyground.ui.components.errText
@@ -396,6 +401,8 @@ class ReviewViewModel(
         _state.update { it.copy(gameIndex = gameIndex, position = position, candidate = null, collapsed = false, cubeShown = false, turnCube = null) }
     }
 
+    private var reanalysis: Job? = null
+
     init {
         viewModelScope.launch { app.queue.analyzed.collect { (q, d) -> queued(q, d) } }
         viewModelScope.launch {
@@ -537,8 +544,6 @@ class ReviewViewModel(
             playerName = s.settings.playerName, humanFirst = s.settings.meFirstInFiles,
         )
     }
-
-    private var reanalysis: Job? = null
 
     /** Analyzes the game shown (or the whole match) again; the results replace the stored analysis. */
     fun reanalyze(r: ReanalyzeRequest) {
@@ -869,8 +874,12 @@ private fun title(m: MatchEntity?): String = when {
 private fun ReviewContent(st: ReviewState, vm: ReviewViewModel, onBack: () -> Unit, onQuiz: ((Long) -> Unit)? = null) {
     val capture = rememberBoardCapture()
     val shell = com.boldblot.backgammonplyground.ui.shell.LocalShell.current
-    // The side panel's tab, and what its summary shows.
-    var panelTab by rememberSaveable { androidx.compose.runtime.mutableIntStateOf(0) }
+    // The decision on the board, for File → Reopen last tabs.
+    val tab = com.boldblot.backgammonplyground.ui.shell.LocalTab.current
+    val here = st.games.getOrNull(st.gameIndex)?.first?.number?.let { n -> st.decisions.getOrNull(st.position)?.let { "review/${st.match?.id}?game=$n&decision=${it.index}" } }
+    LaunchedEffect(here) { if (here != null && st.match != null && tab?.kind == com.boldblot.backgammonplyground.ui.shell.TabKind.MATCH) tab.place = here }
+    // The summary's sub-tab is in front, and what it shows.
+    var summaryShown by rememberSaveable { mutableStateOf(false) }
     var summaryMatch by rememberSaveable { mutableStateOf(false) }
     var summaryView by rememberSaveable { androidx.compose.runtime.mutableIntStateOf(SummaryViewKind.SUMMARY.ordinal) }
     var summaryWindow by remember { mutableStateOf(false) }
@@ -883,17 +892,29 @@ private fun ReviewContent(st: ReviewState, vm: ReviewViewModel, onBack: () -> Un
     // Learning tools: the practice takes the side panel (stepping to another decision closes it); the Temperature map has a window.
     val temp = rememberTempMap(vm.app)
     LaunchedEffect(st.gameIndex, st.position) { temp.close() }
+    fun showSummary() {
+        shell.reviveSubTab(com.boldblot.backgammonplyground.ui.shell.SubTabKind.SUMMARY)
+        temp.front = false
+        shell.showView()
+        summaryShown = true
+    }
     ReviewCommands(st, vm, capture) {
         com.boldblot.backgammonplyground.AppLog.i("Review summary opened: match=${st.match?.id}")
-        panelTab = 1
-        temp.close()
-        shell.boardOnly = false
-        if (!shell.panelVisible) shell.togglePanel()
+        showSummary()
     }
+    // Asked for by the summary's own window, wherever that was opened.
+    LaunchedEffect(shell.summaryOf, st.match?.id) {
+        if (shell.summaryOf == null || shell.summaryOf != st.match?.id) return@LaunchedEffect
+        shell.summaryOf = null
+        showSummary()
+    }
+    // Another part asked for takes the summary's place.
+    LaunchedEffect(shell.dockTab, temp.shown) { if (shell.dockTab != null || temp.shown) summaryShown = false }
     st.match?.takeIf { summaryWindow }?.let { m ->
         SavedSummaryDialog(
             vm.app, m.id, gameNumber = st.games.getOrNull(st.gameIndex)?.first?.number, startWithMatch = false,
             onDismiss = { summaryWindow = false }, raise = summaryRaise, onGo = vm::show, marked = marked,
+            onBack = { summaryWindow = false; shell.summaryOf = m.id; shell.bringMainForward() },
         )
     }
     RegisterLearning(
@@ -902,38 +923,42 @@ private fun ReviewContent(st: ReviewState, vm: ReviewViewModel, onBack: () -> Un
     BoardAndPanel(
         panelRight = st.settings.railRight,
         board = { m ->
-            com.boldblot.backgammonplyground.ui.shell.BoardMenu(review = true) { onRightClick -> ReviewBoard(st, m.then(capture.modifier), temp.board(), onRightClick) }
+            com.boldblot.backgammonplyground.ui.shell.BoardMenu(review = true) { onRightClick -> ReviewBoard(st, m.then(capture.modifier), temp.board().takeIf { temp.shown }, onRightClick) }
         },
         under = {
             BottomBar(st, vm)
             val colors = boardColorsFor(st.settings)
-            ErrorStrip(st, colors.human, colors.cpu, onGo = vm::go)
-            if (shell.analysisUnder && !temp.isOpen) {
+            ErrorStrip(st, colors.human, colors.cpu, onGo = vm::go, rims = colors.humanRim to colors.cpuRim)
+            if (shell.analysisUnder && !temp.shown) {
                 DragLine(onDrag = { dy -> shell.analysisHeight = (shell.analysisHeight - dy).toInt().coerceIn(120, 600) }, onEnd = shell::dragged)
                 Column(Modifier.fillMaxWidth().height(shell.analysisHeight.dp)) { st.current?.let { DecisionAnalysis(st, vm, it) } }
             }
         },
         underHeight = 96.dp + STRIP_HEIGHT + if (shell.analysisUnder) (shell.analysisHeight + 7).dp else 0.dp,
         video = vm.video.takeIf { st.transcript != null },
+        views = listOf(
+            com.boldblot.backgammonplyground.ui.shell.ViewTab(
+                com.boldblot.backgammonplyground.ui.shell.SubTabKind.SUMMARY, summaryShown, onSelect = ::showSummary, onClose = { summaryShown = false },
+                onWindow = { summaryShown = false; summaryWindow = true; summaryRaise++ },
+            ) {
+                PanelSummary(
+                    st, vm, marked, summaryMatch, SummaryViewKind.entries.getOrElse(summaryView) { SummaryViewKind.SUMMARY },
+                    onModeChange = { summaryMatch = it }, onViewChange = { summaryView = it.ordinal },
+                    onGo = vm::show, modifier = Modifier.fillMaxSize(),
+                )
+            },
+        ) + com.boldblot.backgammonplyground.ui.shell.practiceTab(temp, shell),
+        onView = { summaryShown = false; temp.front = false },
     ) {
-        if (temp.isOpen) {
+        if (temp.shown) {
             TempMapPanel(temp, st.settings, Modifier.fillMaxSize())
             return@BoardAndPanel
         }
-        com.boldblot.backgammonplyground.ui.components.PanelTabs(listOf("Moves", "Summary"), panelTab) { panelTab = it }
         st.message?.let { msg ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(msg, style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
                 TextButton(onClick = vm::dismissMessage) { Text("OK") }
             }
-        }
-        if (panelTab == 1) {
-            PanelSummary(
-                st, vm, marked, summaryMatch, SummaryViewKind.entries.getOrElse(summaryView) { SummaryViewKind.SUMMARY },
-                onModeChange = { summaryMatch = it }, onViewChange = { summaryView = it.ordinal },
-                onOpenWindow = { summaryWindow = true; summaryRaise++ }, modifier = Modifier.weight(1f).fillMaxWidth(),
-            )
-            return@BoardAndPanel
         }
         GameAndFilter(st, vm)
         if (shell.analysisUnder) DecisionList(st, vm, Modifier.weight(1f))
@@ -954,11 +979,11 @@ private fun ReviewContent(st: ReviewState, vm: ReviewViewModel, onBack: () -> Un
     }
 }
 
-/** The match's summary in the side panel, on the game the review shows. */
+/** The match's summary, on the game the review shows. */
 @Composable
 private fun PanelSummary(
     st: ReviewState, vm: ReviewViewModel, marked: Pair<Int, Int>?, showMatch: Boolean, view: SummaryViewKind,
-    onModeChange: (Boolean) -> Unit, onViewChange: (SummaryViewKind) -> Unit, onOpenWindow: () -> Unit, modifier: Modifier,
+    onModeChange: (Boolean) -> Unit, onViewChange: (SummaryViewKind) -> Unit, onGo: (Int, Int?) -> Unit, modifier: Modifier,
 ) {
     val id = st.match?.id ?: return
     val saved = rememberSavedSummary(vm.app, id, version = st.games)
@@ -968,11 +993,11 @@ private fun PanelSummary(
         if (saved == null) CircularProgressIndicator(Modifier.align(Alignment.Center))
         else if (match == null || analytics == null || analytics.games.isEmpty()) Text("No finished games yet.", Modifier.align(Alignment.Center))
         else SavedSummarySheet(
-            saved, match, analytics, st.settings, SummaryActions(copy = true, onOpenWindow = onOpenWindow),
+            saved, match, analytics, st.settings, SummaryActions(copy = true),
             initialGameNumber = st.games.getOrNull(st.gameIndex)?.first?.number, startWithMatch = showMatch, view = view,
             onModeChange = onModeChange,
             onGameChange = { n -> st.games.indexOfFirst { it.first.number == n }.takeIf { it >= 0 && it != st.gameIndex }?.let(vm::selectGame) },
-            onViewChange = onViewChange, onGo = vm::show, marked = marked,
+            onViewChange = onViewChange, onGo = onGo, marked = marked,
         )
     }
 }
@@ -995,7 +1020,7 @@ private fun ReviewCommands(st: ReviewState, vm: ReviewViewModel, capture: BoardC
     if (one) {
         ReanalyzeDialog(
             st.settings, gameNumber = null, onDismiss = { one = false }, match = (st.match?.length ?: 0) > 0,
-            title = "Analyze this decision", onStart = { one = false; vm.reanalyzeOne(it) },
+            title = "Analyze this decision", only = st.current?.kind, onStart = { one = false; vm.reanalyzeOne(it) },
         )
     }
     // The queue: the decision shown, or every mistake Next mistake would stop at, at a level asked for.
@@ -1012,6 +1037,7 @@ private fun ReviewCommands(st: ReviewState, vm: ReviewViewModel, capture: BoardC
         ReanalyzeDialog(
             st.settings, gameNumber = null, onDismiss = { queueing = emptyList() }, match = (st.match?.length ?: 0) > 0,
             title = if (asked.size == 1) "Add to the analysis queue" else "Add ${asked.size} mistakes to the queue", confirm = "Add",
+            showChecker = asked.any { it.second.value.kind == DecisionKind.CHECKER }, showCube = asked.any { it.second.value.kind != DecisionKind.CHECKER },
             note = "Analyzed one after another in the background. The new analysis replaces the old one, in the review and in your statistics.",
             onStart = { r ->
                 queueing = emptyList()
@@ -1141,6 +1167,12 @@ private fun GameAndFilter(st: ReviewState, vm: ReviewViewModel) {
             if (st.hasMarks) DropdownMenuItem(
                 text = { Text(if (st.marked) "Marked ones too: on" else "Marked ones too") }, onClick = { close(); vm.toggleMarked() },
                 leadingIcon = { Icon(com.boldblot.backgammonplyground.ui.components.BlotIcon, null, Modifier.size(16.dp)) },
+            )
+            HorizontalDivider()
+            DropdownMenuItem(
+                text = { Text("Colour the whole row of a mistake") },
+                trailingIcon = if (st.settings.severityRows) ({ Icon(Icons.Default.Check, "on", Modifier.size(16.dp)) }) else null,
+                onClick = { close(); vm.app.appScope.launch { vm.app.settings.update { it.copy(severityRows = !it.severityRows) } } },
             )
         }
     }
@@ -1368,6 +1400,12 @@ private fun BottomBar(st: ReviewState, vm: ReviewViewModel) {
     }
 }
 
+/** The columns the list of decisions has beside the play and its error. */
+private data class MoveColumns(val marks: Boolean, val luck: Boolean, val folders: Boolean)
+
+/** Every row of the list of decisions is as tall, with or without an error or a luck marker. */
+private val ROW_HEIGHT = 28.dp
+
 /**
  * All decisions of the game in one scrolling list (Galaxy style). The selected decision opens in place
  * with its analysis, so list and analysis share the whole height (no tabs, no second small window).
@@ -1378,9 +1416,34 @@ private fun DecisionList(st: ReviewState, vm: ReviewViewModel, modifier: Modifie
     val turns = remember(st.game) { turnNumbers(st.game?.decisions.orEmpty()) }
     val luck = remember(st.game) { st.game?.luckOf().orEmpty() }
     val listState = rememberLazyListState()
-    // keep one decision of context above the selected one
+    // The list moves only for a decision that isn't whole on show, so that a row clicked stays under the pointer.
     LaunchedEffect(st.position, st.gameIndex, st.filter) {
-        if (st.decisions.isNotEmpty()) listState.animateScrollToItem((st.position - 1).coerceAtLeast(0))
+        if (st.decisions.isEmpty()) return@LaunchedEffect
+        val info = listState.layoutInfo
+        val row = info.visibleItemsInfo.firstOrNull { it.index == st.position }
+        if (row == null || row.offset < info.viewportStartOffset || row.offset + row.size > info.viewportEndOffset) {
+            // Going down, the decision comes in at the bottom with one after it; else with one before it at the top.
+            val down = row != null && row.offset > info.viewportStartOffset || row == null && info.visibleItemsInfo.lastOrNull()?.let { it.index < st.position && st.position - it.index < 3 } == true
+            val fit = info.visibleItemsInfo.size - 2
+            listState.animateScrollToItem((st.position - if (down && fit > 1) fit - 1 else 1).coerceAtLeast(0))
+        }
+    }
+    val length = st.match?.length ?: 0
+    val jacoby = st.match?.jacoby ?: false
+    /** The decisions of the game that are in My positions, by index. */
+    val saved = remember(st.decisions, st.library, st.match) {
+        st.decisions.filter { (_, d) ->
+            d.player == Player.HUMAN && st.match != null && st.severityOf(d).atLeast(Severity.ERROR) &&
+                com.boldblot.backgammonplyground.core.StudyPosition.of(d, length, jacoby)?.let { (it.xgid to it.doubled) in st.library } == true
+        }.mapTo(HashSet()) { it.index }
+    }
+    val columns = remember(st.decisions, saved, luck, st.goingIn, st.gameIndex, st.settings.goodLuck, st.settings.badLuck, st.hasMarks) {
+        MoveColumns(
+            marks = st.hasMarks && st.decisions.any { it.index in st.game?.marked.orEmpty() },
+            luck = !(st.settings.goodLuck == com.boldblot.backgammonplyground.data.GoodLuck.NONE && st.settings.badLuck == com.boldblot.backgammonplyground.data.BadLuck.NONE) &&
+                st.decisions.any { com.boldblot.backgammonplyground.ui.components.luckSign(luck.getOrNull(it.index), turned = false) != null },
+            folders = saved.isNotEmpty() || st.decisions.any { (st.gameIndex to it.index) in st.goingIn },
+        )
     }
     // The right button selects the row and offers what the review can do with that decision.
     var menu by remember { mutableStateOf(false) }
@@ -1405,19 +1468,25 @@ private fun DecisionList(st: ReviewState, vm: ReviewViewModel, modifier: Modifie
                 )
             }
         }
-        itemsIndexed(st.decisions) { pos, (_, d) ->
+        itemsIndexed(st.decisions) { pos, (index, d) ->
             // The turn's number, once: at its first row.
-            val turn = turns.getOrNull(st.decisions[pos].index)
+            val turn = turns.getOrNull(index)
             val begins = turn != null && turn != st.decisions.getOrNull(pos - 1)?.index?.let(turns::getOrNull)
             val sev = st.severityOf(d)
             val selected = pos == st.position
-            Column(Modifier.background(if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.10f) else Color.Transparent)) {
+            // Whole rows coloured (Preferences → Display): the row chosen keeps its colour and gets an outline.
+            val tinted = st.settings.severityRows && sev != Severity.NONE
+            Column(Modifier.background(if (tinted) severityFill(sev).copy(alpha = if (isDarkTheme()) 0.28f else 0.42f) else Color.Transparent)) {
                 Row(
                     Modifier.fillMaxWidth()
-                        .background(if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else Color.Transparent)
+                        .then(
+                            if (!selected) Modifier
+                            else if (tinted) Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(3.dp))
+                            else Modifier.background(MaterialTheme.colorScheme.primary.copy(alpha = 0.21f)),
+                        )
                         .clickable { vm.tapDecision(pos) }
                         .rowPointer(onPress = { _, _ -> }, onMenu = { if (pos != st.position) vm.go(pos); menu = true })
-                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                        .height(ROW_HEIGHT).padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
@@ -1437,25 +1506,27 @@ private fun DecisionList(st: ReviewState, vm: ReviewViewModel, modifier: Modifie
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                     )
-                    // The roll's luck: horseshoes for lucky, 💩 for unlucky (either player's roll).
-                    com.boldblot.backgammonplyground.ui.components.LuckMarker(luck.getOrNull(st.decisions[pos].index), st.settings, opponent = st.watched == null && d.player != Player.HUMAN, Modifier.padding(horizontal = 2.dp))
-                    if (st.hasMarks && st.decisions[pos].index in st.game?.marked.orEmpty()) {
-                        Icon(com.boldblot.backgammonplyground.ui.components.BlotIcon, "Marked", Modifier.padding(horizontal = 4.dp).size(16.dp))
+                    // Each in a column of its own, there while any row of the game has something in it.
+                    if (columns.marks) Box(Modifier.width(22.dp), contentAlignment = Alignment.Center) {
+                        if (index in st.game?.marked.orEmpty()) Icon(com.boldblot.backgammonplyground.ui.components.BlotIcon, "Marked", Modifier.size(16.dp))
                     }
-                    val scored = d.scoredError
+                    // The roll's luck: horseshoes for lucky, 💩 for unlucky (either player's roll).
+                    if (columns.luck) Box(Modifier.width(38.dp), contentAlignment = Alignment.Center) {
+                        com.boldblot.backgammonplyground.ui.components.LuckMarker(luck.getOrNull(index), st.settings, opponent = st.watched == null && d.player != Player.HUMAN)
+                    }
                     // In My positions (filled folder), or going there at the end of the match with Top X (outlined).
-                    val inLibrary = d.player == Player.HUMAN && st.match != null && sev.atLeast(Severity.ERROR) &&
-                        com.boldblot.backgammonplyground.core.StudyPosition.of(d, st.match.length, st.match.jacoby)?.let { (it.xgid to it.doubled) in st.library } == true
-                    val going = !inLibrary && (st.gameIndex to st.decisions[pos].index) in st.goingIn
-                    if (inLibrary || going) {
-                        Icon(
+                    if (columns.folders) Box(Modifier.width(22.dp), contentAlignment = Alignment.Center) {
+                        val inLibrary = index in saved
+                        if (inLibrary || (st.gameIndex to index) in st.goingIn) Icon(
                             if (inLibrary) Icons.Default.Folder else Icons.Outlined.Folder,
                             if (inLibrary) "In My positions" else "Goes to My positions at the end of the match",
-                            Modifier.size(16.dp).padding(end = 2.dp), tint = MaterialTheme.colorScheme.primary,
+                            Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary,
                         )
                     }
-                    if (scored != null && sev != Severity.NONE && !selected) ErrorPill(errText(-scored), sev, style = MaterialTheme.typography.bodySmall, mono = true)
-                    if (scored != null && selected) SeverityBadge(sev, scored * st.factor, factor = st.factor)
+                    val scored = d.scoredError
+                    Box(Modifier.width(if (LocalErrorUnit.current == com.boldblot.backgammonplyground.data.ErrorUnit.EQ) 76.dp else 84.dp), contentAlignment = Alignment.CenterEnd) {
+                        if (scored != null && sev != Severity.NONE) ErrorPill(errText(-scored), sev, style = MaterialTheme.typography.bodySmall, mono = true, bold = selected)
+                    }
                 }
             }
         }
@@ -1488,6 +1559,11 @@ private fun ColumnScope.DecisionAnalysis(st: ReviewState, vm: ReviewViewModel, d
             onClick = { evaluating = true }, enabled = !d.auto && st.progress == null,
             label = { Text(several?.let { "Evaluate ${it.size} moves" } ?: "Evaluate") },
             leadingIcon = { Icon(Icons.Default.Calculate, null, Modifier.size(18.dp)) },
+        )
+        val shell = com.boldblot.backgammonplyground.ui.shell.LocalShell.current
+        com.boldblot.backgammonplyground.ui.components.ToolButton(
+            if (shell.analysisUnder) Icons.Default.VerticalSplit else Icons.Default.HorizontalSplit,
+            if (shell.analysisUnder) "Analysis back in the side panel" else "Analysis under the board", iconOnly = true, onClick = shell::toggleAnalysisUnder,
         )
         if (evaluating) {
             val cube = st.cubeShown || d.kind != DecisionKind.CHECKER

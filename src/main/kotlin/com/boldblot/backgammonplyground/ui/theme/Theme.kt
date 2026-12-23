@@ -9,7 +9,6 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import com.boldblot.backgammonplyground.generated.resources.archivo_extrabold
-import com.boldblot.backgammonplyground.core.Severity
 
 // Bold Blot brand: ink, warm white and greys; red (the checker) is the only accent and is kept for
 // the main call to action (see [BrandRed]).
@@ -36,6 +35,14 @@ private val Dark = darkColorScheme(
     surfaceContainerHighest = Color(0xFF2E3133),
     outline = Color(0xFF8A8D90),
     outlineVariant = Color(0xFF3B3F42),
+    inverseSurface = Color(0xFFF1F0EC),
+    inverseOnSurface = Color(0xFF1D1F21),
+    inversePrimary = Color(0xFF1D1F21),
+    tertiaryContainer = Color(0xFF4A2624),
+    onTertiaryContainer = Color(0xFFFFDAD6),
+    surfaceTint = Color(0xFFF1F0EC),
+    surfaceBright = Color(0xFF2E3133),
+    surfaceDim = Color(0xFF121414),
 )
 
 private val Light = lightColorScheme(
@@ -61,6 +68,14 @@ private val Light = lightColorScheme(
     surfaceContainerHighest = Color(0xFFE3E2DE),
     outline = Color(0xFF8A8D90),
     outlineVariant = Color(0xFFD5D4D0),
+    inverseSurface = Color(0xFF2E3133),
+    inverseOnSurface = Color(0xFFF1F0EC),
+    inversePrimary = Color(0xFFF1F0EC),
+    tertiaryContainer = Color(0xFFFFDAD6),
+    onTertiaryContainer = Color(0xFF4A2624),
+    surfaceTint = Color(0xFF1D1F21),
+    surfaceBright = Color(0xFFFFFFFF),
+    surfaceDim = Color(0xFFE3E2DE),
 )
 
 /** The brand's red, for the one main action on a screen. */
@@ -72,16 +87,6 @@ val Archivo: androidx.compose.ui.text.font.FontFamily
         org.jetbrains.compose.resources.Font(com.boldblot.backgammonplyground.generated.resources.Res.font.archivo_extrabold),
     )
 
-/** Colours for decision quality, consistent across the app (XG-like: red blunder, orange error). */
-object Quality {
-    fun color(s: Severity, dark: Boolean): Color = when (s) {
-        Severity.BLUNDER -> if (dark) Color(0xFFFF6B5E) else Color(0xFFC62828)
-        Severity.ERROR -> if (dark) Color(0xFFFFB74D) else Color(0xFFE65100)
-        Severity.INACCURACY -> if (dark) Color(0xFFFFE082) else Color(0xFF8D6E00)
-        Severity.NONE -> if (dark) Color(0xFF81C784) else Color(0xFF2E7D32)
-    }
-}
-
 /** No text in the app is smaller than this. */
 val MIN_TEXT = 14.sp
 
@@ -91,6 +96,8 @@ val DesktopTypography: Typography = Typography().let {
         labelSmall = it.labelSmall.copy(fontSize = MIN_TEXT, lineHeight = 20.sp),
         labelMedium = it.labelMedium.copy(fontSize = MIN_TEXT, lineHeight = 20.sp),
         bodySmall = it.bodySmall.copy(fontSize = MIN_TEXT, lineHeight = 20.sp),
+        // What a text has when nothing is said: the size of the rest.
+        bodyLarge = it.bodyMedium,
     )
 }
 
@@ -98,6 +105,7 @@ val DesktopTypography: Typography = Typography().let {
 @Composable
 fun ShareTheme(dark: Boolean, content: @Composable () -> Unit) {
     MaterialTheme(
+        typography = DesktopTypography.copy(bodyLarge = Typography().bodyLarge),
         colorScheme = if (dark) Dark.copy(surface = Color(0xFF303030), background = Color(0xFF303030), surfaceVariant = Color(0xFF424242)) else Light,
         content = content,
     )

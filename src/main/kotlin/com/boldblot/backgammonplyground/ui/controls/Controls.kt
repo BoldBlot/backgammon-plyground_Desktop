@@ -188,3 +188,14 @@ fun CompactTextField(value: String, onValueChange: (String) -> Unit, modifier: M
         )
     }
 }
+
+/** Material's progress bar without the gap and the dot at its end. */
+@Composable
+fun LinearProgressIndicator(
+    progress: () -> Float, modifier: Modifier = Modifier,
+    color: androidx.compose.ui.graphics.Color = androidx.compose.material3.ProgressIndicatorDefaults.linearColor,
+) = androidx.compose.material3.LinearProgressIndicator(progress, modifier, color = color, gapSize = 0.dp, drawStopIndicator = {})
+
+/** The same without a known end. */
+@Composable
+fun LinearProgressIndicator(modifier: Modifier = Modifier) = androidx.compose.material3.LinearProgressIndicator(modifier, gapSize = 0.dp)

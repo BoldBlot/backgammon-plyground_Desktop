@@ -1,5 +1,6 @@
 package com.boldblot.backgammonplyground.ui.positions
 
+import com.boldblot.backgammonplyground.ui.components.dateTimeText
 import com.boldblot.backgammonplyground.ui.components.desktopVerticalScroll
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.Key
@@ -58,7 +59,7 @@ import com.boldblot.backgammonplyground.core.Reanalysis
 import com.boldblot.backgammonplyground.ui.review.ReanalyzeDialog
 import com.boldblot.backgammonplyground.ui.review.ReanalyzeRequest
 import com.boldblot.backgammonplyground.ui.controls.OutlinedButton
-import androidx.compose.material3.LinearProgressIndicator
+import com.boldblot.backgammonplyground.ui.controls.LinearProgressIndicator
 import com.boldblot.backgammonplyground.core.PositionAnalysis
 import com.boldblot.backgammonplyground.core.StudyPosition
 import com.boldblot.backgammonplyground.data.LibraryFilter
@@ -70,8 +71,6 @@ import com.boldblot.backgammonplyground.data.SavedPosition
 import com.boldblot.backgammonplyground.ui.components.errWithUnit
 import com.boldblot.backgammonplyground.ui.components.fmt
 import kotlinx.coroutines.launch
-import java.text.DateFormat
-import java.util.Date
 
 /** How a game quiz shows the opponent's decisions. */
 enum class TheirView(val label: String, val note: String) {
@@ -283,7 +282,7 @@ fun GameQuizMenuScreen(app: PlyGroundApp, matchId: Long?, onBack: () -> Unit, on
                             Text(m?.let(::matchTitle) ?: "…", style = MaterialTheme.typography.bodyLarge)
                             m?.let {
                                 Text(
-                                    "${DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(it.startedAt))} · score ${it.humanScore}-${it.cpuScore}",
+                                    "${dateTimeText(it.startedAt)} · score ${it.humanScore}-${it.cpuScore}",
                                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
@@ -458,7 +457,7 @@ private fun MatchPickRow(m: MatchEntity, onClick: () -> Unit) {
             Column(Modifier.weight(1f)) {
                 Text((if (m.favourite) "★ " else "") + matchTitle(m), style = MaterialTheme.typography.titleSmall)
                 Text(
-                    "${DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(m.startedAt))} · score ${m.humanScore}-${m.cpuScore}",
+                    "${dateTimeText(m.startedAt)} · score ${m.humanScore}-${m.cpuScore}",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }

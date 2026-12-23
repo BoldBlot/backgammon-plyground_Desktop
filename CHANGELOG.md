@@ -2,6 +2,44 @@
 
 The bracket is the Android version this one was last brought up to date with.
 
+## 0.7.1 (A0.11.20) — 2026-12-23
+
+From the review of 0.7.0:
+
+- **Fixed: the quick quiz could fail to open** ("Something went wrong", then an endless spinner). It started its first round before all of it was ready. The other views are safe from the same fault, and a test keeps them so.
+- **My positions** shows the positions as the phone app does: a larger board, the play, the error and the score beside it, and all the labels in a row beneath. Tiles and the preview stay. **One Save button** for new errors, with the folder in a small list beside it, remembered.
+- **Analysis lists** show a play and its error on one line; a click on a play opens both players' wins, gammons and backgammons, the level and the equity. Preferences → Analysis → Bar of the chances with every play brings the bars back.
+- **Your place is kept**: a list keeps its selected rows, search, order and scrolling while another tab is on show; the list of moves in a review stays still when you click a row in it; the right button selects the row its menu is for.
+- **Tabs** have visible edges, and a position's tab says its roll and score. A double-click or the right button renames one. The × comes up on another tab only where the pointer rests, so that a click meant to open a tab doesn't close it. Names are cut only when the row is full, the longest first. **File → Reopen last tabs** brings back the tabs of the last time, a match at its decision and with its name (not a quiz, a deep dive or a practice game).
+- **One count of all background analysis** in the status bar ("Analyzing: 412 of 938"): imports, the game you play, queued decisions, folders. A click lists them, each with Stop.
+- **Importing several files** asks once, with a list of the files and who you are in each.
+- **Colours of mistakes** (Preferences → Display): PlyGround, XG, GNU or your own for inaccuracies, errors and blunders. The lists, the board's arrows and signs, and shared pictures follow them.
+- **The list of moves in a review** has columns of their own for marks, luck, saved positions and the error. A mistake can colour its whole row (the Show menu, or Preferences → Display).
+- **Every play open**: the analysis can show both players' chances for all plays at once (View menu, or Preferences → Analysis). A button beside Evaluate moves the analysis under the board and back.
+- **Match details…** (right-click a match in the library, or the button in its preview) shows who played, when, the result and where the match came from. For an imported match the names and the date can be changed; a sync doesn't take such a change to the phone.
+- **My positions can be filtered by the opponent's name**, in New errors and in the folders. A folder's positions are found through the matches in the library they come from.
+- **Quiz record in the lists of positions**: after "Last quiz" the balance, and how often the answer was right, neutral and missed.
+- **Dragging positions**: a label goes with the pointer and says what letting go does ("Move 2 positions to …"). New errors and marked positions can be dragged to a folder too, which saves them there.
+- **Fixed: match and position files dropped on a window were refused.** This never worked before, on any window.
+- **Match Library**: a Played column with the day of the match beside the day it was added, the analysis level instead of "yes", a small icon on imported matches.
+- **Sub-tabs at the top of the side panel**: Review, Summary, Temperature map, Race, Practice rolls and Rolls that hit, also for a saved position and Set up position; the analysis queue joins them when it is open. They switch only what the side panel shows; the board stays. Each can be closed with its × and stays closed until a menu, the toolbar or the search opens it again. A click in the Summary's graphs goes to that decision on the board. A button takes the one on show out into a window. **Every window that came from a tab has a "Back to tab" button.** Race shows pip counts, the difference and crossovers while there is still contact.
+- **The search is a field at the right end of the toolbar**, beside Preferences; both always have their room there. It (or Ctrl+K) finds settings too, and shows in grey what can't be done now, with the reason.
+- **The toolbar** holds the actions of the Match Library and My positions, which saves a row. Quiz answers have Deep dive, Folders, Favourite and Delete there, with names.
+- **Quiz**: while you think, the panel shows the keys and how the round has gone; a click on a mark goes back to that card.
+- **Cube answers on the board**: a quiz's answers to a cube question are buttons on the board too ("No double", "Double, take", "Double, pass" and "Too good to double"; "Take" and "Pass"), as Preferences → Display → "Roll, Double, Undo and Done" has it. The keys 1 to 4 follow this order. **A click on the cube doubles**, in a quiz and in a game, where the usual question comes first.
+- **The end of a quiz** shows how it went in the board's place: right, neutral and missed, every label whose share of right answers moved with this quiz (better or worse), your weak and strong labels over all quizzes, and the costliest mistakes.
+- **A saved position shows its folders** at the top right corner of its row in My positions (with Tiles, in the preview), and when it is open. A click opens the folder.
+- **Analyzing one decision again** asks only for the level it needs: the checker play's or the cube's. The queue does the same for several mistakes of one kind.
+- **The learning tools' button in the toolbar has a name**, "Tools".
+- **Fixed: a click on a label in the quiz statistics** opened My positions without filtering by it.
+- **Statistics** says when imported matches are not counted and can count them with one click. A player's page names its two ratings and has two columns where there is room. Players has the same filters as Games. The dashboard shows each number once.
+- **Status bar**: who is ahead in the race, the levels of the view on show with the cube's, and a hint in every view. **Fixed**: the score was turned round when the opponent was on roll; so were Bottom and Top in Race.
+- **The window's title** names what is on show. The path above the side panel shows only where a view really comes from.
+- **Dates** are written 2026-12-22 everywhere.
+- **Right-click menus** have groups, with Delete by itself at the end. The Transcription menu shows only in Transcription. "Set up position" has one name everywhere.
+- **Look**: no more lavender buttons and tooltips; Roll and Done stand out from Double and Undo; one height for text fields and one text size; point numbers and pip counts fit small boards; progress bars without the dot; short score labels under the Deep dive graph, and a grid that grows with the side panel; Summary's names no longer touch, and its views are a list where the tabs don't fit, the mouse wheel goes through its games; its colours follow the app's theme, not the system's.
+- Sync with phone leaves the open lists open. The start page shows as many recent matches as fit.
+
 ## 0.7.0 (A0.11.20) — 2026-12-22
 
 Brought up to date with Android 0.11.20 (builds 164 and 165):

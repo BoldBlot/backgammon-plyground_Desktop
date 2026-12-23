@@ -5,6 +5,7 @@ import com.boldblot.backgammonplyground.ui.learning.TempRequest
 import com.boldblot.backgammonplyground.ui.learning.afterScene
 import com.boldblot.backgammonplyground.ui.learning.beforeScene
 import com.boldblot.backgammonplyground.ui.components.CubeSituation
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.ui.graphics.Color
 import com.boldblot.backgammonplyground.data.QuizVerdict
@@ -55,6 +56,8 @@ import com.boldblot.backgammonplyground.ui.review.rememberBoardCapture
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -256,24 +259,21 @@ fun PositionsBrowser(app: PlyGroundApp, shell: com.boldblot.backgammonplyground.
     val newMarked by produceState(0, refresh) { value = app.repository.markedCount() }
     val learned by produceState(0, refresh) { value = app.positions.learned().size }
     val average by produceState<Float?>(null, refresh, total) { value = libraryAverageError(app) }
+    var origin by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+    Box(Modifier.fillMaxSize().onGloballyPositioned { origin = it.localToWindow(androidx.compose.ui.geometry.Offset.Zero) }) {
     Column(Modifier.fillMaxSize()) {
-        Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
-            Row(Modifier.fillMaxWidth().height(40.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                com.boldblot.backgammonplyground.ui.components.ToolButton(Icons.Default.School, "Quiz…", enabled = total > 0) {
-                    shell.quizSetup = com.boldblot.backgammonplyground.ui.shell.QuizSetup()
-                }
+        // The quiz has its button beside the name of the list.
+        com.boldblot.backgammonplyground.ui.shell.ViewTools {
                 com.boldblot.backgammonplyground.ui.components.ToolButton(Icons.Default.Add, "New folder") { newCategory = true }
                 com.boldblot.backgammonplyground.ui.components.ToolButton(Icons.Default.FileOpen, "Import a file…") { pick.launch(Unit) }
                 com.boldblot.backgammonplyground.ui.components.ToolButton(Icons.Default.ContentPaste, "Import XGID…") { importingId = true }
                 com.boldblot.backgammonplyground.ui.components.ToolButton(Icons.Default.Upload, "Export…", enabled = total > 0) { exporting = true }
                 Spacer(Modifier.weight(1f))
                 com.boldblot.backgammonplyground.ui.components.ToolButton(Icons.AutoMirrored.Filled.HelpOutline, "Help", selected = help) { help = !help }
-            }
         }
-        HorizontalDivider()
         if (help) {
             Text(
-                "Save positions from New errors, a game review or Analyze Position (\"Save to My positions\"), or import a file, then quiz yourself on them. " +
+                "Save positions from New errors, a game review or Set up position (\"Save to My positions\"), or import a file, then quiz yourself on them. " +
                     "Click a position to select it (Ctrl or Shift for several), double-click to open it on the main board. " + IMPORT_FORMATS,
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(10.dp),
@@ -298,6 +298,9 @@ fun PositionsBrowser(app: PlyGroundApp, shell: com.boldblot.backgammonplyground.
                             val target = list.firstOrNull { it.id == to } ?: return@launch
                             if (moved != null) {
                                 app.positions.moveCategory(moved, list.indexOfFirst { it.id == to } - list.indexOfFirst { it.id == moved })
+                            } else if (ids.isNotEmpty() && (pane == PositionsPane.Errors || pane == PositionsPane.Marked)) {
+                                chrome.saveTo?.invoke(ids, to, target.name)
+                                return@launch
                             } else if (ids.isNotEmpty() && to != from) {
                                 if (copy) app.positions.addToFolders(ids, listOf(to)) else app.positions.moveToFolders(ids, from, listOf(to))
                                 com.boldblot.backgammonplyground.AppLog.i("My positions: ${if (copy) "copied" else "moved"} ${ids.size} from folder $from to $to")
@@ -364,7 +367,7 @@ fun PositionsBrowser(app: PlyGroundApp, shell: com.boldblot.backgammonplyground.
                 when (pane) {
                     is PositionsPane.Folder -> key(pane.id) {
                         CategoryPositionsScreen(
-                            app, shell, chrome, pane.id, refreshKey = refresh, onChanged = { refresh++ },
+                            app, shell, chrome, pane.id, newErrors = newErrors, refreshKey = refresh, onChanged = { refresh++ },
                             onOpen = { p -> shell.open("positions/item/$p") },
                             onQuiz = { ids, filter -> shell.quizSetup = com.boldblot.backgammonplyground.ui.shell.QuizSetup(ids, filter) },
                         )
@@ -380,6 +383,17 @@ fun PositionsBrowser(app: PlyGroundApp, shell: com.boldblot.backgammonplyground.
                     }
                 }
             }
+        }
+    }
+        // What is dragged goes with the pointer, and says what letting go does.
+        chrome.drag.at?.let { at ->
+            val names = categories.orEmpty().associate { it.id to it.name }
+            val text = chrome.drag.text(names, from = (pane as? PositionsPane.Folder)?.id != null, errors = pane == PositionsPane.Errors || pane == PositionsPane.Marked)
+            Surface(
+                Modifier.offset { androidx.compose.ui.unit.IntOffset((at.x - origin.x).toInt() + 14, (at.y - origin.y).toInt() + 10) },
+                color = if (chrome.drag.over != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.inverseSurface,
+                shape = MaterialTheme.shapes.small, shadowElevation = 4.dp,
+            ) { Text(text, Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium, maxLines = 1) }
         }
     }
     analyzingFolder?.let { c ->
@@ -458,7 +472,7 @@ private fun TreeRow(
         Row(
             modifier.fillMaxWidth()
                 .background(
-                    if (over) MaterialTheme.colorScheme.primaryContainer
+                    if (over) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
                     else if (selected) MaterialTheme.colorScheme.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent,
                 )
                 .rowPointer(onPress = { _, _ -> onClick() }, onMenu = { if (menu != null) { onClick(); open = true } })
@@ -586,13 +600,17 @@ fun sharePositions(name: String, text: String) {
 @Composable
 fun CategoryPositionsScreen(
     app: PlyGroundApp, shell: com.boldblot.backgammonplyground.ui.shell.ShellState, chrome: PositionsChrome, categoryId: Long?,
+    /** The errors waiting in New errors, which an empty list points to. */ newErrors: Int = 0,
     refreshKey: Int = 0, onChanged: () -> Unit = {}, onOpen: (Long) -> Unit, onQuiz: (List<Long>, Set<String>) -> Unit,
 ) {
     var all by remember { mutableStateOf<List<SavedPosition>?>(null) }
+    /** The folders of each position, for its row. */
+    var folders by remember { mutableStateOf<Map<Long, List<Pair<Long, String>>>>(emptyMap()) }
     var name by remember { mutableStateOf("") }
     val settings by app.settings.settings.collectAsState(initial = Settings())
     val scope = rememberCoroutineScope()
-    var selection by remember { mutableStateOf(RowSelection<Long>()) }
+    val kept = com.boldblot.backgammonplyground.ui.shell.rememberInTab("folder-$categoryId") { ListKept() }
+    var selection by kept.selection
     // Positions to delete, waiting for the confirmation.
     var deleteIds by remember { mutableStateOf<List<Long>?>(null) }
     // Positions waiting for the folder(s) to go to: (move, ids); move = out of this folder, otherwise a copy.
@@ -609,11 +627,29 @@ fun CategoryPositionsScreen(
             UNCATEGORIZED -> "No folder"
             else -> app.positions.categories().firstOrNull { it.id == categoryId }?.name ?: ""
         }
+        folders = foldersByPosition(app.positions.folderLinks(), app.positions.categories().map { it.id })
         all = app.positions.positions(categoryId)
         selection = selection.keepOnly(all.orEmpty().map { it.id })
     }
-    val list = remember(all, filter, settings) {
-        all?.filter { passesFilter(it, filter, settings) }?.let { l ->
+    // Whom they were played against is looked up in the library, once a name is typed; [opponents] null: not yet.
+    var opponent by kept.opponent
+    var typingOpponent by remember { mutableStateOf(false) }
+    val byOpponent = opponent.isNotBlank()
+    var opponents by remember(all) { mutableStateOf<Map<Pair<String, Boolean>, Set<String>>?>(null) }
+    LaunchedEffect(all, byOpponent) {
+        val saved = all
+        if (byOpponent && saved != null && opponents == null) opponents = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            app.repository.opponentsOf(saved.mapTo(HashSet()) { it.position.xgid to it.position.doubled })
+        }
+    }
+    val ofOpponent = remember(all, opponents, opponent) {
+        if (!byOpponent) all
+        else opponents?.let { known ->
+            all?.filter { p -> known[p.position.xgid to p.position.doubled].orEmpty().any { com.boldblot.backgammonplyground.core.Opponent.nameMatches(it, opponent) } }
+        }
+    }
+    val list = remember(ofOpponent, filter, settings) {
+        ofOpponent?.filter { passesFilter(it, filter, settings) }?.let { l ->
             // Newest is the stored order; Biggest puts the largest error made in the game first, positions without one last
             // (newest first); the balance orders go by quiz answers right minus missed, positions never answered last.
             settings.positionsSort.sort(
@@ -623,9 +659,9 @@ fun CategoryPositionsScreen(
             )
         }
     }
-    val entries = remember(list, settings, unit) { list?.map { entryOf(it, settings, unit) } }
-    val spec = remember(all, settings) {
-        all?.takeIf { it.isNotEmpty() }?.let { shown ->
+    val entries = remember(list, settings, unit, folders) { list?.map { entryOf(it, settings, unit, folders[it.id].orEmpty()) } }
+    val spec = remember(all, ofOpponent, settings) {
+        ofOpponent?.takeIf { !all.isNullOrEmpty() }?.let { shown ->
             FilterSpec(
                 settings.labelKeys, filter.filterTo(LinkedHashSet()) { it in settings.labelKeys || Labels.isId(it) || com.boldblot.backgammonplyground.core.QuizFilter.entries.any { q -> q.key == it } },
                 quiz = true, count = { f -> shown.count { passesFilter(it, f, settings) } }, total = shown.size,
@@ -656,17 +692,25 @@ fun CategoryPositionsScreen(
             com.boldblot.backgammonplyground.showMessage("Removed ${ids.size} from \u201c$name\u201d.")
         }
     }
-    val chosen = selection.selected
+    // Only what the filters show of the selection is acted on.
+    val chosen = remember(selection, list) { val here = list.orEmpty().mapTo(HashSet()) { it.id }; selection.selected.filterTo(LinkedHashSet()) { it in here } }
     Box(Modifier.fillMaxSize()) {
         PositionsList(
-            shell, settings, entries, filtered = !all.isNullOrEmpty(), empty = "No positions here yet.",
-            selection = selection, onSelect = { selection = it }, onOpen = ::open, onDelete = ::delete,
+            shell, settings, entries, filtered = !all.isNullOrEmpty() && !byOpponent, empty = if (byOpponent) "No positions here from a match in the library against \u201c${opponent.trim()}\u201d." else "No positions here yet.",
+            next = if (byOpponent) null else ({
+                if (newErrors > 0) com.boldblot.backgammonplyground.ui.controls.Button(onClick = { shell.positionsPane = com.boldblot.backgammonplyground.ui.shell.PositionsPane.Errors }) {
+                    Text(if (newErrors == 1) "1 new error to look at" else "$newErrors new errors to look at")
+                } else Text("Play or review a match: its errors come to New errors, and any position can be saved from its menu.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }),
+            kept = kept, onOpen = ::open, onDelete = ::delete,
             menu = { ids, close ->
                 val many = if (ids.size > 1) " (${ids.size})" else ""
                 DropdownMenuItem(text = { Text("Open") }, onClick = { close(); open(ids.first()) })
+                com.boldblot.backgammonplyground.ui.controls.MenuDivider()
                 DropdownMenuItem(text = { Text("Move to folder…$many") }, onClick = { close(); transfer = true to ids.toList() })
                 DropdownMenuItem(text = { Text("Copy to folder…$many") }, onClick = { close(); transfer = false to ids.toList() })
                 if (folder != null) DropdownMenuItem(text = { Text("Remove from folder$many") }, onClick = { close(); removeFromFolder(ids) })
+                com.boldblot.backgammonplyground.ui.controls.MenuDivider()
                 DropdownMenuItem(text = { Text("Delete$many") }, onClick = { close(); delete(ids) })
             },
             filter = spec,
@@ -680,16 +724,22 @@ fun CategoryPositionsScreen(
                     name + (list?.let { " (${it.size})" } ?: ""), style = MaterialTheme.typography.titleSmall,
                     modifier = Modifier.padding(horizontal = 6.dp),
                 )
-                ToolButton(Icons.Default.School, "Quiz", enabled = !list.isNullOrEmpty()) { onQuiz(listOfNotNull(categoryId), filter) }
+                com.boldblot.backgammonplyground.ui.home.OpponentField(opponent, { opponent = it }, Modifier.onFocusChanged { typingOpponent = it.hasFocus })
+                // A quiz takes a folder and its labels; it knows no opponents.
+                ToolButton(Icons.Default.School, "Quiz", enabled = !list.isNullOrEmpty() && !byOpponent) { onQuiz(listOfNotNull(categoryId), filter) }
                 ToolButton(Icons.AutoMirrored.Filled.DriveFileMove, "Move", enabled = chosen.isNotEmpty()) { transfer = true to chosen.toList() }
                 ToolButton(Icons.Default.FolderCopy, "Copy", enabled = chosen.isNotEmpty()) { transfer = false to chosen.toList() }
                 ToolButton(Icons.Default.Delete, "Delete", enabled = chosen.isNotEmpty()) { delete(chosen) }
                 if (folder != null) ToolButton(Icons.Default.FolderOff, "Remove from folder", enabled = chosen.isNotEmpty()) { removeFromFolder(chosen) }
             },
-            drag = chrome.drag,
+            drag = chrome.drag, focusList = { !typingOpponent },
         ) { id, number ->
             val p = list?.firstOrNull { it.id == id } ?: return@PositionsList
-            PositionPreview(settings, number, p.position, p.analysis, p.played, p.answer) { show ->
+            PositionPreview(
+                settings, number, p.position, p.analysis, p.played, p.answer,
+                // In the list its row has them.
+                top = if (!shell.lists.tiles) null else ({ FolderNames(app, p.id, list, onOpen = { shell.openPositions(PositionsPane.Folder(it)) }) }),
+            ) { show ->
                 LabelTags(settings.visible(p.labels))
                 if (p.entity.note.isNotBlank()) Text(p.entity.note, style = MaterialTheme.typography.bodyMedium)
                 Text(
@@ -749,16 +799,16 @@ internal fun nextReview(app: PlyGroundApp, id: Long, settings: Settings): String
         value = app.positions.srsStates()[id]?.let { st ->
             val day = Fsrs.dueDay(st, settings.srsRetention, zone)
             if (!day.isAfter(java.time.LocalDate.now(zone))) "Next review: due now"
-            else "Next review: " + day.format(java.time.format.DateTimeFormatter.ofLocalizedDate(java.time.format.FormatStyle.MEDIUM))
+            else "Next review: " + com.boldblot.backgammonplyground.ui.components.dateText(day)
         }
     }
     return text
 }
 
-internal fun dateText(at: Long): String = if (at <= 0) "" else java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(java.util.Date(at))
+internal fun dateText(at: Long): String = if (at <= 0) "" else com.boldblot.backgammonplyground.ui.components.dateText(at)
 
 /** A saved position as a row of the table or a tile. */
-internal fun entryOf(p: SavedPosition, settings: Settings, unit: ErrorUnit): PosEntry {
+internal fun entryOf(p: SavedPosition, settings: Settings, unit: ErrorUnit, folders: List<Pair<Long, String>> = emptyList()): PosEntry {
     val sp = p.position
     val s = sp.setup
     val error = p.played?.let { answerError(sp, p.analysis, it) }?.takeIf { it >= 0.0005f * factorOf(sp) }
@@ -772,6 +822,10 @@ internal fun entryOf(p: SavedPosition, settings: Settings, unit: ErrorUnit): Pos
         p.id, sp.board, listOfNotNull(sp.dice?.let { DiceView(Player.HUMAN, it.highFirst) }), s.cube, sp.doubled, title,
         error?.let { err(-it / factorOf(sp), unit) }, XgRules.severity(error ?: 0f),
         scoreText(s.matchLength, s.score.toList().toIntArray(), s.crawford, s.cube.value), settings.visible(p.labels).toList(), p.entity.savedAt,
+        about = p.entity.source, note = p.entity.note,
+        quiz = p.entity.lastRight?.let { "Last quiz: " + lastQuizText(p) + lastAnswerErrorText(p, unit) }, verdict = lastVerdict(p),
+        counts = QuizCounts(p.entity.quizRight, p.entity.quizNeutral, p.entity.quizWrong).takeIf { it.right + it.neutral + it.missed > 0 },
+        folders = folders,
     )
 }
 
@@ -851,7 +905,7 @@ internal fun PositionRow(
             "", s.score.toList().takeIf { match }, (if (match && s.crawford) "Crawford · " else "") + cube, colors,
             style = small, color = grey, maxLines = 1, matchLength = s.matchLength,
         )
-        if (p.entity.savedAt > 0) Text(java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(java.util.Date(p.entity.savedAt)), style = small, color = grey, maxLines = 1)
+        if (p.entity.savedAt > 0) Text(com.boldblot.backgammonplyground.ui.components.dateText(p.entity.savedAt), style = small, color = grey, maxLines = 1)
         if (p.entity.note.isNotBlank()) {
             Text(p.entity.note, style = small, maxLines = 2, overflow = TextOverflow.Ellipsis, color = grey)
         }
@@ -955,6 +1009,12 @@ fun PositionDetailScreen(
     // Learning tools: the practice takes the side panel (stepping to another position closes it); the Temperature map has a window.
     val temp = com.boldblot.backgammonplyground.ui.learning.rememberTempMap(app)
     LaunchedEffect(id) { temp.close() }
+    val workTab = com.boldblot.backgammonplyground.ui.shell.LocalTab.current
+    LaunchedEffect(id, p?.id) {
+        if (workTab?.kind != com.boldblot.backgammonplyground.ui.shell.TabKind.POSITION) return@LaunchedEffect
+        p?.takeIf { it.id == id }?.let { workTab.title = com.boldblot.backgammonplyground.ui.shell.positionTitle(it.position) }
+        workTab.place = "positions/item/$id"
+    }
     val source = if (setId != null) "set card $id" else "my positions, position $id"
     com.boldblot.backgammonplyground.ui.learning.RegisterLearning(
         temp, settings.tempDepth,
@@ -1002,7 +1062,7 @@ fun PositionDetailScreen(
             }
         }.orEmpty()
             val board: @Composable (Modifier) -> Unit = { m ->
-                val study = temp.board()
+                val study = temp.board().takeIf { temp.shown }
                 BoardWithNames(positionNames(LocalPlayerName.current), sp.setup.matchLength, sp.setup.score, colors, TurnMark(Player.HUMAN, sp.doubled).takeIf { !after }) {
                     com.boldblot.backgammonplyground.ui.shell.BoardMenu { onRightClick -> if (study != null) BoardView(
                         // The Temperature map's position, or a roll's play, in place of the saved one.
@@ -1197,13 +1257,15 @@ fun PositionDetailScreen(
                 }
                 cur.answer?.let { Text("★ My answer: ${answerText(sp, it)}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp)) }
             }
-            BoardAndPanel(panelRight = settings.railRight, board = { m -> board(m) }, under = { underBoard() }) {
-                if (temp.isOpen) {
+            BoardAndPanel(
+                panelRight = settings.railRight, board = { m -> board(m) }, under = { underBoard() },
+                views = com.boldblot.backgammonplyground.ui.shell.practiceTab(temp, shell), onView = { temp.front = false },
+            ) {
+                if (temp.shown) {
                     com.boldblot.backgammonplyground.ui.learning.TempMapPanel(temp, settings, Modifier.fillMaxSize())
                     return@BoardAndPanel
                 }
-                com.boldblot.backgammonplyground.ui.components.PanelTitle("Position")
-                Spacer(Modifier.height(4.dp))
+                if (!inSet) FolderNames(app, cur.id, refresh, onOpen = { shell.openPositions(PositionsPane.Folder(it)) }, Modifier.padding(bottom = 2.dp))
                 playedBest()
                 com.boldblot.backgammonplyground.ui.components.PanelTabs(listOf("Analysis", "Details"), tab) { tab = it }
                 Column(Modifier.weight(1f).desktopVerticalScroll().padding(end = 10.dp)) { if (tab == 0) analysisTab() else details() }
@@ -1240,7 +1302,7 @@ fun PositionDetailScreen(
         if (filing) {
             CategoriesDialog(app, initial = null, positionId = cur.id, onDismiss = { filing = false }) { ids, _ ->
                 filing = false
-                scope.launch { app.positions.setCategories(cur.id, ids) }
+                scope.launch { app.positions.setCategories(cur.id, ids); refresh++ }
             }
         }
         if (labelling) {
@@ -1252,7 +1314,7 @@ fun PositionDetailScreen(
             }
         }
         if (reanalyzing) {
-            ReanalyzeDialog(settings, gameNumber = null, onDismiss = { reanalyzing = false }, match = (p?.position?.ctx()?.matchLength ?: 0) > 0, onStart = { reanalyzing = false; analyze(it) })
+            ReanalyzeDialog(settings, gameNumber = null, onDismiss = { reanalyzing = false }, match = (p?.position?.ctx()?.matchLength ?: 0) > 0, only = p?.position?.let(::kindOf), onStart = { reanalyzing = false; analyze(it) })
         }
         if (savingToMine) SaveToPositionsDialog(app, sp, "Set: ${cur.entity.source}", played = cur.played, analysis = cur.analysis) { savingToMine = false }
         if (removing) {
@@ -1541,17 +1603,14 @@ fun QuizScreen(vm: QuizViewModel, onBack: () -> Unit, onOpen: (Long) -> Unit = {
     }
 }
 
-/** The end of the quiz: the summary in the side panel, the last position still on the board. */
+/** The end of the quiz: how it went in the board's place, the round's positions and what to do next in the side panel. */
 @Composable
 private fun QuizFinished(st: QuizState, vm: QuizViewModel, onBack: () -> Unit, onOpen: (Long) -> Unit) {
-    val last = st.history.lastOrNull()?.position?.position
+    val shell = com.boldblot.backgammonplyground.ui.shell.LocalShell.current
     BoardAndPanel(
         panelRight = st.settings.railRight,
-        board = { m ->
-            BoardView(
-                board = last?.board ?: Board.INITIAL, modifier = m, colors = boardColorsFor(st.settings), mirrored = st.settings.mirrorBoard,
-                cube = last?.setup?.cube ?: com.boldblot.backgammonplyground.core.CubeState(),
-            )
+        board = {
+            QuizResults(st, vm.app, onOpen, shell::openLabel)
         },
     ) { QuizSummary(st, vm, onBack, onOpen) }
 }
@@ -1573,22 +1632,6 @@ private fun QuizSummary(st: QuizState, vm: QuizViewModel, onBack: () -> Unit, on
             "${st.total} position${if (st.total == 1) "" else "s"}, ${st.answered} answer${if (st.answered == 1) "" else "s"}" +
                 if (st.stoppedEarly) " (finished early)." else ".",
         )
-        Text(
-            "Right: ${st.right} of ${st.answered}" +
-                (if (st.neutral > 0) " · neutral: ${st.neutral} · missed: ${st.answered - st.right - st.neutral}" else "") +
-                (if (st.repeats > 0) " · ${st.repeats} repeat${if (st.repeats == 1) "" else "s"}" else ""),
-        )
-        if (st.timedOut > 0) Text("Timed out: ${st.timedOut}")
-        // Cards that ran out have no play to value.
-        val valued = st.answered - st.timedOut
-        if (valued > 0) {
-            // Beside it, what the original decisions (played in the game) lost on the same cards, where known.
-            val original = st.history.filter { !it.result.practice }.mapNotNull { c -> c.position.played?.let { answerError(c.position.position, c.result.analysis, it) }?.div(factorOf(c.position.position)) }
-            Text(
-                "Average error: ${errWithUnit(st.totalError.toDouble() / valued, LocalErrorUnit.current)}" +
-                    if (original.isNotEmpty()) " · original decisions: ${errWithUnit(original.average(), LocalErrorUnit.current)}" + (if (original.size < st.answered) " (${original.size} known)" else "") else "",
-            )
-        }
         val manual = st.deleted - st.learned
         // The Learned chip always moves a position to Learned; the balance threshold may delete it instead (Settings).
         val byHand = st.history.count { it.result.learnedByHand }
@@ -1664,34 +1707,9 @@ private fun QuizContent(st: QuizState, vm: QuizViewModel) {
     }
     val interactive = r == null && !st.busy && p.dice != null
     val diceOrder = if (past != null) p.dice?.highFirst ?: emptyList() else st.diceOrder
-    val board: @Composable (Modifier) -> Unit = { m ->
-        val decider = when {
-            afterMove != null -> p.board.applyMoveOrNull(Player.HUMAN, afterMove) ?: p.board
-            r != null -> p.board
-            else -> st.board
-        }
-        // From the top: the sides change places, and the decider's points count from the other end.
-        val shown = if (top) com.boldblot.backgammonplyground.core.Board.fromSides(IntArray(25) { decider.count(Player.CPU, it) }, IntArray(25) { decider.count(Player.HUMAN, it) }) else decider
-        val cube = p.setup.cube.let { c -> if (top && c.owner != -1) c.copy(owner = Player.other(c.owner)) else c }
-        BoardWithNames(positionNames(LocalPlayerName.current).let { if (top) it.second to it.first else it }, p.setup.matchLength, if (top) p.setup.score.reversed() else p.setup.score, colors, TurnMark(side, p.doubled).takeIf { afterMove == null }) {
-            BoardView(
-                board = shown, modifier = m.then(capture.modifier), colors = colors, mirrored = st.settings.mirrorBoard != (past?.flipped ?: st.flipped),
-                dice = listOfNotNull(p.dice?.takeIf { afterMove == null }?.let { DiceView(side, diceOrder, if (r != null) diceOrder.map { 0f } else st.diceDim, error = st.diceError) }),
-                cube = cube, cubeOffered = p.doubled,
-                crawford = p.setup.crawford, crawfordSign = st.settings.crawfordSign,
-                dmp = com.boldblot.backgammonplyground.core.Scoring.isDmp(p.setup.matchLength, p.setup.score, p.setup.crawford),
-                movable = if (interactive) st.movable.mapTo(LinkedHashSet()) { turn(it) } else emptySet(),
-                pips = listOf(shown.pipCount(Player.HUMAN), shown.pipCount(Player.CPU)),
-                arrows = arrows, arrowsAfter = afterMove != null, dragPlayer = side,
-                onTap = if (interactive) { t -> vm.tap(turn(t)) } else null, onDrag = if (interactive) { f, t -> vm.drag(turn(f), turn(t)) } else null,
-                onRightClick = if (interactive) vm::undo else null,
-                // Once answered, a tap on the dice (or where they would be) goes to the next card.
-                onDiceTap = if (interactive || (r != null && !st.busy)) vm::tapDice else null,
-            )
-        }
-    }
     // The answers to a cube question, in the order shown, each with its keys.
     val cubeChoices: List<CubeChoice> = if (r != null || st.busy || p.dice != null) emptyList() else {
+        fun doubles(label: String) = !p.doubled && label.startsWith("Double")
         val list: List<Triple<String, String?, () -> Unit>> = when {
             p.doubled && st.firstCube != null -> listOf(
                 Triple("Yes, a double", null) { vm.answerDoubleClaim(true) }, Triple("No, not a double", null) { vm.answerDoubleClaim(false) },
@@ -1701,7 +1719,7 @@ private fun QuizContent(st: QuizState, vm: QuizViewModel) {
             }
             // Preferences → Quiz: the full decision, or the cube action alone (with Too good).
             else -> when (st.settings.quizMyCube) {
-                com.boldblot.backgammonplyground.data.QuizMyCube.FULL -> CubeAnswer.entries.map { c -> Triple(c.label, null) { vm.answerCube(c) } }
+                com.boldblot.backgammonplyground.data.QuizMyCube.FULL -> listOf(CubeAnswer.NO_DOUBLE, CubeAnswer.DOUBLE_TAKE, CubeAnswer.DOUBLE_PASS, CubeAnswer.TOO_GOOD).map { c -> Triple(c.label, null) { vm.answerCube(c) } }
                 com.boldblot.backgammonplyground.data.QuizMyCube.THREE -> listOf(
                     Triple("No double", null) { vm.answerCube(CubeAnswer.NO_DOUBLE) },
                     Triple("Double", "D") { vm.answerCube(CubeAnswer.DOUBLE_TAKE, partial = true) },
@@ -1713,7 +1731,47 @@ private fun QuizContent(st: QuizState, vm: QuizViewModel) {
                 )
             }
         }
-        list.mapIndexed { i, (label, letter, choose) -> CubeChoice(label, i + 1, letter, choose) }
+        list.mapIndexed { i, (label, letter, choose) -> CubeChoice(label, i + 1, letter, doubles(label), choose) }
+    }
+    val doubles = cubeChoices.filter { it.double }
+    // A click on the cube is a double. Where the opponent's answer is asked with it, the board then has only those two answers.
+    var cubeClicked by remember(sp.id, st.history.size) { mutableStateOf(false) }
+    val onlyDoubles = cubeClicked && doubles.size > 1
+    val onBoard = when {
+        st.settings.moveButtons != com.boldblot.backgammonplyground.data.ButtonPlace.PANEL -> cubeChoices
+        onlyDoubles -> doubles
+        else -> emptyList()
+    }
+    val board: @Composable (Modifier) -> Unit = { m ->
+        val decider = when {
+            afterMove != null -> p.board.applyMoveOrNull(Player.HUMAN, afterMove) ?: p.board
+            r != null -> p.board
+            else -> st.board
+        }
+        // From the top: the sides change places, and the decider's points count from the other end.
+        val shown = if (top) com.boldblot.backgammonplyground.core.Board.fromSides(IntArray(25) { decider.count(Player.CPU, it) }, IntArray(25) { decider.count(Player.HUMAN, it) }) else decider
+        val cube = p.setup.cube.let { c -> if (top && c.owner != -1) c.copy(owner = Player.other(c.owner)) else c }
+        BoardWithNames(positionNames(LocalPlayerName.current).let { if (top) it.second to it.first else it }, p.setup.matchLength, if (top) p.setup.score.reversed() else p.setup.score, colors, TurnMark(side, p.doubled).takeIf { afterMove == null }) {
+            val mirrored = st.settings.mirrorBoard != (past?.flipped ?: st.flipped)
+            Box(m) {
+            BoardView(
+                board = shown, modifier = Modifier.fillMaxSize().then(capture.modifier), colors = colors, mirrored = mirrored,
+                dice = listOfNotNull(p.dice?.takeIf { afterMove == null }?.let { DiceView(side, diceOrder, if (r != null) diceOrder.map { 0f } else st.diceDim, error = st.diceError) }),
+                cube = cube, cubeOffered = p.doubled,
+                crawford = p.setup.crawford, crawfordSign = st.settings.crawfordSign,
+                dmp = com.boldblot.backgammonplyground.core.Scoring.isDmp(p.setup.matchLength, p.setup.score, p.setup.crawford),
+                movable = if (interactive) st.movable.mapTo(LinkedHashSet()) { turn(it) } else emptySet(),
+                pips = listOf(shown.pipCount(Player.HUMAN), shown.pipCount(Player.CPU)),
+                arrows = arrows, arrowsAfter = afterMove != null, dragPlayer = side,
+                onTap = if (interactive) { t -> vm.tap(turn(t)) } else null, onDrag = if (interactive) { f, t -> vm.drag(turn(f), turn(t)) } else null,
+                onRightClick = if (interactive) vm::undo else null,
+                // Once answered, a tap on the dice (or where they would be) goes to the next card.
+                onDiceTap = if (interactive || (r != null && !st.busy)) vm::tapDice else null,
+                onCubeTap = if (doubles.isEmpty()) null else ({ doubles.singleOrNull()?.choose?.invoke() ?: run { cubeClicked = !cubeClicked } }),
+            )
+            if (onBoard.isNotEmpty()) AnswersOnBoard(onBoard, mirrored, onlyDoubles)
+            }
+        }
     }
     QuizKeys(st, vm, past != null, cubeChoices)
     if (r != null) {
@@ -1751,7 +1809,7 @@ private fun QuizContent(st: QuizState, vm: QuizViewModel) {
             }
         }
         // The position's labels, after the answer (some, like Blunder, would give it away).
-        if (r != null && st.settings.quizLabels) LabelTags(st.settings.visible(sp.labels), Modifier.padding(vertical = 4.dp))
+        if (r != null && st.settings.quizLabels) LabelTags(st.settings.visible(sp.labels).filterNot { r.trend != null && Labels.isTrend(it) }, Modifier.padding(vertical = 4.dp))
         if (sp.entity.note.isNotBlank() && r != null) Text(sp.entity.note, style = MaterialTheme.typography.bodySmall)
         when {
             st.busy -> Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 8.dp)) {
@@ -1760,19 +1818,23 @@ private fun QuizContent(st: QuizState, vm: QuizViewModel) {
                 if (st.slow) TextButton(onClick = vm::stopWaiting) { Text("Stop") }
             }
             r != null -> QuizResultCard(st, sp, r, vm, capture, readOnly = past != null, colors = deciderColors, allMoves = checker)
-            // Undo and Done as chips in both orientations, as in a game, centred in the panel.
-            p.dice != null -> Box(Modifier.fillMaxWidth().padding(vertical = if (wide) 2.dp else 6.dp), contentAlignment = Alignment.Center) {
-                com.boldblot.backgammonplyground.ui.components.MoveChips(
-                    canUndo = st.steps.isNotEmpty(), canDone = st.moveComplete, onUndo = vm::undo, onDone = vm::done,
-                )
+            // Undo and Done as chips in both orientations, as in a game, at the panel's left edge.
+            p.dice != null -> {
+                Box(Modifier.fillMaxWidth().padding(vertical = if (wide) 2.dp else 6.dp), contentAlignment = Alignment.CenterStart) {
+                    com.boldblot.backgammonplyground.ui.components.MoveChips(
+                        canUndo = st.steps.isNotEmpty(), canDone = st.moveComplete, onUndo = vm::undo, onDone = vm::done,
+                    )
+                }
+                WhileThinking(st, vm, quizKeyHelp(checker = true, answered = false, choices = 0, graded = false))
             }
             else -> {
                 if (p.doubled && st.firstCube != null) Text("You: ${cubeLabel(st.firstCube)}. Was the opponent's double right?", style = MaterialTheme.typography.bodyMedium)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 6.dp)) {
+                if (st.settings.moveButtons != com.boldblot.backgammonplyground.data.ButtonPlace.BOARD) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 6.dp)) {
                     cubeChoices.forEach { c ->
                         com.boldblot.backgammonplyground.ui.components.Tooltip(c.hint) { FilledTonalButton(onClick = c.choose) { Text(c.label) } }
                     }
                 }
+                WhileThinking(st, vm, quizKeyHelp(checker = false, answered = false, choices = cubeChoices.size, graded = false))
             }
         }
         st.message?.let {
@@ -1794,11 +1856,6 @@ private fun QuizContent(st: QuizState, vm: QuizViewModel) {
     }
 }
 
-/** One answer of a cube question: its button, its number as a key and, where it has one, its letter. */
-private class CubeChoice(val label: String, val number: Int, val letter: String?, val choose: () -> Unit) {
-    val hint: String get() = "Key $number" + (letter?.let { " or $it" } ?: "")
-}
-
 /** The grades a player can give an answer, in the order of their buttons and keys. */
 private val GRADES = listOf("I guessed" to Fsrs.Rating.AGAIN, "Felt hard" to Fsrs.Rating.HARD, "Easy" to Fsrs.Rating.EASY)
 
@@ -1813,12 +1870,10 @@ private fun numberOf(k: Key): Int? = when (k) {
 /** The quiz's keys: Done and Next, taking a checker back, the cube answers and the grades. */
 @Composable
 private fun QuizKeys(st: QuizState, vm: QuizViewModel, browsing: Boolean, choices: List<CubeChoice>) {
-    val help = buildList {
-        add("Enter, Space" to "Done, then the next card")
-        add("Backspace" to "Take back a checker")
-        if (choices.isNotEmpty()) add("1 to ${choices.size}, D, T, P" to "Answer the cube question")
-        if (st.result?.srs != null) add("1, 2, 3" to GRADES.joinToString(", ") { it.first })
-    }
+    val help = quizKeyHelp(
+        checker = (st.viewing?.let { st.history.getOrNull(it)?.position } ?: st.current)?.position?.dice != null,
+        answered = browsing || st.result != null, choices = choices.size, graded = st.result?.srs != null,
+    )
     com.boldblot.backgammonplyground.KeyHandler(help = help) { e ->
         val number = numberOf(e.key)
         val letter = when (e.key) { Key.D -> "D"; Key.T -> "T"; Key.P -> "P"; else -> null }
@@ -1844,6 +1899,45 @@ private fun QuizKeys(st: QuizState, vm: QuizViewModel, browsing: Boolean, choice
     }
 }
 
+/** The keys that work on the card, for the help and for the panel while thinking, so the two never differ. */
+internal fun quizKeyHelp(checker: Boolean, answered: Boolean, choices: Int, graded: Boolean): List<Pair<String, String>> = buildList {
+    if (checker || answered) add("Enter, Space" to "Done, then the next card")
+    if (checker && !answered) add("Backspace" to "Take back a checker")
+    if (choices > 0) add("1 to $choices, D, T, P" to "Answer the cube question")
+    if (graded) add("1, 2, 3" to GRADES.joinToString(", ") { it.first })
+}
+
+/** What fills the panel while a card waits for its answer: the keys, and how the round has gone. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun WhileThinking(st: QuizState, vm: QuizViewModel, keys: List<Pair<String, String>>) {
+    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+    Column(Modifier.fillMaxWidth().padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text("Keys", style = MaterialTheme.typography.labelLarge, color = quiet)
+        keys.forEach { (key, does) -> Text("$key: $does", style = MaterialTheme.typography.labelMedium, color = quiet) }
+        if (st.history.isEmpty()) return@Column
+        Text("This round", style = MaterialTheme.typography.labelLarge, color = quiet, modifier = Modifier.padding(top = 10.dp))
+        FlowRow {
+            st.history.forEachIndexed { i, card ->
+                val r = card.result
+                val play = r.youText ?: r.cubeAnswer?.label ?: decisionText(card.position.position, r.move, r.cube)
+                com.boldblot.backgammonplyground.ui.components.Tooltip(play) {
+                    Box(Modifier.size(24.dp).clickable { vm.view(i) }, contentAlignment = Alignment.Center) {
+                        Text(verdictMark(r.verdict), color = verdictColor(r.verdict), fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** A right, neutral or missed answer as one character. */
+internal fun verdictMark(v: QuizVerdict): String = when (v) {
+    QuizVerdict.RIGHT -> "✓"
+    QuizVerdict.NEUTRAL -> "–"
+    QuizVerdict.WRONG -> "✗"
+}
+
 /** Where the quiz is, with a thin bar, the score and the button that ends it early. */
 @Composable
 private fun QuizProgress(st: QuizState, vm: QuizViewModel) {
@@ -1866,7 +1960,7 @@ private fun QuizProgress(st: QuizState, vm: QuizViewModel) {
             // Ends the quiz early with its summary.
             if (st.answered > 0) FilterChip(selected = false, onClick = vm::finish, label = { Text("Finish") })
         }
-        androidx.compose.material3.LinearProgressIndicator(
+        com.boldblot.backgammonplyground.ui.controls.LinearProgressIndicator(
             progress = { if (cards > 0) answered.toFloat() / cards else 0f }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp).height(3.dp),
         )
     }
@@ -1879,7 +1973,7 @@ private fun TimeLeft(left: Long, limit: Long) {
     val colour = if (seconds <= 5) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("%d:%02d".format(seconds / 60, seconds % 60), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = colour)
-        androidx.compose.material3.LinearProgressIndicator(
+        com.boldblot.backgammonplyground.ui.controls.LinearProgressIndicator(
             progress = { left.toFloat() / limit }, modifier = Modifier.weight(1f).padding(start = 10.dp), color = colour,
         )
     }
@@ -1909,13 +2003,23 @@ private fun QuizResultCard(
             vm.moveToFolders(sp.id, ids)
         }
     }
+    // The answer's actions are in the main toolbar with their names, as in Review.
+    RegisterCommand(Cmd.DEEP_DIVE) {
+        com.boldblot.backgammonplyground.ui.deepdive.DeepDiveRequest.preset(p, r.analysis, sp.played, sp.lastAnswer)?.let { vm.app.pendingDeepDive.value = it }
+    }
+    val kept = !r.deleted && r.removed == null
+    RegisterCommand(Cmd.SAVE_POSITION, enabled = st.detached || kept, label = if (st.detached) null else "Folders…") { filing = true }
+    RegisterCommand(
+        Cmd.FAVOURITE, enabled = !st.detached && !readOnly && r.removed == null && (!r.deleted || r.learnedByHand), checked = r.favourite,
+    ) { vm.toggleFavourite() }
+    RegisterCommand(Cmd.DELETE_POSITION, enabled = !st.detached && !readOnly && kept) { vm.deleteCurrent() }
     val answerIndex = candidateIndexFor(p.board, r.analysis.checker?.candidates.orEmpty(), r.move)
     ShareCommands(p, r.analysis, answerIndex, r.cube, capture, friend = st.friend)
     /** The row of [move] in the list. */
     fun listed(move: Move): Int? = candidateIndexFor(p.board, allMoves?.candidates.orEmpty(), move)
     Card(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            // The verdict, then the actions and Next. The verdict takes what is left after them, so it never squeezes Next.
+            // The verdict, then Next. The verdict takes what is left after them, so it never squeezes Next.
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) {
                     QuizChip(
@@ -1923,15 +2027,9 @@ private fun QuizResultCard(
                         verdictChipColor(r.verdict), bold = true,
                     )
                 }
-                val icon = Modifier.size(40.dp)
-                // Share is in the File menu on the desktop (ShareCommands).
-                IconButton(onClick = {
-                    com.boldblot.backgammonplyground.ui.deepdive.DeepDiveRequest.preset(p, r.analysis, sp.played, sp.lastAnswer)?.let { vm.app.pendingDeepDive.value = it }
-                }, icon) { com.boldblot.backgammonplyground.ui.components.DeepDiveIcon("Deep dive") }
-                if (st.detached || (!r.deleted && r.removed == null)) IconButton(onClick = { filing = true }, icon) { Icon(Icons.Default.Folder, if (st.detached) "Save to My positions" else "Move to folder") }
                 if (!readOnly) Button(onClick = vm::next, Modifier.padding(start = 4.dp), contentPadding = PaddingValues(horizontal = 18.dp)) { Text("Next", maxLines = 1, softWrap = false) }
             }
-            // The trend against the last answer to this position (or the original play), then Learned and Favourite.
+            // The trend against the last answer to this position (or the original play), then Learned.
             // One line always (the narrow side column in landscape too): it scrolls sideways rather than wrap.
             Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -1944,16 +2042,6 @@ private fun QuizResultCard(
                         leadingIcon = { Icon(Icons.Default.TaskAlt, null, Modifier.size(18.dp)) },
                         label = { Text("Learned", maxLines = 1, softWrap = false) },
                     )
-                    // Favourite as a bare star, the trash bin beside it: the row stays on one line.
-                    IconButton(onClick = vm::toggleFavourite, Modifier.size(36.dp)) {
-                        Icon(
-                            if (r.favourite) Icons.Default.Star else Icons.Default.StarBorder, if (r.favourite) "Favourite (on)" else "Favourite",
-                            tint = if (r.favourite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-                if (!st.detached && !readOnly && !r.deleted && r.removed == null) IconButton(onClick = vm::deleteCurrent, Modifier.size(36.dp)) {
-                    Icon(Icons.Default.Delete, "Delete from My positions", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             val you = r.youText ?: r.cubeAnswer?.label ?: decisionText(p, r.move, r.cube)
@@ -1998,7 +2086,7 @@ private fun QuizResultCard(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             "Mastered: you will remember it for months.", style = MaterialTheme.typography.labelMedium,
-                            color = ArrowColors.best, modifier = Modifier.weight(1f),
+                            color = ArrowColors.right, modifier = Modifier.weight(1f),
                         )
                         TextButton(onClick = { vm.toggleLearned() }) { Text("Move to Learned") }
                     }
@@ -2051,7 +2139,7 @@ private fun QuizResultCard(
                 }
             }
             if (r.learnedByHand) {
-                Text("Moved to Learned.", style = MaterialTheme.typography.bodyMedium, color = ArrowColors.best)
+                Text("Moved to Learned.", style = MaterialTheme.typography.bodyMedium, color = ArrowColors.right)
             } else if (r.deleted) {
                 Text(
                     if (st.settings.srsEnabled) {
@@ -2059,7 +2147,7 @@ private fun QuizResultCard(
                         else "Mastered: you will remember it for months, so it was deleted from My positions (Preferences → FSRS Quiz)."
                     } else if (st.settings.quizLearned) "Learned: its balance reached the threshold, so it moved to Learned (My positions → Learned; Preferences → Quiz)."
                     else "Learned: its balance reached the threshold, so it was deleted from My positions (Preferences → Quiz).",
-                    style = MaterialTheme.typography.bodyMedium, color = ArrowColors.best,
+                    style = MaterialTheme.typography.bodyMedium, color = ArrowColors.right,
                 )
             }
             if (r.removed != null) Text("Deleted from My positions.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -2135,7 +2223,7 @@ private fun QuizResultCard(
                     Text("Analyze again")
                 }
             }
-            if (asking) ReanalyzeDialog(st.settings, gameNumber = null, onDismiss = { asking = false }, match = p.ctx().matchLength > 0, onStart = { asking = false; vm.reanalyze(it) })
+            if (asking) ReanalyzeDialog(st.settings, gameNumber = null, onDismiss = { asking = false }, match = p.ctx().matchLength > 0, only = kindOf(p), onStart = { asking = false; vm.reanalyze(it) })
             r.analysis.cube?.let { CubeTable(it, if (p.doubled) DecisionKind.TAKE else null, factorOf(p), p.beavers, colors = colors, rollerHuman = !p.doubled, situation = CubeSituation(p.board, p.ctx())) }
             allMoves?.let { c ->
                 // Plays picked together for Evaluate; Esc drops them.
@@ -2189,7 +2277,7 @@ internal fun lastQuizText(p: SavedPosition): String = when (lastVerdict(p)) {
 /** Green for a right answer, yellow for a neutral one, red for a missed one. */
 @Composable
 internal fun verdictColor(v: QuizVerdict): Color = when (v) {
-    QuizVerdict.RIGHT -> ArrowColors.best
+    QuizVerdict.RIGHT -> ArrowColors.right
     QuizVerdict.NEUTRAL -> NEUTRAL_YELLOW
     QuizVerdict.WRONG -> MaterialTheme.colorScheme.error
 }
@@ -2197,7 +2285,7 @@ internal fun verdictColor(v: QuizVerdict): Color = when (v) {
 private val NEUTRAL_YELLOW = Color(0xFFE6B800)
 
 /** The verdict chip's colour: as the trend chips, green, yellow or red. */
-private fun verdictChipColor(v: QuizVerdict): Color = when (v) {
+internal fun verdictChipColor(v: QuizVerdict): Color = when (v) {
     QuizVerdict.RIGHT -> Color(0xFF2ECC71)
     QuizVerdict.NEUTRAL -> Color(0xFFF1C40F)
     QuizVerdict.WRONG -> Color(0xFFFF6B6B)

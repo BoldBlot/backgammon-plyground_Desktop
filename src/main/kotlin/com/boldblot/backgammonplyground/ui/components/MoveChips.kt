@@ -21,16 +21,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
 /**
- * Undo and Done as small chips (beside the board in landscape, under it in portrait), in negative colours
- * (bright with dark text in dark mode, dark with light text in light mode) so they stand apart from the
- * other chips. Both always show, greyed out until a checker has moved (Undo) or the move is complete (Done).
+ * Undo and Done as small chips (beside the board in landscape, under it in portrait): Done, the main one,
+ * in negative colours (bright with dark text in dark mode, dark with light text in light mode), Undo plain.
+ * Both always show, greyed out until a checker has moved (Undo) or the move is complete (Done).
  */
 @Composable
 fun MoveChips(canUndo: Boolean, canDone: Boolean, onUndo: () -> Unit, onDone: () -> Unit, modifier: Modifier = Modifier) {
     val colors = negativeChipColors()
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(ChipGapH)) {
         AssistChip(
-            onClick = onUndo, enabled = canUndo, label = { Text("Undo", maxLines = 1) }, colors = colors, border = null,
+            onClick = onUndo, enabled = canUndo, label = { Text("Undo", maxLines = 1) },
             leadingIcon = { Icon(Icons.AutoMirrored.Filled.Undo, null, Modifier.size(AssistChipDefaults.IconSize)) },
         )
         AssistChip(
@@ -53,7 +53,7 @@ fun RollChips(canRoll: Boolean, canDouble: Boolean, onRoll: () -> Unit, onDouble
             leadingIcon = { Icon(Icons.Default.Casino, null, Modifier.size(AssistChipDefaults.IconSize)) },
         )
         AssistChip(
-            onClick = onDouble, enabled = canDouble, label = { Text("Double", maxLines = 1) }, colors = colors, border = null,
+            onClick = onDouble, enabled = canDouble, label = { Text("Double", maxLines = 1) },
             leadingIcon = { Icon(Icons.Default.KeyboardDoubleArrowUp, null, Modifier.size(AssistChipDefaults.IconSize)) },
         )
     }

@@ -93,6 +93,9 @@ class TempMapState(private val app: PlyGroundApp, private val scope: CoroutineSc
     private val done = mutableMapOf<Pair<TempScene, Int>, Map<Dice, RollPlay>>()
 
     val isOpen: Boolean get() = request != null
+    /** The practice stands in a sub-tab: it is the one on show; else it waits with its marks. */
+    var front by mutableStateOf(true)
+    val shown: Boolean get() = isOpen && front
     val practice: Boolean get() = request?.mode == TempMode.PRACTICE
     val hits: Boolean get() = request?.mode == TempMode.HITS
     val scene: TempScene? get() = request?.let { if (after) it.after else it.before }
@@ -105,6 +108,7 @@ class TempMapState(private val app: PlyGroundApp, private val scope: CoroutineSc
         val startAfter = if (r.startAfter) r.after != null else r.before == null
         if (r.before == null && r.after == null) return
         request = r
+        front = true
         after = startAfter
         depth = plies
         tab = TempTab.MAP

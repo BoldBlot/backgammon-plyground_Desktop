@@ -41,6 +41,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -82,6 +84,15 @@ internal data class GameMenuEntry(
     val title: String,
     val subtitle: String,
 )
+
+/**
+ * The wheel turned by [delta] notches on top of [turned], a part left from before: the games to go on (-1, 0 or 1, wheel
+ * down being on) and the part left over.
+ */
+internal fun wheelStep(turned: Float, delta: Float): Pair<Int, Float> {
+    val sum = if (turned * delta < 0) delta else turned + delta
+    return if (kotlin.math.abs(sum) < 0.99f) 0 to sum else (if (sum > 0) 1 else -1) to 0f
+}
 
 internal fun formatGameMenuEntry(
     game: GameAnalytics,
@@ -271,11 +282,36 @@ fun SummarySheet(
     }
 }
 
-/** A tab for each view; those that don't fit go on the next line. */
-@OptIn(ExperimentalLayoutApi::class)
+/** A tab for each view; where they don't fit one line, a list to pick from. */
 @Composable
-private fun SummaryTabs(views: List<SummaryViewKind>, selected: SummaryViewKind, onSelect: (SummaryViewKind) -> Unit) {
-    FlowRow(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
+private fun SummaryTabs(views: List<SummaryViewKind>, selected: SummaryViewKind, onSelect: (SummaryViewKind) -> Unit) =
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val needed = remember(views, density) {
+        val style = androidx.compose.ui.text.TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Bold)
+        with(density) { views.sumOf { measurer.measure(it.label, style).size.width }.toDp() } + 16.dp * views.size + 8.dp
+    }
+    if (needed > maxWidth) {
+        var open by remember { mutableStateOf(false) }
+        Box(Modifier.padding(horizontal = 8.dp, vertical = 2.dp)) {
+            OutlinedButton(onClick = { open = true }, contentPadding = PaddingValues(start = 10.dp, end = 4.dp)) {
+                Text(selected.label, maxLines = 1)
+                Icon(Icons.Default.ArrowDropDown, "Choose what the summary shows", Modifier.size(20.dp))
+            }
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                views.forEach { v ->
+                    DropdownMenuItem(
+                        text = { Text(v.label, fontWeight = if (v == selected) FontWeight.Bold else FontWeight.Normal) },
+                        trailingIcon = if (v == selected) ({ Icon(Icons.Default.Check, null) }) else null,
+                        onClick = { open = false; onSelect(v) },
+                    )
+                }
+            }
+        }
+        return@BoxWithConstraints
+    }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
         views.forEach { v ->
             val on = v == selected
             Column(Modifier.width(IntrinsicSize.Max).clickable { onSelect(v) }, horizontalAlignment = Alignment.CenterHorizontally) {
@@ -292,12 +328,24 @@ private fun SummaryTabs(views: List<SummaryViewKind>, selected: SummaryViewKind,
 }
 
 /** The game on show, with arrows to the ones beside it. */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun GamePicker(games: List<GameAnalytics>, index: Int, youLabel: String, cpuLabel: String, onSelect: (Int) -> Unit) {
     var open by remember { mutableStateOf(false) }
     val game = games.getOrNull(index) ?: return
     fun label(g: GameAnalytics) = "Game ${g.gameNumber} (${g.scoreBefore.getOrElse(0) { 0 }}-${g.scoreBefore.getOrElse(1) { 0 }})"
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    // The wheel over the picker goes through the games, one for each notch.
+    var turned by remember { mutableStateOf(0f) }
+    val wheel = Modifier.onPointerEvent(PointerEventType.Scroll) { event ->
+        val change = event.changes.firstOrNull() ?: return@onPointerEvent
+        if (games.size < 2 || change.scrollDelta.y == 0f) return@onPointerEvent
+        event.changes.forEach { it.consume() }
+        val (step, rest) = wheelStep(turned, change.scrollDelta.y)
+        turned = rest
+        val to = (index + step).coerceIn(0, games.lastIndex)
+        if (to != index) onSelect(games[to].gameNumber)
+    }
+    Row(wheel, verticalAlignment = Alignment.CenterVertically) {
         if (games.size > 1) ToolButton(Icons.AutoMirrored.Filled.NavigateBefore, "Previous game", enabled = index > 0, iconOnly = true) { onSelect(games[index - 1].gameNumber) }
         Box {
             TextButton(onClick = { open = true }, enabled = games.size > 1, contentPadding = PaddingValues(start = 8.dp, end = 2.dp)) {
@@ -308,17 +356,17 @@ private fun GamePicker(games: List<GameAnalytics>, index: Int, youLabel: String,
                 games.forEach { g ->
                     val entry = formatGameMenuEntry(g, youLabel, cpuLabel)
                     val selected = g.gameNumber == game.gameNumber
-                    DropdownMenuItem(
-                        modifier = Modifier.height(46.dp),
-                        text = {
-                            Column {
-                                Text(entry.title, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
-                                Text(entry.subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        },
-                        trailingIcon = if (selected) ({ Icon(Icons.Default.Check, null) }) else null,
-                        onClick = { open = false; onSelect(g.gameNumber) },
-                    )
+                    // Not a menu item, whose height and width are fixed: long names must be whole.
+                    Row(
+                        Modifier.fillMaxWidth().clickable { open = false; onSelect(g.gameNumber) }.padding(horizontal = 12.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(entry.title, style = MaterialTheme.typography.bodyMedium, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
+                            Text(entry.subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Box(Modifier.padding(start = 12.dp).size(20.dp)) { if (selected) Icon(Icons.Default.Check, "Shown", Modifier.size(20.dp)) }
+                    }
                 }
             }
         }

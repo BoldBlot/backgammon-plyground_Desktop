@@ -164,6 +164,8 @@ fun SavedSummaryDialog(
     onGo: ((gameNumber: Int, decisionIndex: Int?) -> Unit)? = null,
     /** The game number and decision index on the board. */
     marked: Pair<Int, Int>? = null,
+    /** Shows the summary as a sub-tab of the match's review (null: it can't, as when a game has just ended). */
+    onBack: (() -> Unit)? = null,
 ) {
     val shell = com.boldblot.backgammonplyground.ui.shell.LocalShell.current
     var deleting by rememberSaveable { mutableStateOf(false) }
@@ -177,7 +179,7 @@ fun SavedSummaryDialog(
 
     com.boldblot.backgammonplyground.ui.shell.SummaryWindow(onClose = onDismiss, raise = raise, onEnter = {
         if (ended && !deleting && saved != null) { onDismiss(); true } else false
-    }) {
+    }, onBack = onBack) {
         if (deleting) {
             DeleteMatchDialog(app, matchId, onDismiss = { deleting = false }) {
                 deleting = false

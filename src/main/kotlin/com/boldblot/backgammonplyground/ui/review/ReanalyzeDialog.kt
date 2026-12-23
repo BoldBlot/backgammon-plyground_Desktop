@@ -27,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
+import com.boldblot.backgammonplyground.core.DecisionKind
 import com.boldblot.backgammonplyground.core.Depth
 import com.boldblot.backgammonplyground.core.EngineKind
 import com.boldblot.backgammonplyground.data.Settings
@@ -63,10 +64,14 @@ fun ReanalyzeDialog(
     /** Evaluating one move shows the checker play depth only, one cube decision the cube depth only. */
     showChecker: Boolean = true,
     showCube: Boolean = true,
+    /** One decision, of this kind: only its own depth is asked for. */
+    only: DecisionKind? = null,
     /** The decisions the choice of game, match and computer covers, to say how long they take. */
     counts: ((ReanalyzeRequest) -> com.boldblot.backgammonplyground.ui.components.LevelCounts?)? = null,
     onStart: (ReanalyzeRequest) -> Unit,
 ) {
+    @Suppress("NAME_SHADOWING") val showChecker = showChecker && (only == null || only == DecisionKind.CHECKER)
+    @Suppress("NAME_SHADOWING") val showCube = showCube && (only == null || only != DecisionKind.CHECKER)
     val landscape = true   // the desktop dialog is wide: Android's two-column form
     var r by remember { mutableStateOf(ReanalyzeRequest(settings.analysisEngine, settings.checkerDepth(match), settings.cubeDepth(match), wholeMatch = wholeMatch, cpu = cpuDefault)) }
     // The options below the depths: this game or the match, the computer's decisions.

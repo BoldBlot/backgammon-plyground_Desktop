@@ -68,7 +68,8 @@ fun LearnedScreen(
     var deleteIds by remember { mutableStateOf<List<Long>?>(null) }
     // Positions to put back, waiting for the answer about their counters.
     var putBack by remember { mutableStateOf<List<Long>?>(null) }
-    var selection by remember { mutableStateOf(RowSelection<Long>()) }
+    val kept = com.boldblot.backgammonplyground.ui.shell.rememberInTab("learned") { ListKept() }
+    var selection by kept.selection
     var help by rememberSaveable { mutableStateOf(false) }
     val snackbar = remember { androidx.compose.material3.SnackbarHostState() }
     val unit = LocalErrorUnit.current
@@ -114,11 +115,12 @@ fun LearnedScreen(
     Box(Modifier.fillMaxSize()) {
         PositionsList(
             shell, s, entries, filtered = !all.isNullOrEmpty(), empty = "Nothing learned yet.",
-            selection = selection, onSelect = { selection = it }, onOpen = ::open, onDelete = ::delete,
+            kept = kept, onOpen = ::open, onDelete = ::delete,
             menu = { ids, close ->
                 val many = if (ids.size > 1) " (${ids.size})" else ""
                 DropdownMenuItem(text = { Text("Open") }, onClick = { close(); open(ids.first()) })
                 DropdownMenuItem(text = { Text("Put back$many") }, onClick = { close(); putBack = ids.toList() })
+                com.boldblot.backgammonplyground.ui.controls.MenuDivider()
                 DropdownMenuItem(text = { Text("Delete$many") }, onClick = { close(); delete(ids) })
             },
             filter = spec,

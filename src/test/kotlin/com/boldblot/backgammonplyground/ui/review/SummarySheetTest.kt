@@ -77,11 +77,20 @@ class SummarySheetTest {
         val summary = summaryText(false, null, g, 7, "Alice", "Bob")!!.lines()
         assertTrue(summary.first().trim().startsWith("Alice"))
         assertTrue(summary.first().endsWith("Bob"))
-        assertTrue(summary.any { it.startsWith("• Performance Rating") && it.contains("5.00") && it.endsWith("10.00") })
+        assertTrue(summary.any { it.startsWith("Performance Rating") && it.contains("5.00") && it.endsWith("10.00") })
         assertNull(summaryText(false, null, null, 7, "Alice", "Bob"))
 
         val dice = diceText(PlayerDiceStats(rolls = 3), PlayerDiceStats(rolls = 4), PlayerDiceStats(rolls = 7), "Alice", "Bob").lines()
         assertEquals(listOf("Statistic", "Alice", "Bob", "Total"), dice[0].split(Regex("\\s{2,}")))
         assertEquals(listOf("Total Dice", "3", "4", "7"), dice[1].split(Regex("\\s{2,}")))
+    }
+
+    @Test
+    fun theWheelGoesOneGameForEachNotch() {
+        assertEquals(1 to 0f, wheelStep(0f, 1f))
+        assertEquals(-1 to 0f, wheelStep(0f, -3f))
+        assertEquals(0 to 0.5f, wheelStep(0f, 0.5f))
+        assertEquals(1 to 0f, wheelStep(0.5f, 0.5f))
+        assertEquals(0 to -0.25f, wheelStep(0.5f, -0.25f))
     }
 }

@@ -4,7 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import com.boldblot.backgammonplyground.ui.components.desktopHorizontalScroll
-import androidx.compose.foundation.isSystemInDarkTheme
+import com.boldblot.backgammonplyground.ui.theme.isDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -25,6 +25,8 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -110,31 +112,31 @@ private fun buildXgRows(
 ): List<XgTableRow> {
     val rows = mutableListOf<XgTableRow>()
     rows += XgTableRow(
-        "• Level of Play",
+        "Level of Play",
         ratingCell(you.pr, you.avgError),
         ratingCell(cpu.pr, cpu.avgError),
         RowStyle.STRONG,
     )
     rows += XgTableRow(
-        "• Performance Rating",
+        "Performance Rating",
         CellValue(you.pr?.let { fmt(it, 2) } ?: "—"),
         CellValue(cpu.pr?.let { fmt(it, 2) } ?: "—"),
         RowStyle.STRONG,
     )
     rows += XgTableRow(
-        "• Checker Play",
+        "Checker Play",
         ratingCell(you.checkerPr, you.avgCheckerError),
         ratingCell(cpu.checkerPr, cpu.avgCheckerError),
         RowStyle.STRONG,
     )
     rows += XgTableRow(
-        "• Cube Play",
+        "Cube Play",
         ratingCell(you.cubePr, you.avgCubeError),
         ratingCell(cpu.cubePr, cpu.avgCubeError),
         RowStyle.STRONG,
     )
     rows += XgTableRow(
-        "• Luck",
+        "Luck",
         luckHeaderCell(you.luckEmg, you.rolls),
         luckHeaderCell(cpu.luckEmg, cpu.rolls),
         RowStyle.STRONG,
@@ -142,7 +144,7 @@ private fun buildXgRows(
 
     // Total Errors
     rows += XgTableRow(
-        "• Total Errors (Blunders)",
+        "Total Errors (Blunders)",
         CellValue("${you.totalMistakes}", "(${you.totalBlunders})"),
         CellValue("${cpu.totalMistakes}", "(${cpu.totalBlunders})"),
         RowStyle.STRONG,
@@ -163,7 +165,7 @@ private fun buildXgRows(
 
     // Checker Errors
     rows += XgTableRow(
-        "• Checker Errors (Blunders)",
+        "Checker Errors (Blunders)",
         CellValue("${you.checkerMistakes}", "(${you.checkerBlunders})"),
         CellValue("${cpu.checkerMistakes}", "(${cpu.checkerBlunders})"),
         RowStyle.STRONG,
@@ -187,7 +189,7 @@ private fun buildXgRows(
         you.doubleError > 0.0005 || cpu.doubleError > 0.0005
     if (showDoubleDetail) {
         rows += XgTableRow(
-            "• Doubles (Blunders)",
+            "Doubles (Blunders)",
             CellValue("${you.doubleMistakes}", "(${you.doubleBlunders})"),
             CellValue("${cpu.doubleMistakes}", "(${cpu.doubleBlunders})"),
             RowStyle.STRONG,
@@ -219,7 +221,7 @@ private fun buildXgRows(
         )
     } else {
         rows += XgTableRow(
-            "• Cube Decisions",
+            "Cube Decisions",
             CellValue(if (you.doubleDecisions == 0) "None" else "${you.doubleDecisions}"),
             CellValue(if (cpu.doubleDecisions == 0) "None" else "${cpu.doubleDecisions}"),
             RowStyle.STRONG,
@@ -232,7 +234,7 @@ private fun buildXgRows(
         you.takeError > 0.0005 || cpu.takeError > 0.0005
     if (showTakeDetail) {
         rows += XgTableRow(
-            "• Takes (Blunders)",
+            "Takes (Blunders)",
             CellValue("${you.takeMistakes}", "(${you.takeBlunders})"),
             CellValue("${cpu.takeMistakes}", "(${cpu.takeBlunders})"),
             RowStyle.STRONG,
@@ -264,7 +266,7 @@ private fun buildXgRows(
         )
     } else {
         rows += XgTableRow(
-            "• Take Decisions",
+            "Take Decisions",
             CellValue(if (you.takeDecisions == 0) "None" else "${you.takeDecisions}"),
             CellValue(if (cpu.takeDecisions == 0) "None" else "${cpu.takeDecisions}"),
             RowStyle.STRONG,
@@ -274,7 +276,7 @@ private fun buildXgRows(
 
     // Jokers / Luck
     rows += XgTableRow(
-        "• Jokers",
+        "Jokers",
         CellValue(if (you.hasDetailed) "${you.jokers}" else "—"),
         CellValue(if (cpu.hasDetailed) "${cpu.jokers}" else "—"),
         RowStyle.STRONG,
@@ -562,18 +564,24 @@ private fun SummaryBannerCard(
 
 @Composable
 private fun PlayerHeaderCell(name: String, color: Color, rim: Color, modifier: Modifier) {
-    Row(modifier, horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-        CheckerIcon(color, rim = rim)
-        Spacer(Modifier.width(4.dp))
-        Text(
-            name,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+    var cut by androidx.compose.runtime.remember(name) { androidx.compose.runtime.mutableStateOf(false) }
+    val cell: @Composable () -> Unit = {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+            CheckerIcon(color, rim = rim)
+            Spacer(Modifier.width(4.dp))
+            Text(
+                name, Modifier.weight(1f, fill = false),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                onTextLayout = { if (it.hasVisualOverflow) cut = true },
+            )
+        }
     }
+    // The room at the left keeps two names apart.
+    Box(modifier.padding(start = 12.dp)) { if (cut) com.boldblot.backgammonplyground.ui.components.Tooltip(name) { cell() } else cell() }
 }
 
 @Composable
@@ -631,7 +639,7 @@ fun GamePerGameView(
     onSelectGame: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val dark = isSystemInDarkTheme()
+    val dark = isDarkTheme()
     val scrollV = rememberScrollState()
     val scrollH = rememberScrollState()
 
@@ -644,7 +652,7 @@ fun GamePerGameView(
         val rating = XgRules.ratingName(pr)
         val color = when {
             pr < 7.5 -> MaterialTheme.colorScheme.onSurface
-            pr < 17.5 -> Quality.color(Severity.NONE, dark)
+            pr < 17.5 -> Quality.good(dark)
             pr < 22.5 -> Quality.color(Severity.ERROR, dark)
             else -> Quality.color(Severity.BLUNDER, dark)
         }

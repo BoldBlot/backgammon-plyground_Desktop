@@ -1,5 +1,6 @@
 package com.boldblot.backgammonplyground.ui.home
 
+import com.boldblot.backgammonplyground.ui.components.dateText
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -23,12 +24,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.School
+import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
+import com.boldblot.backgammonplyground.ui.controls.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -65,13 +67,12 @@ import com.boldblot.backgammonplyground.ui.components.rowPointer
 import com.boldblot.backgammonplyground.ui.controls.DropdownMenu
 import com.boldblot.backgammonplyground.ui.controls.DropdownMenuItem
 import com.boldblot.backgammonplyground.ui.game.AnalysisProgress
-import java.text.DateFormat
 import java.util.Date
 
 /** The columns of the Match Library's table, each sortable with a click on its heading. */
 enum class LibraryColumn(val title: String, val width: Int) {
-    DATE("Date", 185), MATCH("Match", 150), OPPONENT("Opponent", 160), RESULT("Result", 100), SCORE("Score", 60), GAMES("Games", 60), PR("PR", 60),
-    FAVOURITE("Favourite", 80), ANALYSIS("Analysis", 90), STATS("Statistics", 90),
+    DATE("Date", 100), PLAYED("Played", 100), MATCH("Match", 90), OPPONENT("Opponent", 160), RESULT("Result", 100), SCORE("Score", 60), GAMES("Games", 60), PR("PR", 60),
+    FAVOURITE("Favourite", 80), ANALYSIS("Analysis", 110), STATS("Statistics", 90),
 }
 
 private const val MIN_COLUMN = 40
@@ -86,7 +87,13 @@ fun libraryColumns(text: String): List<LibraryColumnState> {
         val c = LibraryColumn.entries.firstOrNull { it.name == name } ?: return@mapNotNull null
         LibraryColumnState(c, e.substringAfter(':', "").toIntOrNull()?.coerceAtLeast(MIN_COLUMN) ?: c.width, !e.startsWith("-"))
     }.distinctBy { it.column }
-    return stored + LibraryColumn.entries.filter { c -> stored.none { it.column == c } }.map { LibraryColumnState(it) }
+    val all = (stored + LibraryColumn.entries.filter { c -> stored.none { it.column == c } }.map { LibraryColumnState(it) }).toMutableList()
+    // Stored before there was a Played column (0.7.1): it comes beside Date.
+    if (stored.isNotEmpty() && stored.none { it.column == LibraryColumn.PLAYED }) {
+        val played = all.removeAt(all.indexOfFirst { it.column == LibraryColumn.PLAYED })
+        all.add(all.indexOfFirst { it.column == LibraryColumn.DATE } + 1, played)
+    }
+    return all
 }
 
 fun encodeColumns(columns: List<LibraryColumnState>): String =
@@ -94,7 +101,19 @@ fun encodeColumns(columns: List<LibraryColumnState>): String =
 
 internal fun libraryPr(m: MatchEntity): Double? = LibraryView.pr(m.humanPerformance)
 
-internal fun libraryDate(m: MatchEntity): String = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(m.startedAt))
+internal fun libraryDate(m: MatchEntity): String = dateText(m.startedAt)
+
+/** The day the match was played: a match of one's own has it from its start, an imported one from its file, where the file says it. */
+internal fun libraryPlayed(m: MatchEntity): Long? = if (m.imported) m.playedAt else m.startedAt
+
+/** The level most of a match's decisions were analyzed at ("3-ply, fast"), or the program a file's analysis came from. */
+internal fun analysisLevel(games: List<com.boldblot.backgammonplyground.core.GameState>): String? {
+    val checked = games.flatMap { it.decisions }.mapNotNull { it.checker }
+    if (checked.isEmpty()) return null
+    if (checked.count { it.imported } * 2 > checked.size) return "XG"
+    val levels = checked.mapNotNull { a -> a.candidates.firstOrNull()?.plies }.groupingBy { it }.eachCount()
+    return levels.maxByOrNull { it.value }?.let { com.boldblot.backgammonplyground.core.Depth.of(it.key).label() }
+}
 
 internal fun libraryResult(m: MatchEntity): String = when {
     m.status == MatchStatus.IN_PROGRESS -> "in progress"
@@ -111,6 +130,7 @@ internal fun libraryResult(m: MatchEntity): String = when {
 internal fun librarySorted(list: List<MatchEntity>, column: LibraryColumn, ascending: Boolean): List<MatchEntity> {
     val sorted = when (column) {
         LibraryColumn.DATE -> list.sortedBy { it.startedAt }
+        LibraryColumn.PLAYED -> list.sortedBy { libraryPlayed(it) ?: 0L }
         LibraryColumn.MATCH -> list.sortedBy { it.length }
         LibraryColumn.OPPONENT -> list.sortedBy { Opponent.displayName(it.cpuLevel) }
         LibraryColumn.RESULT -> list.sortedBy { libraryResult(it) }
@@ -127,7 +147,9 @@ internal fun librarySorted(list: List<MatchEntity>, column: LibraryColumn, ascen
 /** What the right button of a match offers. */
 class MatchActions(
     val open: (MatchEntity) -> Unit, val transcribe: (MatchEntity) -> Unit, val summary: (MatchEntity) -> Unit, val quiz: (MatchEntity) -> Unit,
+    /** The level a match was analyzed at (read from its games, so not at once). */ val level: suspend (MatchEntity) -> String?,
     val favourite: (List<MatchEntity>, Boolean) -> Unit, val stats: (List<MatchEntity>, Boolean) -> Unit, val delete: (List<MatchEntity>) -> Unit,
+    val details: (MatchEntity) -> Unit,
 )
 
 /** The Match Library's table: the header's columns can be resized, moved and chosen; the rows take the list keys. */
@@ -137,9 +159,9 @@ fun LibraryTable(
     sortBy: LibraryColumn, ascending: Boolean, onSort: (LibraryColumn) -> Unit,
     selection: RowSelection<Long>, onSelect: (RowSelection<Long>) -> Unit, focus: FocusRequester,
     progress: Map<Long, AnalysisProgress>, actions: MatchActions, modifier: Modifier = Modifier,
+    state: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState(),
 ) {
     val order = list.map { it.id }
-    val state = rememberLazyListState()
     LaunchedEffect(selection.cursor) {
         val i = order.indexOf(selection.cursor)
         val seen = state.layoutInfo.visibleItemsInfo
@@ -159,8 +181,7 @@ fun LibraryTable(
         Column(Modifier.horizontalScroll(rememberScrollState()).width((used + spare).dp).fillMaxHeight()) {
             Header(columns, widths, onColumns, sortBy, ascending, onSort)
             HorizontalDivider()
-            if (list.isEmpty()) Text("No games played yet.", Modifier.padding(24.dp))
-            else {
+            run {
                 ScrollingLazyColumn(
                     Modifier.weight(1f).width((used + spare).dp).listKeys(
                         focus, order, selection, onSelect,
@@ -282,7 +303,11 @@ private fun MatchRow(
     Box {
         Row(
             Modifier.background(if (selected) MaterialTheme.colorScheme.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent)
-                .rowPointer(onPress = onPress, onOpen = { actions.open(m) }, onMenu = { menu = true })
+                .rowPointer(
+                    onPress = onPress, onOpen = { actions.open(m) },
+                    // The menu acts on the row it opens on: that row is selected first, unless it is part of the selection already.
+                    onMenu = { if (!selected) onPress(false, false); menu = true },
+                )
                 .padding(horizontal = 12.dp).height(34.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -291,8 +316,14 @@ private fun MatchRow(
                     @Composable
                     fun Plain(text: String) = Text(text, style = small, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     when (c.column) {
-                        LibraryColumn.DATE -> Plain(libraryDate(m))
-                        LibraryColumn.MATCH -> Plain((if (m.length == 0) "Money" else "${m.length}-pt match") + if (m.imported) " · imported" else "")
+                        LibraryColumn.DATE -> Tooltip((if (m.imported) "Imported " else "Played ") + com.boldblot.backgammonplyground.ui.components.dateTimeText(m.startedAt)) { Plain(libraryDate(m)) }
+                        LibraryColumn.PLAYED -> Plain(libraryPlayed(m)?.let(::dateText).orEmpty())
+                        LibraryColumn.MATCH -> Row(verticalAlignment = Alignment.CenterVertically) {
+                            Plain(if (m.length == 0) "Money" else "${m.length} pt")
+                            if (m.imported) Tooltip("Imported from a file") {
+                                Icon(Icons.Default.FileOpen, "Imported from a file", Modifier.padding(start = 6.dp).size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
                         LibraryColumn.OPPONENT -> {
                             val name = Opponent.displayName(m.cpuLevel)
                             var cut by remember(name) { mutableStateOf(false) }
@@ -315,7 +346,10 @@ private fun MatchRow(
                                 Text("${progress.total - progress.left} of ${progress.total}", style = MaterialTheme.typography.labelSmall, maxLines = 1)
                                 LinearProgressIndicator(progress = { (progress.total - progress.left).toFloat() / progress.total }, modifier = Modifier.width(70.dp))
                             }
-                        } else Plain(if (libraryPr(m) != null) "yes" else "no")
+                        } else {
+                            val level by androidx.compose.runtime.produceState<String?>(null, m) { value = if (libraryPr(m) == null) "none" else actions.level(m) }
+                            level?.let { Plain(it) }
+                        }
                         // A match between two others never counts in the user's statistics.
                         LibraryColumn.STATS -> Checkbox(
                             checked = m.inStats && !watched, enabled = !watched, onCheckedChange = { actions.stats(listOf(m), it) },
@@ -331,20 +365,20 @@ private fun MatchRow(
     }
 }
 
+/** What to open, to study, to mark, and Delete by itself at the end. */
 @Composable
 private fun ColumnScope.MatchMenu(m: MatchEntity, rows: List<MatchEntity>, actions: MatchActions, close: () -> Unit) {
+    val line: @Composable () -> Unit = { com.boldblot.backgammonplyground.ui.controls.MenuDivider() }
     DropdownMenuItem(text = { Text("Review") }, onClick = { close(); actions.open(m) })
     if (m.imported) DropdownMenuItem(text = { Text("Transcription view") }, onClick = { close(); actions.transcribe(m) })
-    DropdownMenuItem(text = { Text("Summary") }, leadingIcon = { Icon(Icons.Default.BarChart, null) }, onClick = { close(); actions.summary(m) })
-    DropdownMenuItem(text = { Text("Quiz this match…") }, leadingIcon = { Icon(Icons.Default.School, null) }, onClick = { close(); actions.quiz(m) })
+    DropdownMenuItem(text = { Text("Summary") }, onClick = { close(); actions.summary(m) })
+    DropdownMenuItem(text = { Text("Match details…") }, onClick = { close(); actions.details(m) })
+    DropdownMenuItem(text = { Text("Quiz this match…") }, onClick = { close(); actions.quiz(m) })
+    line()
     // The rest applies to the whole selection when this row is part of it.
     val many = if (rows.size > 1) " (${rows.size})" else ""
     val starred = rows.isNotEmpty() && rows.all { it.favourite }
-    DropdownMenuItem(
-        text = { Text((if (starred) "Remove the star" else "Favourite") + many) },
-        leadingIcon = { Icon(if (starred) Icons.Default.Star else Icons.Default.StarBorder, null) },
-        onClick = { close(); actions.favourite(rows, !starred) },
-    )
+    DropdownMenuItem(text = { Text((if (starred) "Remove the star" else "Favourite") + many) }, onClick = { close(); actions.favourite(rows, !starred) })
     val countable = rows.filterNot { Opponent.isWatched(it.cpuLevel) }
     if (countable.isNotEmpty()) {
         val counted = countable.all { it.inStats }
@@ -353,5 +387,6 @@ private fun ColumnScope.MatchMenu(m: MatchEntity, rows: List<MatchEntity>, actio
             onClick = { close(); actions.stats(countable, !counted) },
         )
     }
-    DropdownMenuItem(text = { Text("Delete$many") }, leadingIcon = { Icon(Icons.Default.Delete, null) }, onClick = { close(); actions.delete(rows) })
+    line()
+    DropdownMenuItem(text = { Text("Delete$many") }, onClick = { close(); actions.delete(rows) })
 }

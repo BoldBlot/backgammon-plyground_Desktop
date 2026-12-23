@@ -9,6 +9,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import com.boldblot.backgammonplyground.PlyGroundApp
 import com.boldblot.backgammonplyground.ui.shell.Cmd
 import com.boldblot.backgammonplyground.ui.shell.RegisterCommand
+import com.boldblot.backgammonplyground.ui.shell.SubTabKind
 
 /**
  * The learning tools of one screen on the main board: the practice and "Mark the rolls that hit" open in the side panel
@@ -28,8 +29,8 @@ fun RegisterLearning(temp: TempMapState, depth: Int, map: TempRequest?, practice
     val shell = LocalShell.current
     OfferTempMap(map, hidden = temp.isOpen && !temp.showsValues)
     RegisterCommand(Cmd.TEMP_MAP, enabled = map != null) { temp.close(); shell.openTempMap() }
-    RegisterCommand(Cmd.TEMP_PRACTICE, enabled = practice != null) { practice?.let { temp.open(it, depth) } }
-    RegisterCommand(Cmd.TEMP_HITS, enabled = hits != null) { hits?.let { temp.open(it, depth) } }
+    RegisterCommand(Cmd.TEMP_PRACTICE, enabled = practice != null) { practice?.let { shell.reviveSubTab(SubTabKind.PRACTICE); shell.showView(); temp.open(it, depth) } }
+    RegisterCommand(Cmd.TEMP_HITS, enabled = hits != null) { hits?.let { shell.reviveSubTab(SubTabKind.HITS); shell.showView(); temp.open(it, depth) } }
 }
 
 /** Gives the Temperature map's window the position of the screen on show. */

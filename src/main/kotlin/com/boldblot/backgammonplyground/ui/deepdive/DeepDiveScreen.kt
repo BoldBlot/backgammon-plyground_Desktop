@@ -103,6 +103,7 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.boldblot.backgammonplyground.core.CubeEval
@@ -354,6 +355,7 @@ private fun DiveViewOffers(st: DeepDiveState) {
     val v = st.versions.getOrNull(st.selected)
     val p = v?.position ?: st.base
     ShowPosition(com.boldblot.backgammonplyground.core.PositionIds.toXgid(p.setup.copy(doubled = p.doubled)))
+    st.checkerDepth?.let { c -> st.cubeDepth?.let { k -> com.boldblot.backgammonplyground.ui.shell.ShowLevels(c, k) } }
     val s = p.setup
     val move = p.dice?.let { st.results.getOrNull(st.selected)?.analysis?.checker?.candidates?.firstOrNull()?.move }
     val ctx = com.boldblot.backgammonplyground.core.CubeContext(s.matchLength, s.score, s.crawford, s.jacoby, s.cube, Player.HUMAN)
@@ -1160,8 +1162,13 @@ private fun LossChart(st: DeepDiveState, onSelect: (Int) -> Unit, unit: ErrorUni
     val row = st.row
     val n = row.size
     val playerName = LocalDivePlayerName.current
-    val axis = st.axes.getOrNull(st.primary).orEmpty().map { axisLabel(st, st.primary, it, playerName) }
-    // A label has a line per word: "Opp 1a post" needs three.
+    // Whose score it is stands once under the graph, so the scores under the points are short: 7a, 2a, Cr, post, $.
+    val scores = st.dims.getOrNull(st.primary)?.takeIf { it.mode == DiveMode.SCORE }
+    val axis = st.axes.getOrNull(st.primary).orEmpty().map {
+        if (scores == null) axisLabel(st, st.primary, it, playerName)
+        else if ("Crawford" in it) "Cr" else if ("post" in it) "post" else it
+    }
+    // A label has a line per word.
     val labelLines = axis.maxOfOrNull { l -> l.count { it == ' ' } + 1 } ?: 1
     val measurer = rememberTextMeasurer()
     val ink = MaterialTheme.colorScheme.onSurface
@@ -1184,7 +1191,7 @@ private fun LossChart(st: DeepDiveState, onSelect: (Int) -> Unit, unit: ErrorUni
             abs -> "Equity of each play, in its colour"
             single -> "Loss of ${st.firstText}"
             else -> "Loss of each play, in its colour"
-        } + " · along: ${axisTitle(st, st.primary, playerName)}",
+        } + if (scores != null) "" else " · along: ${axisTitle(st, st.primary, playerName)}",
         style = MaterialTheme.typography.labelMedium, color = muted,
     )
     Canvas(
@@ -1271,7 +1278,15 @@ private fun LossChart(st: DeepDiveState, onSelect: (Int) -> Unit, unit: ErrorUni
             drawText(label.second, topLeft = Offset(label.third, bottom + 4.dp.toPx()))
         }
     }
+    if (scores != null) Text(
+        (if (scores.scorePlayer == Player.HUMAN) "$playerName's score" else "Opponent's score") + " (a: points away)",
+        Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        style = MaterialTheme.typography.labelMedium, color = muted, maxLines = 1,
+    )
 }
+
+/** The height of a grid cell [width] wide: 24 dp up to 44 dp wide, then growing to at most 44 dp. */
+internal fun gridCellHeight(width: Dp): Dp = (24.dp + (width - 44.dp) / 2).coerceIn(24.dp, 64.dp)
 
 /**
  * Two changes at a glance: the primary across, the second down, each cell in the colour of the followed decision that
@@ -1318,10 +1333,18 @@ private fun BestGrid(st: DeepDiveState, onSelect: (Int) -> Unit) {
     )
     // The axes named: across, then down.
     Text("Across: ${axisTitle(st, st.primary, playerName)} · down: ${axisTitle(st, sec, playerName)}", style = MaterialTheme.typography.labelSmall, color = muted)
-    // The whole grid fits the panel: the cells share the width left by the row labels.
+    // The whole grid fits the panel: the cells share the width left by the row labels, and grow with it.
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val labelW = 64.dp
-        val cell = ((maxWidth - labelW - 2.dp * cols.size) / cols.size).coerceIn(12.dp, 44.dp)
+        val cell = ((maxWidth - labelW - 2.dp * cols.size) / cols.size).coerceIn(12.dp, 160.dp)
+        // Taller as the cells widen past 44 dp, at half the rate.
+        val cellH = gridCellHeight(cell)
+        val textSize = when {
+            cell < 30.dp -> 7.sp
+            cell < 56.dp -> 9.sp
+            cell < 76.dp -> 11.sp
+            else -> 13.sp
+        }
         val measurer = rememberTextMeasurer()
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.Bottom) {
@@ -1349,7 +1372,7 @@ private fun BestGrid(st: DeepDiveState, onSelect: (Int) -> Unit) {
                                     // The verdict fills; the nearest other verdict gets a part as big as it is close (its distance, [cubeLeadOf]).
                                     val gap = st.cubeLeadOf(i)
                                     val entries = cubeCols.mapIndexed { k, b -> GridEntry(k, when (b) { verdict -> 0f; near -> gap; else -> null }) }
-                                    parts = gridParts(st.gridFill, entries, st.closeWithin, bestUnselected = false, aspect = cell.value / 24f)
+                                    parts = gridParts(st.gridFill, entries, st.closeWithin, bestUnselected = false, aspect = cell / cellH)
                                     emptyFill
                                 } else verdict?.let { st.colours.cubeBest(it) } ?: if (pending) MaterialTheme.colorScheme.surfaceVariant else GreyFill
                             }
@@ -1359,7 +1382,7 @@ private fun BestGrid(st: DeepDiveState, onSelect: (Int) -> Unit) {
                                 if (st.gridMode == GridMode.COLOUR && st.gridFill != GridFill.SOLID && !(pending && k == null)) {
                                     // The best play is not followed (no followed play is best): grey says so, the parts show how close the followed ones are.
                                     val entries = ls.indices.filter { st.tracked[it] != null }.map { GridEntry(it, (ls[it] as? Loss.Value)?.v) }
-                                    val g = gridParts(st.gridFill, entries, st.closeWithin, bestUnselected = k == null, aspect = cell.value / 24f)
+                                    val g = gridParts(st.gridFill, entries, st.closeWithin, bestUnselected = k == null, aspect = cell / cellH)
                                     parts = g
                                     if (g.greyBackground) GreyFill else emptyFill
                                 } else when {
@@ -1382,7 +1405,7 @@ private fun BestGrid(st: DeepDiveState, onSelect: (Int) -> Unit) {
                         }
                         val shown = parts
                         Box(
-                            Modifier.size(width = cell, height = 24.dp).clip(RoundedCornerShape(4.dp)).background(fill, RoundedCornerShape(4.dp))
+                            Modifier.size(width = cell, height = cellH).clip(RoundedCornerShape(4.dp)).background(fill, RoundedCornerShape(4.dp))
                                 .then(if (shown == null) Modifier else Modifier.drawBehind {
                                     for (p in shown.parts) drawRect(
                                         if (p.slot == GREY_SLOT) GreyFill else if (cube) st.colours.cubeBest(cubeCols[p.slot]) else st.colorOf(p.slot),
@@ -1403,7 +1426,7 @@ private fun BestGrid(st: DeepDiveState, onSelect: (Int) -> Unit) {
                                 )
                             }
                             if (text != null) Text(
-                                text, color = inkOn(fill), fontSize = if (cell < 30.dp) 7.sp else 9.sp, maxLines = 1, fontFamily = FontFamily.Monospace,
+                                text, color = inkOn(fill), fontSize = textSize, maxLines = 1, fontFamily = FontFamily.Monospace,
                                 modifier = line,
                             ) else if (dashed) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 5.dp).fillMaxWidth(0.7f).height(2.dp).then(line))
                         }

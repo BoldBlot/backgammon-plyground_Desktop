@@ -5,7 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.border
 import com.boldblot.backgammonplyground.ui.components.desktopHorizontalScroll
-import androidx.compose.foundation.isSystemInDarkTheme
+import com.boldblot.backgammonplyground.ui.theme.isDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -534,9 +534,9 @@ fun GameErrorsChart(
         EmptyChartNote("No move records available for Errors.", modifier)
         return
     }
-    val dark = isSystemInDarkTheme()
-    val posColor = Quality.color(Severity.NONE, dark)
-    val negColor = Quality.color(Severity.BLUNDER, dark)
+    val dark = isDarkTheme()
+    val posColor = Quality.good(dark)
+    val negColor = Quality.bad(dark)
 
     val youErrs = DoubleArray(moves.size)
     val cpuErrs = DoubleArray(moves.size)

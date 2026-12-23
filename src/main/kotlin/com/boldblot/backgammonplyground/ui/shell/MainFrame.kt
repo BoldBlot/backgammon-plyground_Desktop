@@ -13,6 +13,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
@@ -45,11 +51,13 @@ import androidx.compose.material.icons.filled.KeyboardDoubleArrowUp
 import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.LibraryBooks
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material.icons.filled.Star
 import com.boldblot.backgammonplyground.ui.controls.DropdownMenu
 import com.boldblot.backgammonplyground.ui.controls.DropdownMenuItem
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.LinearProgressIndicator
+import com.boldblot.backgammonplyground.ui.controls.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -125,10 +133,15 @@ private fun Toolbar(shell: ShellState) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             // Two groups: the places to go to, and what can be done in the view on show. The view's own names stay longest.
             // A game has the most buttons.
-            val compact = !shell.toolbarNames || maxWidth < (if (cmds[Cmd.RESIGN] != null) 1340.dp else 1220.dp)
-            val compactView = !shell.toolbarNames || maxWidth < 860.dp
-            val compactTranscription = !shell.toolbarNames || maxWidth < 1600.dp
+            val compact = !shell.toolbarNames || maxWidth < (if (cmds.transcription != null && shell.tabs.selected.kind == TabKind.TRANSCRIPTION) 2170.dp else if (cmds[Cmd.RESIGN] != null) 1610.dp else if (shell.viewTools != null) 1830.dp else if (cmds[Cmd.DEEP_DIVE] == null) 1040.dp else 1400.dp)
+            // The search is a field where there is room for it, else a button.
+            val tight = maxWidth < 1180.dp
+            val compactView = !shell.toolbarNames || maxWidth < 1100.dp
+            val compactTools = !shell.toolbarNames || maxWidth < 1330.dp
+            val compactTranscription = !shell.toolbarNames || maxWidth < 1820.dp
             Row(Modifier.fillMaxWidth().height((shell.toolbarIcons.size + 20).dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                // The search and Preferences have their room at the right end first; the rest shares what is left.
+                Row(Modifier.weight(1f).clipToBounds(), verticalAlignment = Alignment.CenterVertically) {
                 ToolButton(Icons.Default.Add, "New game", iconOnly = compact, keys = "Ctrl+N", onClick = shell::newGame)
                 ToolButton(Icons.Default.FileOpen, "Import", iconOnly = compact, keys = "Ctrl+O") { importMatch(shell) }
                 ToolButton(Icons.Default.LibraryBooks, "Library", iconOnly = compact, keys = "Ctrl+1") { shell.libraryOpen = true }
@@ -154,7 +167,7 @@ private fun Toolbar(shell: ShellState) {
                     }
                 }
                 ToolButton(Icons.Default.BarChart, "Statistics", iconOnly = compact, keys = "Ctrl+3") { shell.statisticsOpen = true }
-                ToolButton(Icons.Default.Edit, "Set up", iconOnly = compact, keys = "Ctrl+E") { shell.open("position") }
+                ToolButton(Icons.Default.Edit, "Set up position", iconOnly = compact, keys = "Ctrl+E") { shell.open("position") }
                 androidx.compose.material3.VerticalDivider(Modifier.padding(horizontal = 8.dp).height((shell.toolbarIcons.size + 6).dp))
                 ViewButton(cmds, Cmd.DOUBLE, Icons.Default.KeyboardDoubleArrowUp, "Double", compactView, keys = "D")
                 ViewButton(cmds, Cmd.HINT, Icons.Default.Lightbulb, "Hint", compactView, keys = "H")
@@ -166,25 +179,51 @@ private fun Toolbar(shell: ShellState) {
                     ViewButton(cmds, Cmd.KEEP_ROLLING, Icons.Default.Casino, "Keep rolling", compactView)
                 }
                 ViewButton(cmds, Cmd.BACK_TO_GAME, Icons.Default.History, "Back to game", compactView)
-                ViewButton(cmds, Cmd.SUMMARY, Icons.Default.BarChart, "Summary", compactView)
-                ViewButton(cmds, Cmd.SAVE_POSITION, Icons.Default.BookmarkAdd, "Save position", compactView)
-                ViewButton(cmds, Cmd.KEEP_POSITION, Icons.Default.Check, "Keep", compactView)
+                // In a review it is a sub-tab.
+                if (shell.tabs.selected.kind != TabKind.MATCH) ViewButton(cmds, Cmd.SUMMARY, Icons.Default.BarChart, "Summary", compactView)
+                // One Save: a new error goes to the folder of Preferences → Sort into; the menu can save it to another.
+                if (cmds[Cmd.KEEP_POSITION] == null) ViewButton(cmds, Cmd.SAVE_POSITION, Icons.Default.BookmarkAdd, "Save position", compactView)
+                ViewButton(cmds, Cmd.KEEP_POSITION, Icons.Default.BookmarkAdd, "Save", compactView)
                 ViewButton(cmds, Cmd.LEARNED, Icons.Default.TaskAlt, "Learned", compactView)
+                ViewButton(cmds, Cmd.FAVOURITE, if (cmds[Cmd.FAVOURITE]?.checked == true) Icons.Default.Star else Icons.Default.StarBorder, "Favourite", compactView)
                 ViewButton(cmds, Cmd.DELETE_POSITION, Icons.Default.Delete, "Delete", compactView)
                 cmds[Cmd.DEEP_DIVE]?.let { d ->
                     ToolButton(com.boldblot.backgammonplyground.ui.components.deepDiveVector(androidx.compose.material3.LocalContentColor.current), "Deep dive", enabled = d.enabled, iconOnly = compactView, tint = androidx.compose.ui.graphics.Color.Unspecified) { d.run() }
                 }
                 LearningButton(shell, cmds, compactView)
+                // A list's own actions, which take the rest of the row.
+                val tools = shell.viewTools
+                if (tools != null) CompositionLocalProvider(com.boldblot.backgammonplyground.ui.components.LocalIconsOnly provides compactTools) {
+                    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, content = tools)
+                }
                 cmds.transcription?.let { TranscriptionButtons(it, compact = compactTranscription) }
-                Spacer(Modifier.weight(1f))
-                ToolButton(Icons.Default.Settings, "Preferences", iconOnly = true, keys = "Ctrl+,") { shell.openPreferences() }
+                }
+                SearchBox(shell, wide = !tight)
+                ToolButton(Icons.Default.Settings, "Preferences", iconOnly = compact, keys = "Ctrl+,") { shell.openPreferences() }
             }
         }
         }
     }
 }
 
-/** The transcription view's actions. Those on the cube keep their names longer: their icons alone say little. */
+/** Where the search is: a click opens it in the same place, wider. */
+@Composable
+private fun SearchBox(shell: ShellState, wide: Boolean) {
+    if (!wide) return ToolButton(Icons.Default.Search, "Search", iconOnly = true, keys = "Ctrl+K") { shell.searchOpen = true }
+    val grey = MaterialTheme.colorScheme.onSurfaceVariant
+    val shape = androidx.compose.foundation.shape.RoundedCornerShape(6.dp)
+    Row(
+        Modifier.padding(horizontal = 6.dp).width(170.dp).height(28.dp).clip(shape).background(MaterialTheme.colorScheme.background)
+            .border(1.dp, MaterialTheme.colorScheme.outline, shape).clickable { shell.searchOpen = true }.pointerHoverIcon(PointerIcon.Text).padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        androidx.compose.material3.Icon(Icons.Default.Search, null, Modifier.size(16.dp), tint = grey)
+        Text("Search", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = grey, maxLines = 1)
+        Text("Ctrl+K", style = MaterialTheme.typography.labelMedium, color = grey, maxLines = 1)
+    }
+}
+
+/** The transcription view's actions. */
 @Composable
 private fun TranscriptionButtons(menu: TranscriptionMenu, compact: Boolean) {
     @Composable
@@ -219,10 +258,16 @@ private fun LearningButton(shell: ShellState, cmds: CommandBoard, compact: Boole
     if (!s.learningButton || tools.none { cmds[it.first] != null }) return
     var open by remember { mutableStateOf(false) }
     Box {
-        ToolButton(Icons.AutoMirrored.Filled.MenuBook, "Learning tools", iconOnly = compact) { open = true }
+        if (compact) ToolButton(Icons.AutoMirrored.Filled.MenuBook, "Learning tools", iconOnly = true) { open = true }
+        else com.boldblot.backgammonplyground.ui.components.Tooltip("Learning tools") { ToolButton(Icons.AutoMirrored.Filled.MenuBook, "Tools") { open = true } }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             tools.forEach { (cmd, label) ->
-                DropdownMenuItem(text = { Text(label) }, enabled = cmds.enabled(cmd), onClick = { open = false; cmds.run(cmd) })
+                // Without a score on show, the match equity table opens as it is, as from the Study menu.
+                val table = cmd == Cmd.MET_TABLE && !cmds.enabled(cmd)
+                DropdownMenuItem(
+                    text = { Text(label) }, enabled = table || cmds.enabled(cmd),
+                    onClick = { open = false; if (table) shell.met = com.boldblot.backgammonplyground.ui.components.MetRequest(null, false) else cmds.run(cmd) },
+                )
             }
             DropdownMenuItem(text = { Text("Race") }, onClick = { open = false; shell.openRace() })
         }
@@ -236,13 +281,46 @@ private fun ViewButton(cmds: CommandBoard, cmd: Cmd, icon: androidx.compose.ui.g
     ToolButton(icon, c.label ?: label, enabled = c.enabled, selected = c.checked == true, iconOnly = compact, keys = keys) { c.run() }
 }
 
-/** What the status bar says about a position: the pip counts and the score, from its XGID. */
-fun positionLine(xgid: String, pips: Boolean): String? = runCatching {
+/** Who is ahead in the race; the counts themselves are on the board. */
+fun pipLine(mine: Int, theirs: Int): String = when {
+    mine < theirs -> "You lead by ${theirs - mine}"
+    mine > theirs -> "You trail by ${mine - theirs}"
+    else -> "Even race"
+}
+
+/** The main window's title: what is on show, then the app. */
+@Composable
+fun windowTitle(shell: ShellState, gameVm: GameViewModel): String {
+    val tab = shell.tabs.selected
+    val what = if (tab.kind != TabKind.PLAY) tab.label else {
+        val game by gameVm.state.collectAsState()
+        game.match?.takeIf { shell.route == "game" }?.let { "${it.opponentLabel} · " + if (it.rules.isMoney) "money" else "${it.rules.length} pt" }
+    }
+    return if (what == null) APP_TITLE else "$what – $APP_TITLE"
+}
+
+const val APP_TITLE = "Backgammon PlyGround"
+
+/** "3-ply, fast · cube 4-ply": the levels of the view on show, checker play and cube. */
+fun levelLine(checker: com.boldblot.backgammonplyground.core.Depth, cube: com.boldblot.backgammonplyground.core.Depth): String =
+    checker.label() + if (cube.label(cube = true) == checker.label()) "" else " · cube ${cube.label(cube = true)}"
+
+/** All the background analysis there is, in decisions: done and in all; null when there is none. */
+fun analysisCount(work: Collection<com.boldblot.backgammonplyground.engine.WorkItem>, queueDone: Int, queueTotal: Int, folder: Pair<Int, Int>?, finished: Int = 0): Pair<Int, Int>? {
+    val jobs = work.filter { it.kind == com.boldblot.backgammonplyground.engine.WorkKind.MATCH || it.kind == com.boldblot.backgammonplyground.engine.WorkKind.SET }
+    val left = jobs.sumOf { it.left } + (queueTotal - queueDone) + (folder?.let { it.second - it.first } ?: 0)
+    if (left <= 0) return null
+    val total = jobs.sumOf { it.total } + (if (queueTotal > queueDone) queueTotal else 0) + (folder?.second ?: 0) + finished
+    return (total - left) to total
+}
+
+/** What the status bar says about a position: who is ahead and the score, from its XGID. */
+fun positionLine(xgid: String, pips: Boolean, /** The user is the other side of [xgid]. */ flipped: Boolean = false): String? = runCatching {
     val p = com.boldblot.backgammonplyground.core.PositionIds.parseXgid(xgid)
-    val me = com.boldblot.backgammonplyground.core.Player.HUMAN
-    val they = com.boldblot.backgammonplyground.core.Player.CPU
+    val me = if (flipped) com.boldblot.backgammonplyground.core.Player.CPU else com.boldblot.backgammonplyground.core.Player.HUMAN
+    val they = com.boldblot.backgammonplyground.core.Player.other(me)
     listOfNotNull(
-        "Pips ${p.board.pipCount(me)} – ${p.board.pipCount(they)}".takeIf { pips },
+        pipLine(p.board.pipCount(me), p.board.pipCount(they)).takeIf { pips },
         if (p.matchLength > 0) "${p.score[me]} – ${p.score[they]} to ${p.matchLength}" + (if (p.crawford) ", Crawford" else "") else "Money",
     ).joinToString("  ·  ")
 }.getOrNull()
@@ -254,8 +332,12 @@ fun viewHint(kind: TabKind, route: String?): String? = when (kind) {
     TabKind.MATCH -> "Page Down and Page Up step through the decisions, with Ctrl through the mistakes"
     TabKind.LIBRARY -> "Double-click reviews a match · right-click for more · Ctrl or Shift selects several"
     TabKind.TRANSCRIPTION -> "Type the dice, then click the checkers · Enter ends the turn"
-    TabKind.DEEP_DIVE -> null
-    else -> null
+    TabKind.POSITIONS -> "Double-click opens a position · drag it to a folder · right-click for more · Ctrl or Shift selects several"
+    TabKind.STATISTICS -> "Point at a graph for its numbers · a click on a match or a folder opens it"
+    TabKind.POSITION, TabKind.SET -> "Click a move to see it on the board · Page Down and Page Up go to the next and previous position"
+    TabKind.QUIZ -> "Click the checkers or press a number to answer · Enter goes on · right-click takes a checker back"
+    TabKind.ANALYZE -> "Left button: your checkers, right button: the opponent's · click the dice, cube or score"
+    TabKind.DEEP_DIVE -> "Click a point of the graph, or a cell, to see that position on the board"
 }
 
 @Composable
@@ -268,8 +350,19 @@ private fun StatusBar(shell: ShellState, gameVm: GameViewModel) {
             message = null
         }
     }
-    val game by gameVm.state.collectAsState()
     val s by shell.app.settings.settings.collectAsState(initial = Settings())
+    // The levels of the view on show: its own, the quiz's or the game's, else those for a match or an unlimited game.
+    val match = remember(shell.position) {
+        shell.position?.let { runCatching { com.boldblot.backgammonplyground.core.PositionIds.parseXgid(it).matchLength > 0 }.getOrNull() } ?: true
+    }
+    val level = when (shell.tabs.selected.kind) {
+        TabKind.QUIZ -> levelLine(s.quizCheckerDepth(match), s.quizCubeDepth(match))
+        TabKind.PLAY, TabKind.PRACTICE -> levelLine(
+            com.boldblot.backgammonplyground.core.Depth.of(com.boldblot.backgammonplyground.core.Depth.resolve(s.playCheckerCode, match)),
+            com.boldblot.backgammonplyground.core.Depth.of(com.boldblot.backgammonplyground.core.Depth.resolve(s.playCubeCode, match)),
+        )
+        else -> shell.levels?.let { levelLine(it.first, it.second) } ?: levelLine(s.checkerDepth(match), s.cubeDepth(match))
+    }
     val folder by FolderAnalysis.progress.collectAsState()
     val status = LocalStatus.current
     val grey = MaterialTheme.colorScheme.onSurfaceVariant
@@ -279,21 +372,16 @@ private fun StatusBar(shell: ShellState, gameVm: GameViewModel) {
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             // The engine the analyses here are made with.
-            Text("${s.puretdNet.engineName} · ${s.checkerDepth.label()}", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false, color = grey)
+            Text("${s.puretdNet.engineName} · $level", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false, color = grey)
             status.items.forEach { StatusEntry(it.text, it.progress, it.onStop) }
-            folder?.let { r ->
-                StatusEntry("Analyzing “${r.folder}” again: ${r.done} of ${r.total}", r.done / r.total.coerceAtLeast(1).toFloat()) { FolderAnalysis.stop() }
-            }
+            // All the background analysis in one line: imports, the game played now, queued decisions, a folder. A click lists them.
             val queue by shell.app.queue.state.collectAsState()
-            if (queue.left > 0) Box(Modifier.clickable { shell.openQueue() }.pointerHoverIcon(PointerIcon.Hand)) {
-                StatusEntry("Queue: ${queue.done} of ${queue.total}", queue.done / queue.total.toFloat(), null)
-            }
-            if (game.analysisLeft > 0) {
-                val id = game.match?.id ?: game.gameOver?.matchId
-                StatusEntry(
-                    "Background analysis: ${game.analysisLeft} left", null,
-                    id?.let { matchId -> { gameVm.stopAnalysis(matchId) } },
-                )
+            val work by shell.app.work.items.collectAsState()
+            val finished by shell.app.work.finished.collectAsState()
+            analysisCount(work.values, queue.done, queue.total, folder?.let { it.done to it.total }, finished)?.let { (done, total) ->
+                Box(Modifier.clickable { shell.openQueue() }.pointerHoverIcon(PointerIcon.Hand)) {
+                    StatusEntry("Analyzing: $done of $total", done / total.coerceAtLeast(1).toFloat(), null)
+                }
             }
             // A message for a few seconds, else what can be done here.
             val hint = if (shell.hints) viewHint(shell.tabs.selected.kind, shell.route) else null
@@ -302,7 +390,7 @@ private fun StatusBar(shell: ShellState, gameVm: GameViewModel) {
                 color = if (message != null) MaterialTheme.colorScheme.onSurface else grey, modifier = Modifier.weight(1f),
             )
             shell.position?.let { id ->
-                remember(id, s.showPips) { positionLine(id, s.showPips) }?.let { Text(it, style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false) }
+                remember(id, s.showPips, shell.positionFlipped) { positionLine(id, s.showPips, shell.positionFlipped) }?.let { Text(it, style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false) }
                 Text(
                     id, style = MaterialTheme.typography.labelMedium.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace), color = grey, maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -342,6 +430,12 @@ fun FrameWindowScope.AppMenuBar(shell: ShellState, gameVm: GameViewModel, onFull
     val recent by androidx.compose.runtime.produceState(emptyList<Pair<Long, String>>(), shell.recent, shell.tabs.list.size) {
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { shell.app.repository.recentMatches(shell.recent, 10) }.map { it.id to matchTitle(it) }
     }
+    val transcribing = shell.tabs.selected.kind == TabKind.TRANSCRIPTION && cmds.transcription != null
+    // Swing draws a menu that comes, but leaves one that goes on show until something else draws the bar.
+    LaunchedEffect(transcribing) {
+        androidx.compose.runtime.withFrameNanos {}
+        window.jMenuBar?.let { it.revalidate(); it.repaint() }
+    }
     MenuBar {
         Menu("File", mnemonic = 'F') {
             Item("New game…", shortcut = KeyShortcut(Key.N, ctrl = true), onClick = shell::newGame)
@@ -353,6 +447,7 @@ fun FrameWindowScope.AppMenuBar(shell: ShellState, gameVm: GameViewModel, onFull
             Menu("Open recent", enabled = recent.isNotEmpty()) {
                 for ((id, title) in recent) Item(title) { shell.open(plainReview(id)) }
             }
+            Item("Reopen last tabs", enabled = shell.tabsBefore.isNotEmpty(), onClick = shell::reopenTabs)
             Item("Import positions…", shortcut = KeyShortcut(Key.O, ctrl = true, shift = true)) {
                 FileDialogs.open("Import positions", com.boldblot.backgammonplyground.FileTypes.POSITIONS)?.let { app.openFile(it) }
             }
@@ -362,8 +457,7 @@ fun FrameWindowScope.AppMenuBar(shell: ShellState, gameVm: GameViewModel, onFull
             Item("Export matches…") { shell.exportMatches = true; shell.libraryOpen = true }
             Item("Export positions…") { shell.exportPositions = true; shell.positionsOpen = true }
             Separator()
-            // Lists left open would show what was there before the sync.
-            Item("Sync with phone…") { shell.libraryOpen = false; shell.positionsOpen = false; shell.statisticsOpen = false; shell.syncOpen = true }
+            Item("Sync with phone…") { shell.syncOpen = true }
             Separator()
             CmdItem(cmds, Cmd.SAVE_BOARD, "Save board picture…")
             CmdItem(cmds, Cmd.SAVE_TOP5, "Save board with top 5…")
@@ -402,10 +496,11 @@ fun FrameWindowScope.AppMenuBar(shell: ShellState, gameVm: GameViewModel, onFull
                 Separator()
                 for (i in com.boldblot.backgammonplyground.ToolbarIcons.entries) RadioButtonItem("${i.label} icons", selected = shell.toolbarIcons == i) { shell.toolbarLook(icons = i) }
             }
-            CheckboxItem("Review: analysis under the board", shell.analysisUnder) { shell.toggleAnalysisUnder() }
+            CheckboxItem("Analysis under the board (review)", shell.analysisUnder) { shell.toggleAnalysisUnder() }
             CheckboxItem("Hints in the status bar", shell.hints) { shell.toggleHints() }
             CheckboxItem("Side panel on the right", s.railRight) { v -> update { it.copy(railRight = v) } }
             Separator()
+            CheckboxItem("Every play open in the analysis", s.playsOpen) { v -> update { it.copy(playsOpen = v) } }
             CheckboxItem("Show pip counts", s.showPips) { v -> update { it.copy(showPips = v) } }
             CheckboxItem("Match score as away", s.scoreAway) { v -> update { it.copy(scoreAway = v) } }
             CheckboxItem("Crawford and DMP sign", s.crawfordSign) { v -> update { it.copy(crawfordSign = v) } }
@@ -444,7 +539,7 @@ fun FrameWindowScope.AppMenuBar(shell: ShellState, gameVm: GameViewModel, onFull
             CmdItem(cmds, Cmd.TOGGLE_STATS, "Exclude from statistics")
             CmdItem(cmds, Cmd.ABANDON, "Abandon match")
         }
-        cmds.transcription?.let { TranscriptionItems(it, s, ::update) }
+        if (transcribing) cmds.transcription?.let { TranscriptionItems(it, s, ::update) }
         Menu("Go", mnemonic = 'O') {
             CmdItem(cmds, Cmd.CLOSE_VIEW, "Back", KeyShortcut(Key.DirectionLeft, alt = true))
             Separator()
@@ -461,7 +556,7 @@ fun FrameWindowScope.AppMenuBar(shell: ShellState, gameVm: GameViewModel, onFull
             CmdItem(cmds, Cmd.FOLLOWING_GAME, "Next game")
         }
         Menu("Analyze", mnemonic = 'A') {
-            Item("Set up a position…", shortcut = KeyShortcut(Key.E, ctrl = true)) { shell.open("position") }
+            Item("Set up position", shortcut = KeyShortcut(Key.E, ctrl = true)) { shell.open("position") }
             Separator()
             CmdItem(cmds, Cmd.ANALYZE_NOW, "Analyze")
             CmdItem(cmds, Cmd.ANALYZE_ONE, "Analyze this decision deeper…")
@@ -473,8 +568,9 @@ fun FrameWindowScope.AppMenuBar(shell: ShellState, gameVm: GameViewModel, onFull
             Separator()
             CmdItem(cmds, Cmd.DEEP_DIVE, "Deep dive…")
             CmdItem(cmds, Cmd.SAVE_POSITION, "Save to My positions…")
-            CmdItem(cmds, Cmd.KEEP_POSITION, "Keep this error")
+            CmdItem(cmds, Cmd.KEEP_POSITION, "Save this error")
             CmdCheck(cmds, Cmd.LEARNED, "Learned")
+            CmdCheck(cmds, Cmd.FAVOURITE, "Favourite")
             CmdItem(cmds, Cmd.DELETE_POSITION, "Delete this position")
             CmdCheck(cmds, Cmd.SWAP_PLAYERS, "Swap players")
             Separator()
@@ -517,7 +613,7 @@ fun FrameWindowScope.AppMenuBar(shell: ShellState, gameVm: GameViewModel, onFull
             Item("Close tab", enabled = shell.tabs.current != PLAY_TAB, shortcut = KeyShortcut(Key.W, ctrl = true)) { shell.tabs.close(shell.tabs.current) }
             Separator()
             // What is open: a dot by the tab on show, and the lists that have a window.
-            for (t in shell.tabs.list) RadioButtonItem(t.title, selected = t.key == shell.tabs.current) { shell.tabs.select(t.key) }
+            for (t in shell.tabs.list) RadioButtonItem(t.label, selected = t.key == shell.tabs.current) { shell.tabs.select(t.key) }
             for (p in shell.places) if (p.inWindow && p.windowOpen) Item("${p.kind.title} (window)") { p.bringForward() }
             Item("Bring all to front") { bringAllToFront() }
         }

@@ -1,5 +1,6 @@
 package com.boldblot.backgammonplyground.ui.shell
 
+import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -54,6 +55,19 @@ fun bringAllToFront() {
     java.awt.Window.getWindows().filter { it is java.awt.Frame && it.isShowing && it !== active }.forEach { it.toFront() }
 }
 
+/** Where a window of this size stands beside [main] on its screen: right of it, left of it, or over its right side. */
+private fun besideMain(main: java.awt.Window?, width: Int, height: Int): WindowPosition {
+    if (main == null || !main.isShowing) return WindowPosition.PlatformDefault
+    val b = main.bounds
+    val screen = main.graphicsConfiguration.bounds
+    val x = when {
+        b.x + b.width + width <= screen.x + screen.width -> b.x + b.width
+        b.x - width >= screen.x -> b.x - width
+        else -> (b.x + b.width - width - 12).coerceAtLeast(screen.x)
+    }
+    return WindowPosition(x.dp, (b.y + 90).coerceAtMost((screen.y + screen.height - height).coerceAtLeast(screen.y)).dp)
+}
+
 /** A window that stays open beside the board and remembers its size and place under [name]. */
 @Composable
 private fun SeparateWindow(
@@ -63,12 +77,17 @@ private fun SeparateWindow(
     /** Counts the requests to open this window: each one brings it to the front. */
     raise: Int = 0,
     /** Esc closes the window once nothing in it takes the key. */
-    closeOnEscape: Boolean = true, minWidth: Int = 520, minHeight: Int = 400, content: @Composable FrameWindowScope.() -> Unit,
+    closeOnEscape: Boolean = true, minWidth: Int = 520, minHeight: Int = 400,
+    /** Shows the window's content as a tab of the main window again (null: it has none); [canGoBack]: it can now. */
+    onBack: (() -> Unit)? = null, canGoBack: Boolean = true,
+    /** The first time, it opens beside the main window where the screen has the room, else over its side panel. */
+    beside: Boolean = false, content: @Composable FrameWindowScope.() -> Unit,
 ) {
     val saved = remember { WindowPrefs.load(name, minWidth, minHeight) }
+    val main = LocalShell.current.mainWindow
     val state = rememberWindowState(
         size = DpSize((saved?.width ?: width).dp, (saved?.height ?: height).dp),
-        position = if (saved?.x != null && saved.y != null) WindowPosition(saved.x.dp, saved.y!!.dp) else WindowPosition.PlatformDefault,
+        position = if (saved?.x != null && saved.y != null) WindowPosition(saved.x.dp, saved.y!!.dp) else if (beside) remember { besideMain(main, width, height) } else WindowPosition.PlatformDefault,
     )
     // The size the window settles at after opening is the saved one plus its frame, so saving that would make the window grow each
     // time: the saved size is kept unless the user resized the window (as for the main window).
@@ -105,7 +124,13 @@ private fun SeparateWindow(
                 // Esc closes the window when nothing else takes it. Registered first, so it runs last: menus, dialogs and the
                 // view's own handlers (a selection, a level back) come before it.
                 BackHandler(enabled = closeOnEscape, onBack = onClose)
-                content()
+                if (onBack == null) content()
+                else androidx.compose.foundation.layout.Column {
+                    androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth(), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.End) {
+                        com.boldblot.backgammonplyground.ui.components.ToolButton(DockIcon, "Back to tab", enabled = canGoBack, onClick = onBack)
+                    }
+                    androidx.compose.foundation.layout.Box(Modifier.weight(1f)) { content() }
+                }
                 com.boldblot.backgammonplyground.FileDrop(window, LocalShell.current)
                 // Searches started here (an analysis in My positions, the quiz) can be watched and stopped here too.
                 val shell = LocalShell.current
@@ -119,9 +144,10 @@ private fun SeparateWindow(
 
 /** A match or game summary, in a window of its own: the board stays usable beside it. Each [raise] brings it to the front. */
 @Composable
-fun SummaryWindow(onClose: () -> Unit, raise: Int = 0, /** Enter: true when it pressed the summary's main button. */ onEnter: () -> Boolean = { false }, content: @Composable () -> Unit) {
+fun SummaryWindow(onClose: () -> Unit, raise: Int = 0, /** Enter: true when it pressed the summary's main button. */ onEnter: () -> Boolean = { false },
+    /** Shows it as a sub-tab of the match's review. */ onBack: (() -> Unit)? = null, content: @Composable () -> Unit) {
     SeparateWindow(
-        "summary", "Summary", 1000, 760, onClose = onClose, raise = raise,
+        "summary", "Summary", 1000, 760, onClose = onClose, raise = raise, onBack = onBack,
         keys = { e -> (e.key == Key.Enter || e.key == Key.NumPadEnter) && onEnter() },
     ) { content() }
 }
@@ -164,13 +190,23 @@ private fun AppDialog(title: String, width: Int, height: Int, onClose: () -> Uni
     }
 }
 
+private val DockIcon get() = androidx.compose.material.icons.Icons.AutoMirrored.Filled.ExitToApp
+
+/** What the [tool] shows, in the side panel ([docked]) or in its window. */
+@Composable
+fun ToolContent(tool: Tool, shell: ShellState, docked: Boolean) = when (tool) {
+    Tool.TEMP_MAP -> com.boldblot.backgammonplyground.ui.learning.TempMapWindow(shell, docked)
+    Tool.RACE -> com.boldblot.backgammonplyground.ui.learning.RaceContent(shell.racePosition ?: shell.position, flipped = shell.racePosition == null && shell.positionFlipped)
+    Tool.QUEUE -> com.boldblot.backgammonplyground.ui.review.QueueContent(shell.app, shell)
+}
+
 /** Every window and dialog the shell can have open, beside the main window in the composition. */
 @Composable
 fun ShellWindows(shell: ShellState, gameVm: GameViewModel) {
     val app = shell.app
     for ((place, w, h) in listOf(Triple(shell.library, 940, 640), Triple(shell.positions, 1060, 720), Triple(shell.statistics, 960, 760))) {
         if (place.inWindow && place.windowOpen) androidx.compose.runtime.key(place.key) {
-            SeparateWindow(place.key, place.kind.title, w, h, raise = place.requests, closeOnEscape = false, onClose = {
+            SeparateWindow(place.key, place.kind.title, w, h, raise = place.requests, closeOnEscape = false, onBack = place::toTab, onClose = {
                 if (place === shell.library) shell.libraryOpen = false
                 if (place === shell.positions) shell.positionsOpen = false
                 if (place === shell.statistics) { shell.statisticsOpen = false; shell.statisticsQuiz = false }
@@ -186,18 +222,17 @@ fun ShellWindows(shell: ShellState, gameVm: GameViewModel) {
             com.boldblot.backgammonplyground.ui.video.VideoPanel(video, undocked = true, onUndock = { shell.videoUndocked = false })
         }
     }
-    if (shell.queueOpen) {
-        SeparateWindow("queue", "Analysis queue", 560, 420, onClose = { shell.queueOpen = false }, raise = shell.queueRequests, minWidth = 420, minHeight = 260) {
-            com.boldblot.backgammonplyground.ui.review.QueueContent(app, shell)
-        }
-    }
-    if (shell.raceOpen) {
-        SeparateWindow("race", "Race", 520, 560, onClose = { shell.raceOpen = false }, raise = shell.raceRequests, minWidth = 440, minHeight = 360) {
-            com.boldblot.backgammonplyground.ui.learning.RaceContent(shell.racePosition ?: shell.position)
+    for (tool in Tool.entries) {
+        val state = shell.tool(tool)
+        if (state.open && state.out) androidx.compose.runtime.key(tool) {
+            SeparateWindow(
+                "tool-${tool.key}", tool.title, tool.width, tool.height, onClose = { shell.closeTool(tool) }, raise = state.requests, minWidth = 420, minHeight = 300,
+                beside = true, onBack = { shell.moveTool(tool, out = false) }, canGoBack = shell.canDock,
+            ) { ToolContent(tool, shell, docked = false) }
         }
     }
     if (shell.transcribeAsk) {
-        AppDialog("Transcribe video", 520, 460, onClose = { shell.transcribeAsk = false }) {
+        AppDialog("Transcribe video", 540, 290, onClose = { shell.transcribeAsk = false }) {
             com.boldblot.backgammonplyground.ui.transcribe.TranscribeStart(shell)
         }
     }
@@ -220,11 +255,6 @@ fun ShellWindows(shell: ShellState, gameVm: GameViewModel) {
             com.boldblot.backgammonplyground.ui.components.MetContent(away, post)
         }
     }
-    if (shell.tempOpen) {
-        SeparateWindow("tempmap", "Temperature map", 860, 640, onClose = { shell.tempOpen = false }, raise = shell.tempRequests, minWidth = 440, minHeight = 420) {
-            com.boldblot.backgammonplyground.ui.learning.TempMapWindow(shell)
-        }
-    }
     shell.quizSetup?.let { setup ->
         AppDialog("Quiz", 860, 660, onClose = { shell.quizSetup = null }) {
             QuizMenuScreen(
@@ -239,7 +269,7 @@ fun ShellWindows(shell: ShellState, gameVm: GameViewModel) {
         }
     }
     if (shell.aboutOpen) {
-        AppDialog("About", 620, 680, onClose = { shell.aboutOpen = false }) {
+        AppDialog("About Backgammon PlyGround", 620, 680, onClose = { shell.aboutOpen = false }) {
             val settings by app.settings.settings.collectAsState(initial = null)
             AboutScreen(
                 speedTest = settings?.let { speedTestLine(it) },

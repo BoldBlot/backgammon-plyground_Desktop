@@ -40,7 +40,7 @@ import kotlinx.coroutines.withContext
  * opens the review at a game's decision (its index in the record).
  */
 @Composable
-fun LibraryPreview(app: PlyGroundApp, m: MatchEntity, settings: Settings, onOpen: (game: Int, decision: Int) -> Unit) {
+fun LibraryPreview(app: PlyGroundApp, m: MatchEntity, settings: Settings, onDetails: () -> Unit, onOpen: (game: Int, decision: Int) -> Unit) {
     // Only for a selection that stays: going down the list loads nothing on the way.
     val games by produceState<List<Pair<com.boldblot.backgammonplyground.data.GameEntity, com.boldblot.backgammonplyground.core.GameState>>?>(null, m) {
         value = null
@@ -51,16 +51,18 @@ fun LibraryPreview(app: PlyGroundApp, m: MatchEntity, settings: Settings, onOpen
     val colors = boardColorsFor(settings)
     val factor = XgRules.errorFactor(m.length)
     val watched = Opponent.watchedNames(m.cpuLevel)
-    val me = watched?.first ?: settings.playerName.ifBlank { "Player" }
+    // An imported match keeps the user's name from its file.
+    val me = watched?.first ?: games?.firstNotNullOfOrNull { it.second.importedPlayer } ?: settings.playerName.ifBlank { "Player" }
     val them = watched?.second ?: Opponent.displayName(m.cpuLevel)
     val grey = MaterialTheme.colorScheme.onSurfaceVariant
     Column(Modifier.fillMaxSize().desktopVerticalScroll().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text("$me – $them · " + if (m.length == 0) "money" else "${m.length}-pt match", style = MaterialTheme.typography.titleSmall)
-        Text("${libraryDate(m)} · ${libraryResult(m)} ${m.humanScore}-${m.cpuScore}", style = MaterialTheme.typography.bodySmall, color = grey)
+        Text((libraryPlayed(m)?.let { "played ${com.boldblot.backgammonplyground.ui.components.dateText(it)}" } ?: "imported ${libraryDate(m)}") + " · ${libraryResult(m)} ${m.humanScore}-${m.cpuScore}", style = MaterialTheme.typography.bodySmall, color = grey)
         Text(
             "PR: $me ${LibraryView.pr(m.humanPerformance)?.let { fmt(it) } ?: "–"} · $them ${LibraryView.pr(m.cpuPerformance)?.let { fmt(it) } ?: "–"}",
             style = MaterialTheme.typography.bodyMedium,
         )
+        com.boldblot.backgammonplyground.ui.controls.TextButton(onClick = onDetails) { Text("Match details…") }
         val list = games
         if (list == null) return@Column
         if (list.isEmpty()) { Text("This match has no move records.", color = grey, style = MaterialTheme.typography.bodySmall); return@Column }

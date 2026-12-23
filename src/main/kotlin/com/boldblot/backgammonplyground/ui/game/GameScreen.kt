@@ -99,7 +99,7 @@ import com.boldblot.backgammonplyground.ui.controls.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import com.boldblot.backgammonplyground.ui.controls.IconButton
-import androidx.compose.material3.LinearProgressIndicator
+import com.boldblot.backgammonplyground.ui.controls.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import com.boldblot.backgammonplyground.ui.controls.OutlinedButton
@@ -150,6 +150,7 @@ import com.boldblot.backgammonplyground.data.MeterMode
 import com.boldblot.backgammonplyground.data.TrainingMode
 import com.boldblot.backgammonplyground.ui.board.ArrowColors
 import com.boldblot.backgammonplyground.ui.board.BoardGeometry
+import com.boldblot.backgammonplyground.ui.board.NUMBER_EDGE
 import com.boldblot.backgammonplyground.ui.board.BoardView
 import com.boldblot.backgammonplyground.ui.board.DiceView
 import com.boldblot.backgammonplyground.ui.board.arrowsFor
@@ -365,11 +366,10 @@ private fun ResignDialog(m: MatchState, onDismiss: () -> Unit, onResign: (WinTyp
 }
 
 private fun title(m: MatchState): String =
-    if (m.rules.isMoney) "Unlimited game" else "${m.rules.length}-point match"
+    "Game ${m.gameNumber} · " + if (m.rules.isMoney) "Unlimited" else "${m.rules.length}-point match"
 
 private fun subtitle(m: MatchState, inStats: Boolean): String =
-    "vs ${m.opponentLabel} · game ${m.gameNumber}" + (if (m.game.crawford) " · Crawford" else "") +
-        if (inStats) "" else " · not in statistics"
+    listOfNotNull("Crawford".takeIf { m.game.crawford }, "not in statistics".takeIf { !inStats }).joinToString(" · ")
 
 @Composable
 private fun NoMatch(onBack: () -> Unit) {
@@ -511,7 +511,7 @@ private fun GameContent(
     // The shown mistake: Space or Enter is its Continue button. Not on a "Try again" prompt, where the answer is still to come.
     val shownAt = remember(st.feedback) { System.nanoTime() }
     KeyHandler(
-        enabled = st.feedback != null && st.retry?.revealed != false && st.gameOver == null && !temp.isOpen,
+        enabled = st.feedback != null && st.retry?.revealed != false && st.gameOver == null && !temp.shown,
         help = listOf("Space, Enter" to "Continue after a mistake"),
     ) { e ->
         val key = e.key == Key.Spacebar || e.key == Key.Enter || e.key == Key.NumPadEnter
@@ -537,14 +537,15 @@ private fun GameContent(
     )
     BoardAndPanel(
         panelRight = st.settings.railRight,
-        board = { mod -> BoardArea(st, m, vm, mod, capture, askState, onBoardMoveButtons = st.settings.moveButtons != com.boldblot.backgammonplyground.data.ButtonPlace.PANEL, study = temp.board()) },
+        board = { mod -> BoardArea(st, m, vm, mod, capture, askState, onBoardMoveButtons = st.settings.moveButtons != com.boldblot.backgammonplyground.data.ButtonPlace.PANEL, study = temp.board().takeIf { temp.shown }) },
+        views = com.boldblot.backgammonplyground.ui.shell.practiceTab(temp, shell), onView = { temp.front = false },
     ) {
-        if (temp.isOpen) {
+        if (temp.shown) {
             TempMapPanel(temp, st.settings, Modifier.fillMaxSize())
             return@BoardAndPanel
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(if (vm.practice != null) "Practice" else title(m), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            Text(if (vm.practice != null) "Practice · ${title(m)}" else title(m), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
             Text("  " + subtitle(m, st.inStats), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         // A hint leaves play going: the status, Undo / Done and the chips stay above it.
@@ -572,6 +573,7 @@ private fun GameRecord(st: GameUiState, m: MatchState, vm: GameViewModel, modifi
     androidx.compose.foundation.lazy.LazyColumn(
         modifier.fillMaxWidth().padding(top = 6.dp).background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(6.dp)), state = list,
     ) {
+        if (rows.isEmpty()) item { Text("Moves appear here", Modifier.padding(10.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         items(rows.size) { at ->
             val (i, d) = rows[at]
             val mine = d.player == Player.HUMAN
@@ -721,6 +723,9 @@ private fun BoardArea(
                     onDrag = if (interactive) vm::drag else null,
                     onRightClick = if (interactive) vm::undo else null,
                     onDiceTap = if (interactive) vm::tapDice else null,
+                    // As the Double button, with its question first.
+                    onCubeTap = if (previewing || askState.value != null || !doubles(st, m)) null
+                    else ({ if (st.settings.confirmDouble) askState.value = CubeAsk.DOUBLE else vm.double() }),
                 )
                 // On-board buttons in the human's half of the board.
                 val w = maxWidth
@@ -756,7 +761,7 @@ private fun BoardArea(
                 if (onBoardMoveButtons && study == null) MoveButtonsOnBoard(st, vm, w, maxHeight, mirrored, pointW, buttonH, interactive)
                 // Pass to a double goes in the computer's half, next to the offered cube.
                 if (study == null && viewed == null && passShown(st, m) && asking == null) {
-                    val geo = BoardGeometry(w.value, maxHeight.value, mirrored)
+                    val geo = BoardGeometry(w.value, maxHeight.value, mirrored, NUMBER_EDGE)
                     Box(Modifier.offset(x = geo.cubeAside().second.dp).fillMaxHeight(), contentAlignment = Alignment.Center) {
                         FilledTonalButton(
                             onClick = { if (st.settings.confirmPass) asking = CubeAsk.PASS else vm.respond(false) },
@@ -779,7 +784,7 @@ private fun BoardArea(
                             .wrapContentWidth(unbounded = true)
                             .layout { measurable, constraints ->
                                 val p = measurable.measure(constraints)
-                                val geo = BoardGeometry(boardW.toPx(), boardH.toPx(), mirrored)
+                                val geo = BoardGeometry(boardW.toPx(), boardH.toPx(), mirrored, NUMBER_EDGE.dp.toPx())
                                 val top = signTop(
                                     geo, showBoard, dice, offeredCube(g), g.offeredCube != null, buttonsShown,
                                     p.width.toFloat(), p.height.toFloat(),
@@ -823,7 +828,7 @@ private fun MoveButtonsOnBoard(
     st: GameUiState, vm: GameViewModel, w: Dp, h: Dp, mirrored: Boolean, pointW: Dp, buttonH: Dp, interactive: Boolean,
 ) {
     if (!interactive || st.noLegalMove || st.feedback != null || st.autoFinishing) return
-    val geo = BoardGeometry(w.value, h.value, mirrored)
+    val geo = BoardGeometry(w.value, h.value, mirrored, NUMBER_EDGE)
     val label = buttonLabel(pointW)
     val pad = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp, vertical = 0.dp)
     if (st.steps.isNotEmpty()) {
@@ -969,8 +974,8 @@ private fun CubeConfirmBar(ask: CubeAsk, g: GameState, buttonH: Dp, onCancel: ()
  * Height of the on-board buttons on a board [w] × [h]: 40 dp, or less (down to 24 dp) to fit
  * between two five-checker stacks, as on a portrait board.
  */
-private fun buttonHeight(w: Dp, h: Dp): Dp {
-    val geo = BoardGeometry(w.value, h.value)
+internal fun buttonHeight(w: Dp, h: Dp): Dp {
+    val geo = BoardGeometry(w.value, h.value, edge = NUMBER_EDGE)
     val gap = geo.surfaceBottom - geo.surfaceTop - 20 * geo.radius
     return (gap - 4f).dp.coerceIn(24.dp, 40.dp)
 }
@@ -979,6 +984,11 @@ private fun buttonHeight(w: Dp, h: Dp): Dp {
 @Composable
 private fun buttonLabel(pointW: Dp): TextStyle =
     if (pointW < 36.dp) MaterialTheme.typography.labelMedium.copy(letterSpacing = 0.sp) else MaterialTheme.typography.labelLarge
+
+/** The human is about to roll and may double. */
+private fun doubles(st: GameUiState, m: MatchState): Boolean =
+    !st.busy && st.preview == null && !blocksPlay(st) && !st.autoFinishing && m.game.phase == Phase.PRE_ROLL && m.game.turn == Player.HUMAN &&
+        m.game.mayDouble(m.rules, m.score)
 
 /** The computer doubles the human: Pass shows in the computer's half, the offered cube beside it. */
 private fun passShown(st: GameUiState, m: MatchState): Boolean =
@@ -1076,11 +1086,7 @@ private fun CubeMistakeSign(st: GameUiState, m: MatchState) {
     // "Try again": the sign names the mistake but keeps the answer back.
     val hidden = st.retry?.revealed == false
     var open by remember(fb) { mutableStateOf(false) }
-    val (container, content) = when (fb.severity) {
-        Severity.BLUNDER -> ArrowColors.blunder to Color.White
-        Severity.ERROR -> CUBE_ERROR_YELLOW to Color.Black
-        else -> ArrowColors.inaccuracy to Color.Black
-    }
+    val (container, content) = mistakeSign(fb.severity)
     // Material's own button: a sign on the board keeps the board's size, not the controls'.
     androidx.compose.material3.Button(
         onClick = { if (!hidden) open = true },
@@ -1109,8 +1115,17 @@ private fun CubeMistakeSign(st: GameUiState, m: MatchState) {
     }
 }
 
-/** Yellow of the cube-error sign (the orange arrow colour reads as red at a glance). */
-private val CUBE_ERROR_YELLOW = Color(0xFFFFC928)
+/** A sign that names a mistake of level [s]: its fill and its text. */
+private fun mistakeSign(s: Severity): Pair<Color, Color> {
+    // The app's own colours: errors in yellow, as their orange arrow reads as red at a glance on a sign.
+    if (com.boldblot.backgammonplyground.ui.theme.Quality.colours === com.boldblot.backgammonplyground.ui.theme.SeverityColours.PLYGROUND) when (s) {
+        Severity.BLUNDER -> return ArrowColors.forSeverity(s) to Color.White
+        Severity.ERROR -> return Color(0xFFFFC928) to Color.Black
+        else -> {}
+    }
+    val fill = ArrowColors.forSeverity(if (s == Severity.NONE) Severity.INACCURACY else s)
+    return fill to com.boldblot.backgammonplyground.ui.theme.inkOn(fill)
+}
 private val NO_MOVE_GREY = Color(0xFFE6E9EC)
 private val FORCED_BLUE = Color(0xFF9CCBFF)
 private val SIGN_CORNER = 10.dp
@@ -1466,11 +1481,7 @@ private fun TryAgainCard(fb: Feedback, vm: GameViewModel) {
         Severity.ERROR -> "an error"
         else -> "not the best play"
     }
-    val (container, content) = when (fb.severity) {
-        Severity.BLUNDER -> ArrowColors.blunder to Color.White
-        Severity.ERROR -> CUBE_ERROR_YELLOW to Color.Black
-        else -> ArrowColors.inaccuracy to Color.Black
-    }
+    val (container, content) = mistakeSign(fb.severity)
     Card(
         Modifier.fillMaxWidth().padding(vertical = 6.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),

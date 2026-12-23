@@ -34,7 +34,7 @@ import com.boldblot.backgammonplyground.ui.controls.DropdownMenuItem
 import com.boldblot.backgammonplyground.ui.controls.FilterChip
 import androidx.compose.material3.Icon
 import com.boldblot.backgammonplyground.ui.controls.IconButton
-import androidx.compose.material3.LinearProgressIndicator
+import com.boldblot.backgammonplyground.ui.controls.LinearProgressIndicator
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import com.boldblot.backgammonplyground.ui.controls.OutlinedButton
@@ -92,23 +92,22 @@ private fun TempMapState.playText(d: Dice): String {
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun TempMapPanel(state: TempMapState, settings: Settings, modifier: Modifier = Modifier, onClose: () -> Unit = state::close) {
+fun TempMapPanel(state: TempMapState, settings: Settings, modifier: Modifier = Modifier, onClose: () -> Unit = state::close,
+    /** Set for the map: whether it shows a board of its own, and [onBoard] the switch. */
+    board: Boolean = false, onBoard: ((Boolean) -> Unit)? = null,
+) {
     val request = state.request ?: return
     val scene = state.scene ?: return
     BackHandler { onClose() }
     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
         Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = 4.dp, vertical = 2.dp)) {
-            val title = if (state.hits) "Rolls that hit" else if (state.practice) "Practice" else "Temperature map"
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                IconButton(onClick = onClose, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.Close, "Close") }
-            }
             Text(scene.title, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
             // Wraps in a narrow side column.
             FlowRow(Modifier.padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 FilterChip(selected = !state.after, onClick = { state.showAfter(false) }, enabled = request.before != null, label = { Text(request.beforeLabel, maxLines = 1) })
                 FilterChip(selected = state.after, onClick = { state.showAfter(true) }, enabled = request.after != null, label = { Text("After move", maxLines = 1) })
                 if (!state.hits) DepthChip(state.depth, state::changeDepth)
+                if (onBoard != null) FilterChip(selected = board, onClick = { onBoard(!board) }, label = { Text("Board", maxLines = 1) })
             }
             state.error?.let { e ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -167,7 +166,7 @@ private fun Modifier.shows(state: TempMapState, d: Dice): Modifier =
 private class GridSize(val wide: Boolean, val cellW: Dp, val cellH: Dp)
 
 private val LABEL = 14.dp
-private val SIDE = 76.dp
+private val SIDE = 90.dp
 
 private fun gridSize(width: Dp): GridSize {
     val wide = width >= 320.dp
@@ -295,7 +294,7 @@ private fun SelectedLine(state: TempMapState) {
         Text("$d:  ${state.playText(d)}    ${full(p.equity)}", style = MaterialTheme.typography.titleSmall, color = Color(0xFF1A73E8), modifier = Modifier.padding(top = 6.dp))
     } else if (state.plays.isNotEmpty()) {
         Text(
-            "Click a roll to see the play on the board. Colours are for the side rolling, against the average.",
+            "Click a roll to see its play. Colours are for the side rolling, against the average.",
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp),
         )
     }

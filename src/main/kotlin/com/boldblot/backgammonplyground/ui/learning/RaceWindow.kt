@@ -28,9 +28,12 @@ import java.util.Locale
 /** One player's bear-off figures; null until worked out, or while a checker is outside home. */
 private data class BearingOff(val rolls: Double, val epc: Double)
 
-/** The Race window: both players' counts for the position [xgid], and the race formulas for the player on roll. */
+/**
+ * Race: both players' counts for the position [xgid], and the race formulas for the player on roll. [flipped]: the position is written
+ * from the side of the player at the top.
+ */
 @Composable
-fun RaceContent(xgid: String?) {
+fun RaceContent(xgid: String?, flipped: Boolean = false) {
     val position = remember(xgid) { xgid?.let { runCatching { PositionIds.parseXgid(it) }.getOrNull() } }
     Column(Modifier.fillMaxSize().desktopVerticalScroll().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (position == null) {
@@ -38,11 +41,21 @@ fun RaceContent(xgid: String?) {
             return@Column
         }
         val board = position.board
+        val players = if (flipped) listOf(Player.CPU, Player.HUMAN) else listOf(Player.HUMAN, Player.CPU)
         if (!board.isRace()) {
-            Text("The position on the board has contact: these figures are for races, where neither side can hit.", style = MaterialTheme.typography.bodyMedium)
+            val pips = players.map { board.pipCount(it) }
+            TableRow("", "Bottom", "Top", bold = true)
+            TableRow("Pip count", *pips.map { "$it" }.toTypedArray())
+            TableRow("Difference", *listOf(pips[0] - pips[1], pips[1] - pips[0]).map { "%+d".format(Locale.US, it) }.toTypedArray())
+            // Against the count of the player ahead, as the usual 8-9-12 rule has it.
+            TableRow("In percent of the leader's", *listOf(pips[0] - pips[1], pips[1] - pips[0]).map { "%+.1f%%".format(Locale.US, 100.0 * it / pips.min().coerceAtLeast(1)) }.toTypedArray())
+            TableRow("Crossovers to come home", *players.map { "${RaceCounts.crossovers(board, it)}" }.toTypedArray())
+            Text(
+                "There is still contact. Effective pip counts and the Keith, Thorp and Trice rules come up here once neither side can hit.",
+                Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             return@Column
         }
-        val players = listOf(Player.HUMAN, Player.CPU)
         val home = players.map { Bearoff.home(board, it) != null }
         val off = key(board) { bearingOff(board) }
         fun figure(p: Int, value: (BearingOff) -> Double) = when {
@@ -57,7 +70,7 @@ fun RaceContent(xgid: String?) {
         if (false in home) Text("EPC needs all checkers at home.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         val verdicts = RaceCounts.of(board, position.onRoll) ?: return@Column
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
-        Text("For the ${if (position.onRoll == Player.HUMAN) "bottom" else "top"} player, on roll.", style = MaterialTheme.typography.bodySmall)
+        Text("For the ${if (position.onRoll == players[0]) "bottom" else "top"} player, on roll.", style = MaterialTheme.typography.bodySmall)
         TableRow("", *verdicts.map { it.name }.toTypedArray(), bold = true)
         TableRow("Counts", *verdicts.map { "${it.roller} : ${it.opponent}" }.toTypedArray())
         TableRow("Double", *verdicts.map { yes(it.double) }.toTypedArray())

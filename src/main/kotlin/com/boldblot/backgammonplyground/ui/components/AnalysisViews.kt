@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Info
@@ -72,6 +73,12 @@ val LocalErrorUnit = staticCompositionLocalOf { ErrorUnit.EQ }
 
 /** Cube decisions from played-out games show a small ± that opens their standard error (Settings → Analysis). */
 val LocalCubeSpread = staticCompositionLocalOf { false }
+
+/** A bar of the chances with every play of a list (Preferences → Analysis); off, a play shows its chances when it is clicked. */
+val LocalChancesBars = staticCompositionLocalOf { false }
+
+/** Every play of a list is open with both players' chances (Preferences → Analysis, View menu). */
+val LocalPlaysOpen = staticCompositionLocalOf { false }
 /** Settings → Display: shared pictures print the chances under each play. */
 val LocalShareChances = staticCompositionLocalOf { true }
 /** Shared pictures dark (dark grey, light text) or light. */
@@ -120,8 +127,8 @@ fun SeverityBadge(severity: Severity, error: Float?, modifier: Modifier = Modifi
 @Composable
 private fun dark(): Boolean = isDarkTheme()
 
-/** The pale fill of a severity (the dark theme's colours), for pills and tinted rows. */
-fun severityFill(s: Severity): Color = Quality.color(s, dark = true)
+/** The fill of a severity, for pills and tinted rows; both draw it half through. */
+fun severityFill(s: Severity): Color = Quality.colours.let { if (it === com.boldblot.backgammonplyground.ui.theme.SeverityColours.PLYGROUND) it.of(s).dark else it.of(s).board }
 
 /**
  * A number or label in a pill tinted with [severity]'s colour (the analysis lists, the move list,
@@ -143,7 +150,7 @@ fun ErrorPill(
     ) {
         Text(
             text,
-            color = if (dark) severityColor(severity) else Color(0xFF141414),
+            color = if (dark) com.boldblot.backgammonplyground.ui.theme.pillInk(severity, 0.30f) else Color(0xFF141414),
             style = style.copy(
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(
@@ -256,7 +263,11 @@ fun ChancesRows(probs: List<Float>, roller: Pair<Color, Color>, other: Pair<Colo
 /** A small grey tag after a play ("you", "played", "my answer"). */
 @Composable
 private fun Tag(text: String) {
-    Text("$text  ", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+    // A long name is cut: the play and its error have the room first.
+    Text(
+        text, Modifier.padding(end = 6.dp).widthIn(max = 110.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1, overflow = TextOverflow.Ellipsis,
+    )
 }
 
 /** "64.6% (G 23.4% B 0.5%)" style odds for the mover and the opponent. */
@@ -269,8 +280,8 @@ fun odds(probs: List<Float>): Pair<String, String> {
 /**
  * Ranked candidate plays. [board] is the position before the move, [player] the mover.
  * [factor] is the 1-point-match error factor used to colour the rows. With [detailed],
- * each row also shows win / gammon / backgammon chances for both sides (dots in the
- * players' checker colours).
+ * the play clicked also shows win / gammon / backgammon chances for both sides (dots in the
+ * players' checker colours); with [LocalChancesBars] every play has a bar of them.
  */
 @OptIn(ExperimentalLayoutApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
@@ -311,7 +322,10 @@ fun CandidateList(
     // Where there is room the chances stand beside the play instead of below it.
     val wide = maxWidth >= 620.dp
     val both = maxWidth >= 880.dp
-    val open = selectedIndex ?: highlightIndex.takeIf { !oneLine }
+    // As in eXtreme Gammon: a line a play with its error; the play clicked opens and shows both players' chances.
+    val bars = LocalChancesBars.current && !oneLine
+    val open = selectedIndex ?: highlightIndex.takeIf { bars }
+    val allOpen = LocalPlaysOpen.current
     val best = analysis.bestEquity
     val window = androidx.compose.ui.platform.LocalWindowInfo.current
     // The mouse wheel steps through the plays shown (card #21), as the arrow keys step the selection elsewhere. At the first and
@@ -386,7 +400,7 @@ fun CandidateList(
                         if (onDeepen != null) it.combinedClickable(onClick = click, onLongClick = { onDeepen(i, c) })
                         else if (onSelect != null) it.clickable(onClick = click) else it
                     }
-                    .padding(horizontal = 8.dp, vertical = if (oneLine) 3.dp else 4.dp),
+                    .padding(horizontal = 8.dp, vertical = if (bars) 4.dp else 3.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     DepthIcon(depth, Modifier.size(width = 12.dp, height = 14.dp), xg = com.boldblot.backgammonplyground.core.XgImport.rollerDots(c, analysis), book = com.boldblot.backgammonplyground.core.XgImport.isBook(c, analysis), rollout = com.boldblot.backgammonplyground.core.XgImport.isRollout(c, analysis))
@@ -406,7 +420,7 @@ fun CandidateList(
                     // In columns: the chances as a bar and in numbers (both players' where they fit), then the equity.
                     val columns = detailed && wide && !oneLine
                     if (columns) {
-                        ChancesBar(c.probs, moverColor, opponentColor, Modifier.width(150.dp))
+                        if (bars) ChancesBar(c.probs, moverColor, opponentColor, Modifier.width(150.dp))
                         val (me, them) = odds(c.probs)
                         for (side in if (both) listOf(me, them) else listOf(me)) Text(
                             side, Modifier.width(172.dp).padding(start = 10.dp), maxLines = 1, softWrap = false,
@@ -418,17 +432,21 @@ fun CandidateList(
                         else ErrorPill("(${errText(diff)})", sev, mono = true)
                     }
                 }
-                if (detailed && !wide && !oneLine) Row(Modifier.padding(start = 36.dp, top = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (detailed && !wide && bars) Row(Modifier.padding(start = 36.dp, top = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                     ChancesBar(c.probs, moverColor, opponentColor, Modifier.weight(1f).height(6.dp))
                     Text("  ${pct(c.probs[0])}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                 }
-                // The numbers of the play looked at; the bars show the others'.
-                if (detailed && (!wide || oneLine) && i == open) {
+                // The numbers of the play looked at.
+                if (detailed && (!wide || oneLine) && (allOpen || i == open)) {
                     val (me, them) = odds(c.probs)
                     FlowRow(Modifier.padding(start = 36.dp, top = 2.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         OddsChip(moverColor, moverRim, me)
                         OddsChip(opponentColor, opponentRim, them)
                     }
+                    if (!bars) Text(
+                        "${depth.label()} · equity ${eq(c.equity)}" + if (i == 0) "" else " (${errText(diff)})", Modifier.padding(start = 36.dp),
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+                    )
                 }
             }
             }

@@ -23,9 +23,20 @@ class BackgroundWork {
     private val _items = MutableStateFlow<Map<String, WorkItem>>(emptyMap())
     val items: StateFlow<Map<String, WorkItem>> = _items.asStateFlow()
 
+    private val _finished = MutableStateFlow(0)
+    /** Decisions of the matches and sets that are done while others still run, so that the count of all of it never goes back. */
+    val finished: StateFlow<Int> = _finished.asStateFlow()
+
     fun put(item: WorkItem) = _items.update { it + (item.key to item) }
 
-    fun remove(key: String) = _items.update { it - key }
+    fun remove(key: String) {
+        val old = _items.value[key] ?: return
+        _items.update { it - key }
+        fun counted(w: WorkItem) = w.kind == WorkKind.MATCH || w.kind == WorkKind.SET
+        if (_items.value.values.none(::counted)) _finished.value = 0
+        // The last report of a job that ended by itself had a few left; one that was stopped counts what it did.
+        else if (counted(old)) _finished.update { it + if (old.left <= maxOf(5, old.total / 20)) old.total else old.total - old.left }
+    }
 
     /** Stops every job (Data and help → Stop). */
     fun stopAll() {

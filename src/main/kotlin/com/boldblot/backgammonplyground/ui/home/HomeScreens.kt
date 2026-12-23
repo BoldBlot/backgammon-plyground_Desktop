@@ -1,5 +1,8 @@
 package com.boldblot.backgammonplyground.ui.home
 
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.ArrowDropDown
 import com.boldblot.backgammonplyground.ui.components.ChipGapH
 import com.boldblot.backgammonplyground.ui.components.ChipGapV
 import androidx.compose.material3.Surface
@@ -163,7 +166,6 @@ import com.boldblot.backgammonplyground.ui.review.keepBlunder
 import com.boldblot.backgammonplyground.core.Player
 import androidx.compose.material.icons.filled.Check
 import kotlinx.coroutines.launch
-import java.text.DateFormat
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
@@ -171,7 +173,6 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import com.boldblot.backgammonplyground.data.LibraryView
-import java.util.Date
 
 /** The user manual on the website. */
 const val MANUAL_URL = "https://boldblot.com/plyground/manual/"
@@ -205,7 +206,9 @@ fun HistoryScreen(
     val pendingSet by app.pendingSet.collectAsState()
     LaunchedEffect(pendingSet != null) { if (pendingSet != null) setsShown = true }
     var matches by remember { mutableStateOf<List<MatchEntity>?>(null) }
-    var search by remember { mutableStateOf("") }
+    // Kept while another tab is on show: the search, the selected matches, the order and the place in the list.
+    val kept = com.boldblot.backgammonplyground.ui.shell.rememberInTab("library") { LibraryKept() }
+    var search by kept.search
     val searchFocus = remember { androidx.compose.ui.focus.FocusRequester() }
     val listFocus = remember { androidx.compose.ui.focus.FocusRequester() }
     // Exactly one match asked for (dropped or File → Import): it is opened once imported.
@@ -213,20 +216,23 @@ fun HistoryScreen(
     var toDelete by remember { mutableStateOf<List<MatchEntity>>(emptyList()) }
     var summaryOf by remember { mutableStateOf<MatchEntity?>(null) }
     var summaryRaise by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    var detailsOf by remember { mutableStateOf<MatchEntity?>(null) }
+    // Counts changes of details, some of which the match's row does not show.
+    var detailsSaved by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     var clear by remember { mutableStateOf<ClearKind?>(null) }
-    var selection by remember { mutableStateOf(com.boldblot.backgammonplyground.ui.components.RowSelection<Long>()) }
+    var selection by kept.selection
     var exporting by remember { mutableStateOf(false) }
-    var sortBy by remember { mutableStateOf(LibraryColumn.DATE) }
-    var ascending by remember { mutableStateOf(false) }
+    var sortBy by kept.sortBy
+    var ascending by kept.ascending
     val settings by app.settings.settings.collectAsState(initial = null)
     val scope = rememberCoroutineScope()
     // Importing match files (.mat or .xg): picked here or from the File menu (several at once), dropped, or opened with PlyGround.
-    // [queue]: files imported one by one, a dialog each; [batch]: several files with a player in common, one dialog.
+    // [queue]: one file with its dialog; [batch]: several files, in one dialog.
     var queue by remember { mutableStateOf<List<MatchFileRead>>(emptyList()) }
     var batch by remember { mutableStateOf<List<MatchFileRead>?>(null) }
     var importError by remember { mutableStateOf<String?>(null) }
     var importDone by remember { mutableStateOf<String?>(null) }
-    /** Files read for import: one goes to its own dialog, several with a player in common to one dialog. */
+    /** Files read for import: one goes to its own dialog, several to one dialog together. */
     fun startImport(files: List<MatchFileRead>, failed: List<String>) {
         if (failed.isNotEmpty()) {
             importError = if (files.isEmpty() && failed.size == 1) failed.single().substringAfter(": ")
@@ -234,7 +240,7 @@ fun HistoryScreen(
         }
         openImported = files.size == 1 && failed.isEmpty()
         when {
-            files.size > 1 && MatchFileRead.commonNames(files).isNotEmpty() -> batch = files
+            files.size > 1 -> batch = files
             else -> queue = files
         }
     }
@@ -297,7 +303,7 @@ fun HistoryScreen(
         }
     }
     val libFilter = LibraryFilter.decode(settings?.libraryFilter ?: "")
-    val list = matches?.filter { libFilter.passes(it) && LibraryView.found(search, Opponent.displayName(it.cpuLevel), it.length, libraryDate(it)) }
+    val list = matches?.filter { libFilter.passes(it) && LibraryView.found(search, Opponent.displayName(it.cpuLevel), it.length, libraryDate(it) + " " + libraryPlayed(it)?.let { d -> com.boldblot.backgammonplyground.ui.components.dateText(d) }.orEmpty()) }
         ?.let { librarySorted(it, sortBy, ascending) }
     val columns = libraryColumns(shell.lists.columns)
     val order = list.orEmpty().map { it.id }
@@ -317,8 +323,9 @@ fun HistoryScreen(
     }
     Column(Modifier.fillMaxSize()) {
     Column(Modifier.weight(1f).then(find).then(undo)) {
-        Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
-            Row(Modifier.fillMaxWidth().height(40.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        // The main toolbar has an Import button of its own.
+        val alone = com.boldblot.backgammonplyground.ui.shell.LocalTab.current == null || !shell.toolbarVisible
+        com.boldblot.backgammonplyground.ui.shell.ViewTools {
                 // Matches, or Sets (series of positions imported together).
                 com.boldblot.backgammonplyground.ui.components.ToolButton(Icons.AutoMirrored.Filled.LibraryBooks, "Matches", selected = !setsShown) { setsShown = false }
                 com.boldblot.backgammonplyground.ui.components.ToolButton(Icons.Default.Folder, "Sets", selected = setsShown) { setsShown = true }
@@ -327,7 +334,7 @@ fun HistoryScreen(
                     com.boldblot.backgammonplyground.ui.components.ToolButton(Icons.Default.FileOpen, "Import a set…") { importingSet = true }
                     Spacer(Modifier.weight(1f))
                 } else {
-                com.boldblot.backgammonplyground.ui.components.ToolButton(Icons.Default.FileOpen, "Import…") { matchPicker.launch(Unit) }
+                if (alone) com.boldblot.backgammonplyground.ui.components.ToolButton(Icons.Default.FileOpen, "Import…") { matchPicker.launch(Unit) }
                 val n = selection.selected.size
                 com.boldblot.backgammonplyground.ui.components.ToolButton(Icons.Default.Folder, if (n > 0) "Export $n…" else "Export…", enabled = n > 0 && !exporting) { folderPicker.launch(Unit) }
                 com.boldblot.backgammonplyground.ui.components.ToolButton(Icons.Default.DoneAll, "Select all", enabled = order.isNotEmpty()) {
@@ -337,8 +344,10 @@ fun HistoryScreen(
                 Box {
                     com.boldblot.backgammonplyground.ui.components.ToolButton(Icons.Default.DeleteSweep, "Clear…", enabled = !list.isNullOrEmpty()) { menu = true }
                     DropdownMenu(menu, onDismissRequest = { menu = false }) {
+                        // Wider than a menu's usual most, so that each choice stands on one line.
+                        val wide = 360.dp * androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceAtLeast(1f)
                         for (k in listOf(ClearKind.GAME_RECORDS, ClearKind.STATISTICS, ClearKind.MATCHES)) {
-                            DropdownMenuItem(text = { Text(k.title) }, onClick = { menu = false; clear = k })
+                            DropdownMenuItem(text = { Text(k.title, maxLines = 1) }, modifier = Modifier.width(wide), onClick = { menu = false; clear = k })
                         }
                     }
                 }
@@ -354,13 +363,11 @@ fun HistoryScreen(
                 com.boldblot.backgammonplyground.ui.controls.FilterChip(
                     selected = shell.lists.libraryPreview, onClick = { shell.lists { it.copy(libraryPreview = !it.libraryPreview) } }, label = { Text("Preview") },
                 )
-                com.boldblot.backgammonplyground.ui.components.ToolButton(Icons.Default.Settings, "Library limit…") {
+                com.boldblot.backgammonplyground.ui.components.ToolButton(Icons.Default.Tune, "Library limit…") {
                     shell.openPreferences(SettingsGroup.DATA)
                 }
                 }
-            }
         }
-        HorizontalDivider()
         if (setsShown) {
             // A set opens on the main board, like a folder's list.
             com.boldblot.backgammonplyground.ui.sets.SetsPane(app, importingSet, { importingSet = false }, { id -> shell.open("sets/$id") }, Modifier.weight(1f).fillMaxWidth())
@@ -377,24 +384,35 @@ fun HistoryScreen(
             transcribe = { m -> shell.transcribe(matchId = m.id) },
             summary = { m -> com.boldblot.backgammonplyground.AppLog.i("Match library summary opened: match=${m.id}"); summaryOf = m; summaryRaise++ },
             quiz = { m -> shell.open("gamequizmenu?match=${m.id}") },
+            level = { m -> kept.levels.getOrPut(m.id to m.humanPerformance) { withContext(Dispatchers.IO) { runCatching { analysisLevel(app.repository.games(m.id).map { it.second }) }.getOrNull() } ?: "yes" } },
             favourite = { rows, on -> scope.launch { rows.forEach { app.repository.setFavourite(it.id, on) }; reload() } },
             stats = { rows, on -> scope.launch { rows.forEach { app.repository.setInStats(it.id, on) }; reload() } },
             delete = { toDelete = it },
+            details = { m -> detailsOf = m },
         )
         val table: @Composable (Modifier) -> Unit = { m ->
-            if (list != null) LibraryTable(
+            if (list != null && matches.isNullOrEmpty()) Column(m.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                // Nothing yet: what fills the library.
+                Text("Matches you play or import are kept here.", style = MaterialTheme.typography.bodyMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    com.boldblot.backgammonplyground.ui.controls.Button(onClick = { matchPicker.launch(Unit) }) { Text("Import matches…") }
+                    com.boldblot.backgammonplyground.ui.controls.OutlinedButton(onClick = shell::newGame) { Text("New game") }
+                }
+            }
+            else if (list != null && list.isEmpty()) Text("No match passes the filter.", m.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            else if (list != null) LibraryTable(
                 list, columns, onColumns = { c, save -> shell.lists(save) { it.copy(columns = encodeColumns(c)) } },
                 sortBy = sortBy, ascending = ascending,
                 onSort = { c -> if (sortBy == c) ascending = !ascending else { sortBy = c; ascending = c == LibraryColumn.MATCH || c == LibraryColumn.OPPONENT } },
-                selection = selection, onSelect = { selection = it }, focus = listFocus, progress = analysisProgress, actions = actions, modifier = m,
+                state = kept.scroll, selection = selection, onSelect = { selection = it }, focus = listFocus, progress = analysisProgress, actions = actions, modifier = m,
             )
         }
         val preview: @Composable () -> Unit = {
             val id = selection.cursor?.takeIf { it in selection.selected } ?: selection.selected.firstOrNull()
             val m = list?.firstOrNull { it.id == id }
             val s = settings
-            if (m != null && s != null) androidx.compose.runtime.key(m.id) {
-                LibraryPreview(app, m, s) { game, decision -> shell.open("review/${m.id}?game=$game&decision=$decision") }
+            if (m != null && s != null) androidx.compose.runtime.key(m.id, detailsSaved) {
+                LibraryPreview(app, m, s, onDetails = { detailsOf = m }) { game, decision -> shell.open("review/${m.id}?game=$game&decision=$decision") }
             } else Text("Select a match to see it here.", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         androidx.compose.foundation.layout.BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
@@ -495,34 +513,33 @@ fun HistoryScreen(
         }
     }
     if (importError == null) batch?.let { files ->
-        val common = MatchFileRead.commonNames(files)
-        val firstColumn = files.first().match.names.getOrNull(if (settings?.meFirstInFiles == true) 0 else 1)
         val storedProfiles = remember(settings?.playerProfilesJson) {
             com.boldblot.backgammonplyground.core.Profiles.decode(settings?.playerProfilesJson.orEmpty())
         }
-        val (defaultName, matchedMe) = remember(common, firstColumn, storedProfiles, settings?.playerName) {
-            com.boldblot.backgammonplyground.core.Profiles.pickDefaultName(
-                common, firstColumn, storedProfiles, settings?.playerName ?: "Player",
-            )
+        val s = settings ?: return@let
+        // Who the user is in each file: their name, or a player all the files share, or the usual column.
+        val defaults = remember(files, storedProfiles, s.playerName) {
+            val common = MatchFileRead.commonNames(files)
+            val column = if (s.meFirstInFiles) 0 else 1
+            val name = if (common.isEmpty()) null else
+                com.boldblot.backgammonplyground.core.Profiles.pickDefaultName(common, files.first().match.names.getOrNull(column), storedProfiles, s.playerName).first
+            files.map { f ->
+                f.match.names.indexOf(name).takeIf { name != null && it >= 0 }
+                    ?: com.boldblot.backgammonplyground.core.Profiles.pickDefaultIndex(f.match.names, storedProfiles, s.playerName, column).first
+            }
         }
-        LaunchedEffect(files.size, defaultName) {
-            AppLog.i("Import: multi-file (${files.size}) default picked (me profile match=$matchedMe)")
-        }
-        MatchesImportDialog(
-            files, common,
-            defaultYou = defaultName,
-            onDismiss = { batch = null }, settings = settings,
-        ) { name, both, levels ->
+        MatchesImportDialog(files, defaults, onDismiss = { batch = null }, settings = s) { sides, both, levels ->
             batch = null
             scope.launch {
                 val done = mutableListOf<Pair<MatchFileRead, MatImport.ImportedMatch>>()
                 val failed = mutableListOf<String>()
-                for (f in files) {
+                files.forEachIndexed { i, f ->
                     // The levels are for "you" and the other player; [levels] is in that order.
-                    runCatching { importFile(f, f.match.names.indexOf(name), both, levels) }
+                    runCatching { importFile(f, sides[i], both, levels) }
                         .onSuccess { done += f to it }
                         .onFailure { failed += "${f.name}: ${it.message ?: "The match could not be read."}" }
                 }
+                AppLog.i("Import: ${done.size} of ${files.size} files imported together")
                 reload()
                 importDone = MatchFileRead.summary(done, failed)
             }
@@ -553,11 +570,17 @@ fun HistoryScreen(
             }
         }
     }
+    detailsOf?.let { m ->
+        MatchDetailsDialog(
+            app, m, settings?.playerName ?: "Player",
+            onSaved = { detailsSaved++; scope.launch { reload() } }, onDismiss = { detailsOf = null },
+        )
+    }
     summaryOf?.let { m ->
         com.boldblot.backgammonplyground.ui.review.SavedSummaryDialog(
             app, m.id, gameNumber = null, startWithMatch = true, onDismiss = { summaryOf = null },
             onQuiz = { summaryOf = null; shell.open("gamequizmenu?match=${m.id}") },
-            raise = summaryRaise,
+            raise = summaryRaise, onBack = { summaryOf = null; shell.summaryOf = m.id; shell.open(com.boldblot.backgammonplyground.ui.shell.plainReview(m.id)) },
         )
     }
     toDelete.takeIf { it.isNotEmpty() }?.let { rows ->
@@ -571,6 +594,39 @@ fun HistoryScreen(
     }
 }
 
+/** What the Match Library keeps while another tab is on show. */
+class LibraryKept {
+    val search = mutableStateOf("")
+    val selection = mutableStateOf(com.boldblot.backgammonplyground.ui.components.RowSelection<Long>())
+    val sortBy = mutableStateOf(LibraryColumn.DATE)
+    val ascending = mutableStateOf(false)
+    val scroll = androidx.compose.foundation.lazy.LazyListState()
+    /** The analysis levels read so far, by match and its performance (which changes when it is analyzed again). */
+    val levels = java.util.concurrent.ConcurrentHashMap<Pair<Long, String?>, String>()
+}
+
+/** The folder errors are saved into, as a small list; the choice is the one of Preferences → My positions → Sort into. */
+@Composable
+internal fun FolderChoice(sort: ErrorsSort, onChange: (ErrorsSort) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        com.boldblot.backgammonplyground.ui.controls.OutlinedButton(onClick = { open = true }, contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 10.dp, end = 4.dp)) {
+            Text("Folder: " + folderName(sort), maxLines = 1)
+            Icon(Icons.Default.ArrowDropDown, "Choose the folder", Modifier.size(20.dp))
+        }
+        DropdownMenu(open, onDismissRequest = { open = false }) {
+            listOf(ErrorsSort.SPLIT, ErrorsSort.NO_FOLDER).forEach { v ->
+                DropdownMenuItem(
+                    text = { Text(folderName(v)) }, trailingIcon = if (v == sort) ({ Icon(Icons.Default.Check, "chosen", Modifier.size(16.dp)) }) else null,
+                    onClick = { open = false; onChange(v) },
+                )
+            }
+        }
+    }
+}
+
+private fun folderName(sort: ErrorsSort) = if (sort == ErrorsSort.SPLIT) "Checker and Cube" else "none"
+
 /**
  * New errors (from My positions): the errors from games, to go through, delete the ones not worth
  * keeping and add the rest to My positions, which takes them off this list. Long-press selects
@@ -583,7 +639,8 @@ fun NewErrorsScreen(
     /** New Marked: the positions marked while playing. */ marked: Boolean = false,
 ) {
     var errors by remember { mutableStateOf<List<SavedBlunder>?>(null) }
-    var selection by remember { mutableStateOf(com.boldblot.backgammonplyground.ui.components.RowSelection<Long>()) }
+    val kept = com.boldblot.backgammonplyground.ui.shell.rememberInTab(if (marked) "marked" else "errors") { com.boldblot.backgammonplyground.ui.positions.ListKept() }
+    var selection by kept.selection
     var clear by remember { mutableStateOf<ClearKind?>(null) }
     // Errors to delete, waiting for the confirmation: the selection, or (all) what the list shows.
     var discard by remember { mutableStateOf<Pair<List<Long>, Boolean>?>(null) }
@@ -594,7 +651,12 @@ fun NewErrorsScreen(
     val sort = settings?.blunderSort ?: BlunderSort.BIGGEST
     // The filter (labels turned off in Settings are left out) and what passes it.
     val filter = settings?.let { it.visible(it.blunderFilter) } ?: emptySet()
-    val shown = errors?.filter { filter.isEmpty() || Labels.matches(it.labels, filter) }
+    var opponent by kept.opponent
+    var typingOpponent by remember { mutableStateOf(false) }
+    val ofOpponent = errors?.filter { com.boldblot.backgammonplyground.core.Opponent.nameMatches(it.entity.cpuLevel, opponent) }
+    val shown = ofOpponent?.filter { filter.isEmpty() || Labels.matches(it.labels, filter) }
+    // Some errors are out of sight: Discard all is for those listed only.
+    val narrowed = filter.isNotEmpty() || opponent.isNotBlank()
     val scope = rememberCoroutineScope()
     val filterKeys = settings?.labelKeys.orEmpty().filterNot { Labels.isMine(it) || Labels.isQuizDerived(it) }
     val unit = com.boldblot.backgammonplyground.ui.components.LocalErrorUnit.current
@@ -618,11 +680,12 @@ fun NewErrorsScreen(
                 com.boldblot.backgammonplyground.ui.components.err(-b.entity.error / XgRules.errorFactor(b.entity.matchLength), unit), XgRules.severity(b.entity.error),
                 com.boldblot.backgammonplyground.ui.positions.scoreText(b.entity.matchLength, d.score.toList().toIntArray(), d.crawford, cube.first.value),
                 s.visible(b.labels).toList(), b.entity.playedAt,
+                about = "vs " + com.boldblot.backgammonplyground.core.Opponent.displayName(b.entity.cpuLevel),
             )
         }
     }
-    val spec = remember(errors, s) {
-        errors?.takeIf { it.isNotEmpty() }?.let { all ->
+    val spec = remember(errors, s, opponent) {
+        ofOpponent?.takeIf { !errors.isNullOrEmpty() }?.let { all ->
             com.boldblot.backgammonplyground.ui.positions.FilterSpec(
                 filterKeys, filter, quiz = false, count = { f -> all.count { f.isEmpty() || Labels.matches(it.labels, f) } }, total = all.size,
             ) { f -> scope.launch { app.settings.update { it.copy(blunderFilter = f) } } }
@@ -633,8 +696,15 @@ fun NewErrorsScreen(
         onDispose { if (chrome.filter === spec) chrome.filter = null }
     }
     fun rows(ids: Set<Long>) = shown.orEmpty().filter { it.entity.id in ids }
-    fun keep(b: SavedBlunder) { scope.launch { keepBlunder(app, b, s.errorsSort == ErrorsSort.SPLIT); reload(); onChanged() } }
-    fun delete(ids: Set<Long>) {
+    /** The errors picked go at once to the folder chosen beside the button; all of the list only after a question. */
+    fun save(rows: List<SavedBlunder>, folder: Pair<Long, String>? = null) = saveErrors(app, rows, s.errorsSort == ErrorsSort.SPLIT, folder) {
+        selection = com.boldblot.backgammonplyground.ui.components.RowSelection()
+        scope.launch { reload(); onChanged() }
+    }
+    // Dragged to a folder of the tree: saved there.
+    androidx.compose.runtime.SideEffect { chrome.saveTo = { ids, folder, name -> save(rows(ids), folder to name) } }
+    fun delete(asked: Set<Long>) {
+        val ids = rows(asked).mapTo(HashSet()) { it.entity.id }
         val only = rows(ids).singleOrNull()
         if (only == null) { if (ids.isNotEmpty()) discard = ids.toList() to false; return }
         scope.launch {
@@ -645,21 +715,22 @@ fun NewErrorsScreen(
             }
         }
     }
-    val chosen = selection.selected
+    // Only what the filters show of the selection is acted on.
+    val chosen = remember(selection, shown) { rows(selection.selected).mapTo(HashSet()) { it.entity.id } }
     val what = if (marked) "position" else "error"
     Box(Modifier.fillMaxSize()) {
         com.boldblot.backgammonplyground.ui.positions.PositionsList(
-            shell, s, entries, filtered = filter.isNotEmpty(), empty = if (marked) "No marked positions." else "No new errors.",
-            selection = selection, onSelect = { selection = it }, onOpen = onOpen, onDelete = ::delete,
+            shell, s, entries, filtered = narrowed, empty = if (marked) "No marked positions." else "No new errors.",
+            kept = kept, onOpen = onOpen, onDelete = ::delete,
             menu = { ids, close ->
                 val many = if (ids.size > 1) " (${ids.size})" else ""
                 DropdownMenuItem(text = { Text("Open") }, onClick = { close(); onOpen(ids.first()) })
-                if (ids.size == 1) DropdownMenuItem(text = { Text("Keep") }, onClick = { close(); rows(ids).firstOrNull()?.let(::keep) })
-                DropdownMenuItem(text = { Text("Save to My positions…$many") }, onClick = { close(); adding = rows(ids) })
+                DropdownMenuItem(text = { Text("Save to My positions$many") }, onClick = { close(); save(rows(ids)) })
+                com.boldblot.backgammonplyground.ui.controls.MenuDivider()
                 DropdownMenuItem(text = { Text("Delete$many") }, onClick = { close(); delete(ids) })
                 DropdownMenuItem(text = { Text("Discard all…") }, onClick = {
                     close()
-                    if (filter.isEmpty() && !marked) clear = ClearKind.BLUNDERS else discard = shown.orEmpty().map { it.entity.id } to true
+                    if (!narrowed && !marked) clear = ClearKind.BLUNDERS else discard = shown.orEmpty().map { it.entity.id } to true
                 })
             },
             filter = spec,
@@ -673,19 +744,21 @@ fun NewErrorsScreen(
                     (if (marked) "New Marked" else "New errors") + (shown?.let { " (${it.size})" } ?: ""),
                     style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(horizontal = 6.dp),
                 )
+                OpponentField(opponent, { opponent = it }, Modifier.onFocusChanged { typingOpponent = it.hasFocus })
                 com.boldblot.backgammonplyground.ui.controls.Button(
-                    onClick = { adding = if (chosen.isEmpty()) shown else rows(chosen) }, enabled = !shown.isNullOrEmpty(),
-                ) { Text(if (chosen.isEmpty()) "Save all to My positions" else "Save ${chosen.size} to My positions") }
-                com.boldblot.backgammonplyground.ui.components.ToolButton(Icons.Default.Check, "Keep", enabled = chosen.size == 1) { rows(chosen).firstOrNull()?.let(::keep) }
+                    onClick = { if (chosen.isEmpty()) adding = shown else save(rows(chosen)) }, enabled = !shown.isNullOrEmpty(),
+                ) { Text(if (chosen.isEmpty()) "Save all…" else "Save ${chosen.size}") }
+                FolderChoice(s.errorsSort) { v -> scope.launch { app.settings.update { it.copy(errorsSort = v) } } }
                 com.boldblot.backgammonplyground.ui.components.ToolButton(Icons.Default.Delete, "Delete", enabled = chosen.isNotEmpty()) { delete(chosen) }
                 if (!shown.isNullOrEmpty()) com.boldblot.backgammonplyground.ui.positions.MoreButton { close ->
                     // What the list shows (with a filter on, only the errors that pass it).
                     DropdownMenuItem(text = { Text("Discard all…") }, onClick = {
                         close()
-                        if (filter.isEmpty() && !marked) clear = ClearKind.BLUNDERS else discard = shown.map { it.entity.id } to true
+                        if (!narrowed && !marked) clear = ClearKind.BLUNDERS else discard = shown.map { it.entity.id } to true
                     })
                 }
             },
+            drag = chrome.drag, focusList = { !typingOpponent },
         ) { id, number ->
             val b = shown?.firstOrNull { it.entity.id == id } ?: return@PositionsList
             val d = b.decision
@@ -749,6 +822,17 @@ fun NewErrorsScreen(
     }
 }
 
+/** The opponent's name to filter a list by, with a cross that empties it. */
+@Composable
+internal fun OpponentField(value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier) {
+    com.boldblot.backgammonplyground.ui.controls.OutlinedTextField(
+        value, onChange, modifier.width(180.dp).padding(horizontal = 4.dp), singleLine = true, placeholder = { Text("Opponent") },
+        trailingIcon = if (value.isEmpty()) null else ({
+            androidx.compose.material3.Icon(Icons.Default.Close, "Clear the opponent filter", Modifier.clickable { onChange("") }.padding(4.dp).size(16.dp))
+        }),
+    )
+}
+
 /** Settings → Deep dive. */
 @Composable
 private fun LearningSettings(s: Settings, update: (f: (Settings) -> Settings) -> Unit) {
@@ -807,6 +891,7 @@ fun PreferencesContent(app: PlyGroundApp, shell: com.boldblot.backgammonplygroun
         shell.preferencesGroup = p.page
         target = PrefTarget(p)
     }
+    LaunchedEffect(shell.preference) { shell.preference?.let { shell.preference = null; go(it) } }
     // So that Ctrl+F works before anything is clicked.
     LaunchedEffect(Unit) { runCatching { root.requestFocus() } }
     Row(
@@ -819,7 +904,7 @@ fun PreferencesContent(app: PlyGroundApp, shell: com.boldblot.backgammonplygroun
         Column(Modifier.width(250.dp).fillMaxHeight().background(MaterialTheme.colorScheme.surfaceContainerLow)) {
             OutlinedTextField(
                 value = query, onValueChange = { query = it; cursor = 0 }, singleLine = true,
-                label = { Text("Search (Ctrl+F)") },
+                placeholder = { Text("Search (Ctrl+F)") },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp).focusRequester(searchFocus).onPreviewKeyEvent { e ->
                     val down = e.type == KeyEventType.KeyDown
                     when (e.key) {
@@ -1625,6 +1710,8 @@ private fun AnalysisSettings(app: PlyGroundApp, s: Settings, update: (f: (Settin
             onValueChange = { v -> update { it.copy(gamesGap = (Math.round(v * 1000) / 1000f).coerceIn(0.001f, 0.1f)) } },
         )
     }
+    Toggle(Prefs.chancesBars, s.chancesBars) { v -> update { it.copy(chancesBars = v) } }
+    Toggle(Prefs.playsOpen, s.playsOpen) { v -> update { it.copy(playsOpen = v) } }
     Toggle(Prefs.showCubeSpread, s.showCubeSpread) { v -> update { it.copy(showCubeSpread = v) } }
     Text("Races", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp))
     Chips(Prefs.raceDepth, Depth.RACE_DEPTHS, s.raceDepth, { "$it-ply" }) { n -> update { it.copy(raceDepth = n) } }
@@ -1860,6 +1947,8 @@ private fun DisplaySettings(s: Settings, update: (f: (Settings) -> Settings) -> 
     Chips(Prefs.goodLuck, com.boldblot.backgammonplyground.data.GoodLuck.entries, s.goodLuck, { it.label }) { v -> update { it.copy(goodLuck = v) } }
     Chips(Prefs.badLuck, com.boldblot.backgammonplyground.data.BadLuck.entries, s.badLuck, { it.label }) { v -> update { it.copy(badLuck = v) } }
     Toggle(Prefs.luckFromMySide, s.luckFromMySide) { v -> update { it.copy(luckFromMySide = v) } }
+    SeverityColourSettings(s, update)
+    Toggle(Prefs.severityRows, s.severityRows) { v -> update { it.copy(severityRows = v) } }
     Chips(Prefs.errorUnit, ErrorUnit.entries, s.errorUnit, { it.label }) { v -> update { it.copy(errorUnit = v) } }
     Toggle(Prefs.shareChances, s.shareChances) { v -> update { it.copy(shareChances = v) } }
     HorizontalDivider(Modifier.padding(vertical = 12.dp))
@@ -2026,21 +2115,14 @@ internal fun Radio(label: String, selected: Boolean, enabled: Boolean = true, on
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AboutScreen(
     onSpeedTest: () -> Unit = {}, onWelcome: () -> Unit = {},
     /** The last speed test ([speedTestLine]), if one was run. */
     speedTest: String? = null,
 ) {
-    Scaffold(
-        topBar = {
-            com.boldblot.backgammonplyground.ui.components.DesktopBar(
-                title = { Text("About") },
-                            )
-        },
-    ) { padding ->
-        Column(Modifier.padding(padding).fillMaxSize().desktopVerticalScroll().padding(16.dp)) {
+        Column(Modifier.fillMaxSize().desktopVerticalScroll().padding(16.dp)) {
             // The company logo, in the version made for the theme's background (brand kit), with clear space around it.
             androidx.compose.foundation.Image(
                 painter = org.jetbrains.compose.resources.painterResource(
@@ -2056,12 +2138,15 @@ fun AboutScreen(
                 style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(8.dp))
-            OutlinedButton(onClick = onWelcome) { Text("Welcome screen") }
             val uri = LocalUriHandler.current
-            OutlinedButton(onClick = { uri.openUri(MANUAL_URL) }) { Text("Manual (boldblot.com)") }
-            OutlinedButton(onClick = { AppLog.sendReport().let { showMessage("Log saved to ${it.path}") } }) { Text("Send error report") }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedButton(onClick = { uri.openUri(MANUAL_URL) }) { Text("Manual (boldblot.com)") }
+                OutlinedButton(onClick = onWelcome) { Text("Welcome screen") }
+                OutlinedButton(onClick = { AppLog.sendReport().let { showMessage("Log saved to ${it.path}") } }) { Text("Send error report") }
+            }
+            Spacer(Modifier.height(4.dp))
             Text(
-                "Opens your email app with a message to ${AppLog.SUPPORT_EMAIL}, your settings and the app's log attached. " +
+                "Send error report opens your email app with a message to ${AppLog.SUPPORT_EMAIL}, your settings and the app's log attached. " +
                     "Nothing is sent until you send the email.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -2142,7 +2227,6 @@ fun AboutScreen(
                 style = MaterialTheme.typography.bodySmall,
             )
         }
-    }
 }
 
 /** The slider of a fixed quiz level (right or neutral answers). */
@@ -2210,7 +2294,7 @@ private fun DepthEstimateBox(app: PlyGroundApp, s: Settings, depth: com.boldblot
                 style = MaterialTheme.typography.bodySmall,
                 color = if (t == null || t.estimated) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
             )
-            if (timing) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 2.dp))
+            if (timing) com.boldblot.backgammonplyground.ui.controls.LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 2.dp))
             if (gap != null) Text(
                 when {
                     !match && gap.mEq < 0.005 -> "Reference depth (4-ply)"

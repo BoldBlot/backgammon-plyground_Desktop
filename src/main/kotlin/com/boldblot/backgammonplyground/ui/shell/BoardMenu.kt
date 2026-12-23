@@ -27,18 +27,19 @@ private val QUEUE_ONE = CommandMenuItem(Cmd.QUEUE_ONE, "Add to the analysis queu
 
 private val BOARD_MENU = listOf(
     CommandMenuItem(Cmd.COPY_POSITION, "Copy position", "Ctrl+C"), COPY_XGID,
-    CommandMenuItem(Cmd.COPY_BOARD, "Copy board picture"), CommandMenuItem(Cmd.SAVE_BOARD, "Save board picture…"),
-    SAVE_POSITION, DEEP_DIVE, PLAY_FROM,
+    CommandMenuItem(Cmd.COPY_BOARD, "Copy board picture"), CommandMenuItem(Cmd.SAVE_BOARD, "Save board picture…"), null,
+    SAVE_POSITION, DEEP_DIVE, PLAY_FROM, null,
 )
-private val REVIEW_BOARD_MENU = BOARD_MENU + ANALYZE_ONE + QUEUE_ONE + CommandMenuItem(Cmd.SWAP_PLAYERS, "Swap players")
+private val REVIEW_BOARD_MENU = BOARD_MENU + ANALYZE_ONE + QUEUE_ONE + null + CommandMenuItem(Cmd.SWAP_PLAYERS, "Swap players")
 
 /** What a row of the review's decision list offers. */
-val DECISION_MENU = listOf(COPY_XGID, SAVE_POSITION, DEEP_DIVE, PLAY_FROM, ANALYZE_ONE, QUEUE_ONE)
+val DECISION_MENU = listOf(COPY_XGID, null, SAVE_POSITION, DEEP_DIVE, PLAY_FROM, null, ANALYZE_ONE, QUEUE_ONE)
 
-/** The rows of a menu of commands; one the view doesn't offer now is greyed out. */
+/** The rows of a menu of commands, a null being a line between two groups; one the view doesn't offer now is greyed out. */
 @Composable
-fun CommandMenuItems(commands: CommandBoard, items: List<CommandMenuItem>, close: () -> Unit) {
+fun CommandMenuItems(commands: CommandBoard, items: List<CommandMenuItem?>, close: () -> Unit) {
     for (item in items) {
+        if (item == null) { com.boldblot.backgammonplyground.ui.controls.MenuDivider(); continue }
         DropdownMenuItem(
             text = { Text(item.text) }, keys = item.keys, enabled = commands.enabled(item.cmd),
             trailingIcon = if (commands[item.cmd]?.checked == true) ({ Icon(Icons.Default.Check, "On") }) else null,

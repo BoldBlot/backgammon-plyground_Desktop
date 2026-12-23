@@ -148,6 +148,10 @@ fun main(args: Array<String>) {
         val namesScale by androidx.compose.runtime.remember { app.settings.settings.map { it.namesScale } }.collectAsState(initial = com.boldblot.backgammonplyground.data.Settings().namesScale)
         val playerName by androidx.compose.runtime.remember { app.settings.settings.map { com.boldblot.backgammonplyground.ui.board.shownPlayerName(it.playerName) } }.collectAsState(initial = com.boldblot.backgammonplyground.data.Settings().playerName)
         val cubeSpread by androidx.compose.runtime.remember { app.settings.settings.map { it.showCubeSpread } }.collectAsState(initial = false)
+        val chancesBars by androidx.compose.runtime.remember { app.settings.settings.map { it.chancesBars } }.collectAsState(initial = false)
+        val playsOpen by androidx.compose.runtime.remember { app.settings.settings.map { it.playsOpen } }.collectAsState(initial = false)
+        val severity by androidx.compose.runtime.remember { app.settings.settings.map { it.severityPalette to it.severityCustom } }.collectAsState(initial = null)
+        LaunchedEffect(severity) { severity?.let { (palette, custom) -> com.boldblot.backgammonplyground.ui.theme.Quality.colours = com.boldblot.backgammonplyground.ui.theme.SeverityColours.of(palette, custom) } }
         val slowModes by androidx.compose.runtime.remember { app.settings.settings.map { it.slowModes } }.collectAsState(initial = false)
         val controlSize by androidx.compose.runtime.remember { app.settings.settings.map { it.controlSize } }.collectAsState(initial = com.boldblot.backgammonplyground.data.ControlSize.COMPACT)
         val shareDark by androidx.compose.runtime.remember { app.settings.settings.map { it.shareDark } }.collectAsState(initial = false)
@@ -167,6 +171,8 @@ fun main(args: Array<String>) {
                 com.boldblot.backgammonplyground.ui.board.LocalPlayerName provides playerName,
                 com.boldblot.backgammonplyground.ui.components.LocalErrorUnit provides errorUnit,
                 com.boldblot.backgammonplyground.ui.components.LocalCubeSpread provides cubeSpread,
+                com.boldblot.backgammonplyground.ui.components.LocalChancesBars provides chancesBars,
+                com.boldblot.backgammonplyground.ui.components.LocalPlaysOpen provides playsOpen,
                 com.boldblot.backgammonplyground.ui.components.LocalCheckerStyle provides checkerStyle,
                 com.boldblot.backgammonplyground.ui.components.LocalSlowModes provides slowModes,
                 com.boldblot.backgammonplyground.ui.controls.LocalControls provides com.boldblot.backgammonplyground.ui.controls.ControlMetrics.of(controlSize),
@@ -177,7 +183,7 @@ fun main(args: Array<String>) {
             ) {
                 val gameVm: GameViewModel = viewModel { GameViewModel(app) }
                 Window(
-                    onCloseRequest = ::quit, state = state, title = "Backgammon PlyGround ${BuildConfig.VERSION_NAME}",
+                    onCloseRequest = ::quit, state = state, title = com.boldblot.backgammonplyground.ui.shell.windowTitle(shell, gameVm),
                     icon = painterResource(Res.drawable.plyground_logo),
                     onPreviewKeyEvent = { e ->
                         if (e.type == KeyEventType.KeyDown && !KeyActions.onHold && tabKey(e, shell, commands)) true
@@ -285,6 +291,9 @@ fun MainViews(app: PlyGroundApp, shell: ShellState, gameVm: GameViewModel, newIn
     val pendingMatches by app.pendingMatches.collectAsState()
     LaunchedEffect(pendingMatches != null) { if (pendingMatches != null) shell.libraryOpen = true }
 
+    // What is open, for File → Reopen last tabs.
+    LaunchedEffect(Unit) { androidx.compose.runtime.snapshotFlow { tabs.saved() }.collect { kotlinx.coroutines.delay(500); shell.keepTabs(tabs.saved()) } }
+
     // The welcome dialog: only when it has never been shown (a new install, or the app's data cleared).
     LaunchedEffect(Unit) {
         if (app.settings.settings.first().welcomeSeen.isEmpty()) shell.welcome = newInstall
@@ -325,12 +334,14 @@ private fun BoardTab(tab: WorkTab, app: PlyGroundApp, shell: ShellState, gameVm:
     val previous = nav.previousBackStackEntry?.destination?.route?.takeIf { it != ROOT_ROUTE }
     // Where the view comes from: the one before it in this tab, else the list or the tab it was opened from.
     val home = homeOf(tab.kind)
-    val from = tab.parent?.let { shell.tabs[it] }?.takeIf { it.kind != TabKind.PLAY || tab.kind == TabKind.DEEP_DIVE }
+    // Only a deep dive and a practice game come from a tab; any other was only opened while that one was on show.
+    val from = tab.parent?.let { shell.tabs[it] }?.takeIf { tab.kind == TabKind.DEEP_DIVE || tab.kind == TabKind.PRACTICE }
+    fun homeStep(kind: TabKind) = PathStep(kind.title) { if (kind == TabKind.LIBRARY) shell.libraryOpen = true else shell.positionsOpen = true }
     val steps = when {
         tab.kind == TabKind.PLAY -> emptyList()
-        previous != null -> listOf(PathStep(routeName(previous)) { nav.popBackStack() }, PathStep(tab.title, null))
-        home != null -> listOf(PathStep(home.title) { if (home == TabKind.LIBRARY) shell.libraryOpen = true else shell.positionsOpen = true }, PathStep(tab.title, null))
-        from != null -> listOf(PathStep(from.title) { shell.tabs.select(from.key) }, PathStep(tab.title, null))
+        previous != null -> listOf(PathStep(routeName(previous)) { nav.popBackStack() }, PathStep(tab.label, null))
+        home != null -> listOf(homeStep(home), PathStep(tab.label, null))
+        from != null -> listOfNotNull(homeOf(from.kind)?.let(::homeStep), PathStep(from.label) { shell.tabs.select(from.key) }, PathStep(tab.label, null))
         else -> emptyList()
     }
     CompositionLocalProvider(LocalPath provides steps) {

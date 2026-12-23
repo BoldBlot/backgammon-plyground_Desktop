@@ -1,5 +1,6 @@
 package com.boldblot.backgammonplyground.ui.shell
 
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
@@ -43,6 +44,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -79,9 +82,18 @@ private val TabKind.icon: ImageVector?
 fun TabStrip(shell: ShellState) {
     val tabs = shell.tabs
     Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
-        Row(Modifier.fillMaxWidth().height(32.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.Bottom) {
-            Row(Modifier.weight(1f), verticalAlignment = Alignment.Bottom) {
-                tabs.list.forEach { tab -> TabHandle(tab, shell, Modifier.weight(1f, fill = false).widthIn(max = 230.dp)) }
+        Row(Modifier.fillMaxWidth().height(34.dp).tabLine(MaterialTheme.colorScheme.outline).padding(start = 6.dp, end = 6.dp, top = 3.dp), verticalAlignment = Alignment.Bottom) {
+            // Names are cut only where the row is full, the longest first.
+            androidx.compose.ui.layout.Layout(
+                { tabs.list.forEach { tab -> androidx.compose.runtime.key(tab.key) { TabHandle(tab, shell) } } }, Modifier.weight(1f).fillMaxHeight(),
+            ) { measurables, constraints ->
+                val height = constraints.maxHeight
+                val widths = tabWidths(measurables.map { it.maxIntrinsicWidth(height) }, constraints.maxWidth)
+                val placed = measurables.mapIndexed { i, m -> m.measure(androidx.compose.ui.unit.Constraints.fixed(widths[i], height)) }
+                layout(constraints.maxWidth, height) {
+                    var x = 0
+                    placed.forEach { it.place(x, 0); x += it.width }
+                }
             }
             ToolbarArrow(shell)
         }
@@ -114,26 +126,60 @@ private fun ToolbarArrow(shell: ShellState) {
     }
 }
 
+/** The line a row of tabs stands on; the tab in front covers it. */
+internal fun Modifier.tabLine(color: androidx.compose.ui.graphics.Color): Modifier = drawBehind {
+    val y = size.height - 0.5.dp.toPx()
+    drawLine(color, androidx.compose.ui.geometry.Offset(0f, y), androidx.compose.ui.geometry.Offset(size.width, y), 1.dp.toPx())
+}
+
+/** A tab's edge: left, top and right, and below too unless it is [open], in front. */
+internal fun Modifier.tabEdge(color: androidx.compose.ui.graphics.Color, corner: androidx.compose.ui.unit.Dp, open: Boolean): Modifier = drawWithContent {
+    drawContent()
+    val w = 1.dp.toPx()
+    val h = w / 2
+    val r = corner.toPx()
+    val path = androidx.compose.ui.graphics.Path().apply {
+        moveTo(h, size.height)
+        lineTo(h, r)
+        quadraticTo(h, h, r, h)
+        lineTo(size.width - r, h)
+        quadraticTo(size.width - h, h, size.width - h, r)
+        lineTo(size.width - h, size.height)
+        if (!open) { moveTo(0f, size.height - h); lineTo(size.width, size.height - h) }
+    }
+    drawPath(path, color, style = androidx.compose.ui.graphics.drawscope.Stroke(w))
+}
+
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-private fun TabHandle(tab: WorkTab, shell: ShellState, modifier: Modifier) {
+private fun TabHandle(tab: WorkTab, shell: ShellState) {
     val tabs = shell.tabs
     val on = tabs.current == tab.key
     val closable = tab.kind != TabKind.PLAY
     val mouse = remember { MutableInteractionSource() }
     val hovered by mouse.collectIsHoveredAsState()
     var menu by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf(false) }
+    var clicked by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
     val shape = RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp)
-    Box(modifier) {
+    Box(Modifier.padding(end = 2.dp)) {
         Row(
             Modifier.fillMaxHeight().clip(shape).hoverable(mouse)
-                .background(if (on) MaterialTheme.colorScheme.background else androidx.compose.ui.graphics.Color.Transparent)
-                .clickable { tabs.select(tab.key) }
+                .background(if (on) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.surfaceContainerHigh)
+                .tabEdge(MaterialTheme.colorScheme.outline, 6.dp, open = on)
+                .clickable {
+                    tabs.select(tab.key)
+                    // A double-click renames; the first click has gone to the tab at once.
+                    val now = System.currentTimeMillis()
+                    if (closable && now - clicked < 400) renaming = true
+                    clicked = now
+                }
                 .onPointerEvent(PointerEventType.Press) { e ->
                     if (e.button == PointerButton.Tertiary && closable) tabs.close(tab.key)
                     if (e.button == PointerButton.Secondary) menu = true
                 }
-                .padding(start = 10.dp, end = if (closable) 4.dp else 10.dp),
+                // Wide enough that the × of a tab pointed at leaves most of it to click.
+                .widthIn(min = if (closable) 110.dp else 0.dp).padding(start = 10.dp, end = if (closable && on) 4.dp else 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val ink = if (on) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
@@ -141,21 +187,58 @@ private fun TabHandle(tab: WorkTab, shell: ShellState, modifier: Modifier) {
             if (icon != null) Icon(icon, null, Modifier.size(16.dp), tint = ink) else DeepDiveIcon(null, Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
             Text(
-                tab.title, Modifier.weight(1f, fill = false), color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                tab.label, Modifier.weight(1f, fill = false), color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.labelMedium, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
             )
-            if (closable) Box(
-                Modifier.padding(start = 4.dp).size(20.dp).clip(RoundedCornerShape(4.dp)).clickable { tabs.close(tab.key) },
-                contentAlignment = Alignment.Center,
-            ) { if (on || hovered) Icon(Icons.Default.Close, "Close ${tab.title}", Modifier.size(14.dp), tint = ink) }
+            if (closable && on) CloseTab(tab, tabs, ink)
         }
+        // Where the pointer rests the × covers the end of the name, so that no tab moves; not at once, or a click meant to open the tab closes it.
+        var rested by remember { mutableStateOf(false) }
+        androidx.compose.runtime.LaunchedEffect(hovered, on) { rested = false; if (hovered && !on) { kotlinx.coroutines.delay(600); rested = true } }
+        if (closable && !on && rested) Box(
+            Modifier.align(Alignment.CenterEnd).hoverable(mouse).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(end = 2.dp),
+        ) { CloseTab(tab, tabs, MaterialTheme.colorScheme.onSurfaceVariant) }
+        if (renaming) RenameTab(tab) { renaming = false }
         DropdownMenu(menu, onDismissRequest = { menu = false }, atPointer = true) {
             val place = shell.placeOf(tab.kind)
             if (place != null) DropdownMenuItem(text = { Text("Open in its own window") }, onClick = { menu = false; place.toWindow() })
+            if (closable) DropdownMenuItem(text = { Text("Rename…") }, onClick = { menu = false; renaming = true })
             if (closable) DropdownMenuItem(text = { Text("Close") }, keys = "Ctrl+W", onClick = { menu = false; tabs.close(tab.key) })
             DropdownMenuItem(text = { Text("Close the other tabs") }, enabled = tabs.list.any { it.kind != TabKind.PLAY && it.key != tab.key }, onClick = { menu = false; tabs.closeOthers(tab.key) })
         }
     }
+}
+
+@Composable
+private fun CloseTab(tab: WorkTab, tabs: WorkTabs, ink: androidx.compose.ui.graphics.Color) = Box(
+    Modifier.padding(start = 4.dp).size(20.dp).clip(RoundedCornerShape(4.dp)).clickable { tabs.close(tab.key) }, contentAlignment = Alignment.Center,
+) { Icon(Icons.Default.Close, "Close ${tab.label}", Modifier.size(14.dp), tint = ink) }
+
+/** A name for the tab alone: what is in it keeps its own. */
+@Composable
+private fun RenameTab(tab: WorkTab, onDone: () -> Unit) {
+    var text by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(tab.label, androidx.compose.ui.text.TextRange(0, tab.label.length))) }
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    fun save() { tab.name = text.text.trim().takeIf { it.isNotEmpty() && it != tab.title }; onDone() }
+    com.boldblot.backgammonplyground.ui.controls.AlertDialog(
+        onDismissRequest = onDone,
+        title = { Text("Rename the tab") },
+        text = {
+            androidx.compose.foundation.layout.Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
+                com.boldblot.backgammonplyground.ui.controls.OutlinedTextField(
+                    text, { text = it }, Modifier.fillMaxWidth().focusRequester(focus), singleLine = true,
+                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { save() }),
+                )
+                Text(
+                    "Only the tab: a match keeps its name in the library. Empty: the usual name.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = { com.boldblot.backgammonplyground.ui.controls.Button(onClick = ::save) { Text("Rename") } },
+        dismissButton = { com.boldblot.backgammonplyground.ui.controls.TextButton(onClick = onDone) { Text("Cancel") } },
+    )
+    androidx.compose.runtime.LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
 }
 
 /** One of the three lists, in a tab or in a window of its own. */
@@ -169,14 +252,10 @@ fun ListView(kind: TabKind, app: PlyGroundApp, shell: ShellState, gameVm: GameVi
         TabKind.POSITIONS -> PositionsBrowser(app, shell)
         else -> {
             val vm: StatsViewModel = viewModel { StatsViewModel(app) }
-            val scope = rememberCoroutineScope()
             StatsScreen(
                 vm, app, quizFirst = shell.statisticsQuiz,
                 onOpenFolder = { id -> shell.openPositions(PositionsPane.Folder(id)) },
-                onOpenLabel = { label ->
-                    scope.launch { app.settings.update { it.copy(positionsFilter = setOf(label)) } }
-                    shell.openPositions(PositionsPane.Folder(null))
-                },
+                onOpenLabel = shell::openLabel,
                 onOpenMatch = { id -> shell.open(plainReview(id)) },
             )
         }

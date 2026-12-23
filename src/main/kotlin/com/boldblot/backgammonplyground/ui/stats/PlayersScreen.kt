@@ -1,5 +1,7 @@
 package com.boldblot.backgammonplyground.ui.stats
 
+import com.boldblot.backgammonplyground.ui.components.chartDate
+import com.boldblot.backgammonplyground.ui.components.dateText
 import androidx.compose.foundation.background
 import com.boldblot.backgammonplyground.data.rollingXpPrPoints
 import com.boldblot.backgammonplyground.ui.components.RowSelection
@@ -90,9 +92,8 @@ import com.boldblot.backgammonplyground.ui.components.LineChart
 import com.boldblot.backgammonplyground.ui.components.ScrollingLazyColumn
 import com.boldblot.backgammonplyground.ui.components.desktopVerticalScroll
 import com.boldblot.backgammonplyground.ui.components.fmt
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import com.boldblot.backgammonplyground.ui.components.ChipGapV
+import com.boldblot.backgammonplyground.ui.components.Tooltip
 import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -101,8 +102,6 @@ import kotlinx.coroutines.withContext
 /** Minimum analyzed decisions before showing XG rating equivalent on a player profile. */
 const val PROFILE_ELO_MIN_DECISIONS = 50
 
-private val profileDateFmt = SimpleDateFormat("d MMM yyyy", Locale.getDefault())
-private val profileChartDateFmt = SimpleDateFormat("d MMM", Locale.getDefault())
 
 private data class ProfileListRow(
     val profile: PlayerProfile,
@@ -292,14 +291,17 @@ fun PlayersBody(
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 PlayerColumn.entries.forEach { c ->
                     val on = sortBy == c.name
-                    PlayerCell(
-                        c, c.title + if (on) (if (sortDown) " ▼" else " ▲") else "",
-                        Modifier.clickable {
-                            // Names start at A, figures at the most.
-                            if (on) sortDown = !sortDown else { sortBy = c.name; sortDown = c != PlayerColumn.NAME && c != PlayerColumn.PR }
-                        }.padding(vertical = 6.dp),
-                        bold = on, muted = true,
-                    )
+                    val header: @Composable () -> Unit = {
+                        PlayerCell(
+                            c, c.title + if (on) (if (sortDown) " ▼" else " ▲") else "",
+                            Modifier.clickable {
+                                // Names start at A, figures at the most.
+                                if (on) sortDown = !sortDown else { sortBy = c.name; sortDown = c != PlayerColumn.NAME && c != PlayerColumn.PR }
+                            }.padding(vertical = 6.dp),
+                            bold = on, muted = true,
+                        )
+                    }
+                    if (c == PlayerColumn.RATING) Tooltip("All matches") { header() } else header()
                 }
             }
             HorizontalDivider()
@@ -342,7 +344,7 @@ fun PlayersBody(
                                 PlayerColumn.PR -> row.pr?.let { fmt(it, 1) } ?: "–"
                                 PlayerColumn.RATING -> row.rating?.let { fmt(it.rating, 0) } ?: "–"
                                 PlayerColumn.AGAINST -> if (row.beatMe + row.lostToMe == 0) "–" else "${row.beatMe}–${row.lostToMe}"
-                                PlayerColumn.PLAYED -> row.lastPlayedAt?.let { profileDateFmt.format(Date(it)) } ?: "–"
+                                PlayerColumn.PLAYED -> row.lastPlayedAt?.let { dateText(it) } ?: "–"
                             }
                             PlayerCell(c, text, bold = c == PlayerColumn.NAME && row.profile.isMe)
                         }
@@ -522,7 +524,7 @@ private fun ProfileDetailPage(
         val m = matchMap[id] ?: return ""
         val side = sideForProfile(m, profile, stored, playerName) ?: Player.HUMAN
         val (s0, s1) = Profiles.sides(m.cpuLevel, m.imported, playerName)
-        return profileDateFmt.format(Date(m.playedOrStarted)) + " · vs " + ((if (side == Player.HUMAN) s1 else s0) ?: Opponent.displayName(m.cpuLevel))
+        return dateText(m.playedOrStarted) + " · vs " + ((if (side == Player.HUMAN) s1 else s0) ?: Opponent.displayName(m.cpuLevel))
     }
 
     Column(modifier.fillMaxSize()) {
@@ -543,197 +545,216 @@ private fun ProfileDetailPage(
                 label = { Text("Edit") },
             )
         }
-        LazyRow(
+        FlowRow(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(ChipGapV),
         ) {
-            items(MatchTypeFilter.entries) { t ->
-                FilterChip(selected = filter.type == t, onClick = { filter = filter.copy(type = t) }, label = { Text(t.label) })
-            }
-            items(PeriodFilter.entries) { p ->
-                FilterChip(selected = filter.period == p, onClick = { filter = filter.copy(period = p) }, label = { Text(p.label) })
-            }
+            PickList("Type", MatchTypeFilter.entries.map { it to it.label }, filter.type) { filter = filter.copy(type = it) }
+            PickList("Period", PeriodFilter.entries.map { it to it.label }, filter.period) { filter = filter.copy(period = it) }
         }
-        Column(
-            Modifier.weight(1f).desktopVerticalScroll().padding(horizontal = 12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Column(Modifier.widthIn(max = 720.dp)) {
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+            // Two columns where each can still hold its figures and charts.
+            val wide = maxWidth - 24.dp >= 680.dp
+            Column(
+                Modifier.fillMaxSize().desktopVerticalScroll().padding(horizontal = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                val perf = agg.player
+                // The chart's choices, kept when the layout changes.
+                var kind by rememberSaveable { mutableStateOf(0) }
+                var windowXp by rememberSaveable { mutableStateOf(0) }
+
                 // Rating card
-                Card(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                    Column(Modifier.padding(14.dp)) {
-                        Text("Rating (FIBS formula)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        Spacer(Modifier.height(6.dp))
-                        val mainRating = storedElo ?: replayedRating?.rating ?: Elo.START
-                        val mainExp = storedExp ?: replayedRating?.experience ?: 0
-                        Text(fmt(mainRating, 0), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
-                        Text("${Elo.title(mainRating)} · experience $mainExp", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (storedElo != null && replayedRating != null && abs(replayedRating.rating - storedElo) >= 0.5) {
-                            Spacer(Modifier.height(4.dp))
-                            Labelled("Replayed (all players)", "${fmt(replayedRating.rating, 0)} (exp ${replayedRating.experience})")
-                        }
-                        val history = replayedRating?.history.orEmpty()
-                        if (history.size >= 2) {
-                            Spacer(Modifier.height(8.dp))
-                            LineChart(
-                                values = history.map { it.second },
-                                labels = history.map { profileChartDateFmt.format(Date(it.first)) },
-                                valueFormat = { fmt(it, 0) },
-                                tips = history.map { p -> matchAt[p.first]?.let(::pointTip) ?: profileDateFmt.format(Date(p.first)) },
-                                onPick = { i -> history.getOrNull(i)?.let { matchAt[it.first] }?.let(onOpenMatch) },
-                            )
-                        }
-                        if (libraryMax > 0) {
-                            Text(
-                                "Note: the library limit ($libraryMax matches) deletes old matches, so ratings can differ from an uncapped library.",
-                                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(top = 6.dp),
-                            )
-                        }
-                        if (hasUnknownDates) {
-                            Text(
-                                "Some imported matches have date unknown, ordered by import.",
-                                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(top = 2.dp),
-                            )
+                val rating: @Composable () -> Unit = {
+                    Card(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                        Column(Modifier.padding(14.dp)) {
+                            Text("Rating (FIBS formula)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Spacer(Modifier.height(6.dp))
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(32.dp)) {
+                                ratingFigures(storedElo, storedExp, replayedRating?.rating, replayedRating?.experience).forEach { f ->
+                                    Column {
+                                        Text(f.name, style = MaterialTheme.typography.labelLarge)
+                                        Text(fmt(f.rating, 0), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
+                                        Text("${Elo.title(f.rating)} · experience ${f.experience}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                            val history = replayedRating?.history.orEmpty()
+                            if (history.size >= 2) {
+                                Spacer(Modifier.height(8.dp))
+                                LineChart(
+                                    values = history.map { it.second },
+                                    labels = history.map { chartDate(it.first) },
+                                    valueFormat = { fmt(it, 0) },
+                                    tips = history.map { p -> matchAt[p.first]?.let(::pointTip) ?: dateText(p.first) },
+                                    onPick = { i -> history.getOrNull(i)?.let { matchAt[it.first] }?.let(onOpenMatch) },
+                                )
+                            }
+                            if (libraryMax > 0) {
+                                Text(
+                                    "Note: the library limit ($libraryMax matches) deletes old matches, so ratings can differ from an uncapped library.",
+                                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(top = 6.dp),
+                                )
+                            }
+                            if (hasUnknownDates) {
+                                Text(
+                                    "Some imported matches have date unknown, ordered by import.",
+                                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(top = 2.dp),
+                                )
+                            }
                         }
                     }
                 }
 
                 // Performance card
-                val perf = agg.player
-                Card(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                    Column(Modifier.padding(14.dp)) {
-                        Text("Performance (XG PR)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        Spacer(Modifier.height(6.dp))
-                        Text(perf.pr?.let { fmt(it, 2) } ?: "–", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
-                        Text(perf.pr?.let { XgRules.ratingName(it) } ?: "No analyzed decisions", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Spacer(Modifier.height(8.dp))
-                        Labelled("Checker play PR", perf.checkerPr?.let { fmt(it, 2) } ?: "–")
-                        Labelled("Cube PR", perf.cubePr?.let { fmt(it, 2) } ?: "–")
-                        Labelled("Decisions (checker / cube)", "${perf.checkerDecisions} / ${perf.cubeDecisions}")
-                        Labelled("Checker errors / blunders", "${perf.checkerErrors} / ${perf.checkerBlunders}")
-                        Labelled("Double errors / blunders", "${perf.doubleErrors} / ${perf.doubleBlunders}")
-                        Labelled("Take errors / blunders", "${perf.takeErrors} / ${perf.takeBlunders}")
-                        if (perf.pr != null && perf.decisions >= PROFILE_ELO_MIN_DECISIONS) {
-                            Labelled("XG Elo equivalent", fmt(XgRules.eloEquivalent(perf.pr!!), 0))
-                        } else if (perf.decisions > 0) {
-                            Text(
-                                "XG Elo equivalent is shown after at least $PROFILE_ELO_MIN_DECISIONS analyzed decisions (${perf.decisions} so far).",
-                                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                val performance: @Composable () -> Unit = {
+                    Card(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                        Column(Modifier.padding(14.dp)) {
+                            Text("Performance (XG PR)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Spacer(Modifier.height(6.dp))
+                            Text(perf.pr?.let { fmt(it, 2) } ?: "–", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
+                            Text(perf.pr?.let { XgRules.ratingName(it) } ?: "No analyzed decisions", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Spacer(Modifier.height(8.dp))
+                            Labelled("Checker play PR", perf.checkerPr?.let { fmt(it, 2) } ?: "–")
+                            Labelled("Cube PR", perf.cubePr?.let { fmt(it, 2) } ?: "–")
+                            Labelled("Decisions (checker / cube)", "${perf.checkerDecisions} / ${perf.cubeDecisions}")
+                            Labelled("Checker errors / blunders", "${perf.checkerErrors} / ${perf.checkerBlunders}")
+                            Labelled("Double errors / blunders", "${perf.doubleErrors} / ${perf.doubleBlunders}")
+                            Labelled("Take errors / blunders", "${perf.takeErrors} / ${perf.takeBlunders}")
+                            if (perf.pr != null && perf.decisions >= PROFILE_ELO_MIN_DECISIONS) {
+                                Labelled("XG Elo equivalent", fmt(XgRules.eloEquivalent(perf.pr!!), 0))
+                            } else if (perf.decisions > 0) {
+                                Text(
+                                    "XG Elo equivalent is shown after at least $PROFILE_ELO_MIN_DECISIONS analyzed decisions (${perf.decisions} so far).",
+                                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
                 }
 
                 // PR Chart card
-                if (prHistory.size >= 2) {
-                    Card(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                        Column(Modifier.padding(14.dp)) {
-                            Text("PR per match", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                            Spacer(Modifier.height(6.dp))
-                            var kind by rememberSaveable { mutableStateOf(0) }
-                            var windowXp by rememberSaveable { mutableStateOf(0) }
-                            Row(Modifier.padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                listOf("Total", "Checker", "Cube").forEachIndexed { i, lbl ->
-                                    FilterChip(selected = kind == i, onClick = { kind = i }, label = { Text(lbl) })
+                val prChart: @Composable () -> Unit = {
+                    if (prHistory.size >= 2) {
+                        Card(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                            Column(Modifier.padding(14.dp)) {
+                                Text("PR per match", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                Spacer(Modifier.height(6.dp))
+                                Row(Modifier.padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    listOf("Total", "Checker", "Cube").forEachIndexed { i, lbl ->
+                                        FilterChip(selected = kind == i, onClick = { kind = i }, label = { Text(lbl) })
+                                    }
                                 }
-                            }
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(bottom = 6.dp)) {
-                                items(listOf(0, 50, 100, 200, 500)) { w ->
-                                    FilterChip(selected = windowXp == w, onClick = { windowXp = w }, label = { Text(if (w == 0) "Per match" else "Last $w XP") })
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(bottom = 6.dp)) {
+                                    items(listOf(0, 50, 100, 200, 500)) { w ->
+                                        FilterChip(selected = windowXp == w, onClick = { windowXp = w }, label = { Text(if (w == 0) "Per match" else "Last $w XP") })
+                                    }
                                 }
-                            }
-                            val pts = if (windowXp > 0) rollingXpPrPoints(prHistory, windowXp, kind)
-                            else prHistory.mapNotNull { p ->
-                                val v = when (kind) { 1 -> p.checkerPr; 2 -> p.cubePr; else -> p.pr }
-                                v?.let { p to it }
-                            }
-                            val avg = when (kind) { 1 -> perf.checkerPr; 2 -> perf.cubePr; else -> perf.pr }
-                            if (pts.size >= 2) {
-                                LineChart(
-                                    values = pts.map { it.second },
-                                    labels = pts.map { profileChartDateFmt.format(Date(it.first.time)) },
-                                    valueFormat = { fmt(it, 1) },
-                                    tips = pts.map { pointTip(it.first.matchId) },
-                                    onPick = { i -> pts.getOrNull(i)?.let { onOpenMatch(it.first.matchId) } },
-                                    reference = avg,
-                                    referenceLabel = avg?.let { "average ${fmt(it, 1)}" },
-                                )
-                            } else {
-                                Text("Not enough matches yet.", style = MaterialTheme.typography.bodyMedium)
+                                val pts = if (windowXp > 0) rollingXpPrPoints(prHistory, windowXp, kind)
+                                else prHistory.mapNotNull { p ->
+                                    val v = when (kind) { 1 -> p.checkerPr; 2 -> p.cubePr; else -> p.pr }
+                                    v?.let { p to it }
+                                }
+                                val avg = when (kind) { 1 -> perf.checkerPr; 2 -> perf.cubePr; else -> perf.pr }
+                                if (pts.size >= 2) {
+                                    LineChart(
+                                        values = pts.map { it.second },
+                                        labels = pts.map { chartDate(it.first.time) },
+                                        valueFormat = { fmt(it, 1) },
+                                        tips = pts.map { pointTip(it.first.matchId) },
+                                        onPick = { i -> pts.getOrNull(i)?.let { onOpenMatch(it.first.matchId) } },
+                                        reference = avg,
+                                        referenceLabel = avg?.let { "average ${fmt(it, 1)}" },
+                                    )
+                                } else {
+                                    Text("Not enough matches yet.", style = MaterialTheme.typography.bodyMedium)
+                                }
                             }
                         }
                     }
                 }
 
                 // Results & Luck card
-                Card(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                    Column(Modifier.padding(14.dp)) {
-                        Text("Results & luck", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        Spacer(Modifier.height(6.dp))
-                        val pct = { a: Int, b: Int -> if (b == 0) "–" else "${fmt(100.0 * a / b)}%" }
-                        Labelled("Matches won", "$matchesWon of ${realMatches.size} (${pct(matchesWon, realMatches.size)})")
-                        Labelled("XP played", "$xp pts")
-                        Labelled("Games won", "${agg.gamesWon} of ${agg.gamesPlayed} (${pct(agg.gamesWon, agg.gamesPlayed)})")
-                        Labelled("Gammons won / lost", "${agg.gammonsWon} / ${agg.gammonsLost}")
-                        Labelled("Backgammons won / lost", "${agg.backgammonsWon} / ${agg.backgammonsLost}")
-                        if (agg.moneyGames > 0) {
-                            Labelled("Unlimited: points won / lost", "${agg.moneyPointsWon} / ${agg.moneyPointsLost}")
+                val results: @Composable () -> Unit = {
+                    Card(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                        Column(Modifier.padding(14.dp)) {
+                            Text("Results & luck", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Spacer(Modifier.height(6.dp))
+                            val pct = { a: Int, b: Int -> if (b == 0) "–" else "${fmt(100.0 * a / b)}%" }
+                            Labelled("Matches won", "$matchesWon of ${realMatches.size} (${pct(matchesWon, realMatches.size)})")
+                            Labelled("XP played", "$xp pts")
+                            Labelled("Games won", "${agg.gamesWon} of ${agg.gamesPlayed} (${pct(agg.gamesWon, agg.gamesPlayed)})")
+                            Labelled("Gammons won / lost", "${agg.gammonsWon} / ${agg.gammonsLost}")
+                            Labelled("Backgammons won / lost", "${agg.backgammonsWon} / ${agg.backgammonsLost}")
+                            if (agg.moneyGames > 0) {
+                                Labelled("Unlimited: points won / lost", "${agg.moneyPointsWon} / ${agg.moneyPointsLost}")
+                            }
+                            if (agg.gamesPlayed > 0) {
+                                Labelled("Luck per game", fmt(perf.luck / agg.gamesPlayed, 3))
+                                Labelled("Net luck per game", fmt((perf.luck - agg.opponent.luck) / agg.gamesPlayed, 3))
+                            }
+                            if (agg.adjustedMatchGames > 0) Labelled(
+                                "Luck-adjusted / match game (MWC)",
+                                com.boldblot.backgammonplyground.ui.game.luckAdjustedText(agg.adjustedMatchSum / agg.adjustedMatchGames, money = false),
+                            )
+                            if (agg.adjustedMoneyGames > 0) Labelled(
+                                "Luck-adjusted / unlimited game",
+                                com.boldblot.backgammonplyground.ui.game.luckAdjustedText(agg.adjustedMoneySum / agg.adjustedMoneyGames, money = true),
+                            )
                         }
-                        if (agg.gamesPlayed > 0) {
-                            Labelled("Luck per game", fmt(perf.luck / agg.gamesPlayed, 3))
-                            Labelled("Net luck per game", fmt((perf.luck - agg.opponent.luck) / agg.gamesPlayed, 3))
-                        }
-                        if (agg.adjustedMatchGames > 0) Labelled(
-                            "Luck-adjusted / match game (MWC)",
-                            com.boldblot.backgammonplyground.ui.game.luckAdjustedText(agg.adjustedMatchSum / agg.adjustedMatchGames, money = false),
-                        )
-                        if (agg.adjustedMoneyGames > 0) Labelled(
-                            "Luck-adjusted / unlimited game",
-                            com.boldblot.backgammonplyground.ui.game.luckAdjustedText(agg.adjustedMoneySum / agg.adjustedMoneyGames, money = true),
-                        )
                     }
                 }
 
                 // Match list
-                Card(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                    Column(Modifier.padding(14.dp)) {
-                        Text("Matches (${filteredMatches.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        Spacer(Modifier.height(6.dp))
-                        if (filteredMatches.isEmpty()) {
-                            Text("No matches in this filter.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        } else {
-                            filteredMatches.forEachIndexed { idx, m ->
-                                if (idx > 0) HorizontalDivider(Modifier.padding(vertical = 4.dp))
-                                val side = sideForProfile(m, profile, stored, playerName) ?: Player.HUMAN
-                                val (s0, s1) = Profiles.sides(m.cpuLevel, m.imported, playerName)
-                                val oppName = (if (side == Player.HUMAN) s1 else s0) ?: Opponent.displayName(m.cpuLevel)
-                                val score = if (side == Player.HUMAN) "${m.humanScore}–${m.cpuScore}" else "${m.cpuScore}–${m.humanScore}"
-                                val res = when {
-                                    m.length == 0 -> "Unlimited"
-                                    m.winner == side -> "Won"
-                                    m.winner != null -> "Lost"
-                                    else -> "–"
-                                }
-                                val perfRaw = if (side == Player.HUMAN) m.humanPerformance else m.cpuPerformance
-                                val pr = perfRaw?.let { runCatching { AppJson.decodeFromString<PerformanceTotals>(it).pr }.getOrNull() }
-                                val dateStr = if (m.imported && m.playedAt == null) "date unknown" else profileDateFmt.format(Date(m.playedOrStarted))
-                                Row(
-                                    Modifier.fillMaxWidth().clickable { onOpenMatch(m.id) }.padding(vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text("vs $oppName · ${if (m.length == 0) "Unlimited" else "${m.length}-pt"} ($score)", style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text("$dateStr · $res" + if (m.recordsCleared) " · records cleared" else "", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val matchList: @Composable () -> Unit = {
+                    Card(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                        Column(Modifier.padding(14.dp)) {
+                            Text("Matches (${filteredMatches.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Spacer(Modifier.height(6.dp))
+                            if (filteredMatches.isEmpty()) {
+                                Text("No matches in this filter.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            } else {
+                                filteredMatches.forEachIndexed { idx, m ->
+                                    if (idx > 0) HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                                    val side = sideForProfile(m, profile, stored, playerName) ?: Player.HUMAN
+                                    val (s0, s1) = Profiles.sides(m.cpuLevel, m.imported, playerName)
+                                    val oppName = (if (side == Player.HUMAN) s1 else s0) ?: Opponent.displayName(m.cpuLevel)
+                                    val score = if (side == Player.HUMAN) "${m.humanScore}–${m.cpuScore}" else "${m.cpuScore}–${m.humanScore}"
+                                    val res = when {
+                                        m.length == 0 -> "Unlimited"
+                                        m.winner == side -> "Won"
+                                        m.winner != null -> "Lost"
+                                        else -> "–"
                                     }
-                                    Text(pr?.let { "PR ${fmt(it, 1)}" } ?: "–", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                                    val perfRaw = if (side == Player.HUMAN) m.humanPerformance else m.cpuPerformance
+                                    val pr = perfRaw?.let { runCatching { AppJson.decodeFromString<PerformanceTotals>(it).pr }.getOrNull() }
+                                    val dateStr = if (m.imported && m.playedAt == null) "date unknown" else dateText(m.playedOrStarted)
+                                    Row(
+                                        Modifier.fillMaxWidth().clickable { onOpenMatch(m.id) }.padding(vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text("vs $oppName · ${if (m.length == 0) "Unlimited" else "${m.length}-pt"} ($score)", style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text("$dateStr · $res" + if (m.recordsCleared) " · records cleared" else "", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        Text(pr?.let { "PR ${fmt(it, 1)}" } ?: "–", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                                    }
                                 }
                             }
                         }
                     }
                 }
-                Spacer(Modifier.height(16.dp))
+
+                Column(Modifier.widthIn(max = if (wide) 1440.dp else 720.dp)) {
+                    // Read down the left column, then down the right.
+                    if (wide) Columns(listOf({ rating(); performance() }, { prChart(); results(); matchList() }))
+                    else {
+                        rating(); performance(); prChart(); results(); matchList()
+                    }
+                    Spacer(Modifier.height(16.dp))
+                }
             }
         }
     }

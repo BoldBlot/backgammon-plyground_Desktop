@@ -1,5 +1,7 @@
 package com.boldblot.backgammonplyground.ui.stats
 
+import com.boldblot.backgammonplyground.ui.components.chartDate
+import com.boldblot.backgammonplyground.ui.components.dateText
 import kotlinx.coroutines.flow.first
 import com.boldblot.backgammonplyground.ui.controls.OutlinedButton
 import com.boldblot.backgammonplyground.ui.controls.DropdownMenuItem
@@ -69,9 +71,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 data class StatsState(
     val loading: Boolean = true, val filter: StatsFilter = StatsFilter(), val report: StatsReport? = null,
@@ -81,6 +80,7 @@ data class StatsState(
     val opponent: String? = null,
     /** Each match's opponent, by name. */
     val names: Map<Long, String> = emptyMap(),
+    val gate: StatsGate = StatsGate(),
 )
 
 class StatsViewModel(private val app: PlyGroundApp) : ViewModel() {
@@ -109,13 +109,21 @@ class StatsViewModel(private val app: PlyGroundApp) : ViewModel() {
             _state.value = StatsState(
                 loading = false, filter = filter.copy(only = null), report = report,
                 opponents = opponents, opponent = chosen, names = against.mapValues { it.value.second },
+                gate = statsGate(matches),
             )
+        }
+    }
+
+    /** "Count them": the imported matches the user plays in. */
+    fun countImported() {
+        val ids = _state.value.gate.uncounted
+        viewModelScope.launch {
+            app.repository.countInStats(ids)
+            load(_state.value.filter)
         }
     }
 }
 
-private val dateFmt = SimpleDateFormat("d MMM", Locale.getDefault())
-private val tipDateFmt = SimpleDateFormat("d MMM yyyy", Locale.getDefault())
 
 private val MODES = listOf("Games", "Players", "Quiz")
 
@@ -154,8 +162,9 @@ fun StatsScreen(
         when (mode) {
             2 -> com.boldblot.backgammonplyground.ui.positions.QuizStatsBody(app, onOpenFolder, onOpenLabel)
             1 -> PlayersBody(app = app, selectedProfileId = selectedPlayerId, onSelectProfile = { selectedPlayerId = it }, onOpenMatch = onOpenMatch)
-            else -> {
+            else -> if (!st.loading && st.gate.blocked) NothingCounted(st.gate, vm::countImported) else {
                 Filters(st, vm)
+                if (!st.loading && st.gate.uncounted.isNotEmpty()) UncountedLine(st.gate.uncounted.size, vm::countImported)
                 Box(Modifier.fillMaxSize()) {
                     val r = st.report
                     if (st.loading || r == null) {
@@ -187,9 +196,29 @@ private fun Filters(st: StatsState, vm: StatsViewModel) {
     }
 }
 
+/** In place of the figures, where there is nothing to make them from. */
+@Composable
+private fun NothingCounted(gate: StatsGate, onCount: () -> Unit) {
+    Column(Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        Text(gate.blockText(), style = MaterialTheme.typography.bodyLarge)
+        if (gate.uncounted.isNotEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            OutlinedButton(onClick = onCount) { Text("Count them") }
+        }
+    }
+}
+
+@Composable
+private fun UncountedLine(n: Int, onCount: () -> Unit) {
+    Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(uncountedText(n) + ".", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        TextButton(onClick = onCount) { Text("Count them") }
+    }
+}
+
 /** A choice of one in a short list, opening under its button. */
 @Composable
-private fun <T> PickList(name: String, options: List<Pair<T, String>>, chosen: T, onPick: (T) -> Unit) {
+internal fun <T> PickList(name: String, options: List<Pair<T, String>>, chosen: T, onPick: (T) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
         OutlinedButton(onClick = { open = true }) {
@@ -233,8 +262,8 @@ private fun Dashboard(r: StatsReport, names: Map<Long, String>, width: Dp, onOpe
         "Checker PR" to (h.checkerPr?.let { fmt(it, 2) } ?: "–"),
         "Cube PR" to (h.cubePr?.let { fmt(it, 2) } ?: "–"),
         "XG Elo" to (h.pr?.let { fmt(XgRules.eloEquivalent(it), 0) } ?: "–"),
-        "Matches won" to "${r.matchesWon} of ${r.matchesPlayed}",
-        "Games won" to "${r.gamesWon} of ${r.gamesPlayed}",
+        "Matches won (${pctOf(r.matchesWon, r.matchesPlayed)})" to "${r.matchesWon} of ${r.matchesPlayed}",
+        "Games won (${pctOf(r.gamesWon, r.gamesPlayed)})" to "${r.gamesWon} of ${r.gamesPlayed}",
         "Net luck per game" to (if (r.gamesPlayed == 0) "–" else fmt((h.luck - r.cpu.luck) / r.gamesPlayed, 3)),
     )
     val inRow = if (width >= 940.dp) tiles.size else 4
@@ -253,8 +282,8 @@ private fun Dashboard(r: StatsReport, names: Map<Long, String>, width: Dp, onOpe
     }
     PrSection(r, names, 300.dp, onOpenMatch)
     val parts: List<@Composable () -> Unit> = listOf(
-        { PerformanceSection(r); ResultsSection(r) },
-        { RatingSection(r, names, onOpenMatch); LuckSection(r) },
+        { PerformanceSection(r, tiles = true); ResultsSection(r, tiles = true) },
+        { RatingSection(r, names, onOpenMatch); LuckSection(r, tiles = true) },
         { Section("Dice") { DiceSection(r.humanDice, r.cpuDice) } },
     )
     when {
@@ -277,28 +306,36 @@ private fun Cards(r: StatsReport, names: Map<Long, String>, width: Dp, onOpenMat
 }
 
 @Composable
-private fun Columns(parts: List<@Composable () -> Unit>) {
+internal fun Columns(parts: List<@Composable () -> Unit>) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         parts.forEach { part -> Column(Modifier.weight(1f)) { part() } }
     }
 }
 
 @Composable
-private fun PerformanceSection(r: StatsReport) {
+private fun PerformanceSection(r: StatsReport, tiles: Boolean = false) {
     val h = r.human
+    // [tiles]: the figures the Dashboard's tiles show are not repeated here.
     Section("Performance (XG PR)") {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Hero(h.pr?.let { fmt(it, 2) } ?: "–", h.pr?.let { XgRules.ratingName(it) } ?: "No analyzed decisions yet")
+        if (tiles) {
+            Text(
+                h.pr?.let { XgRules.ratingName(it) } ?: "No analyzed decisions yet",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Hero(h.pr?.let { fmt(it, 2) } ?: "–", h.pr?.let { XgRules.ratingName(it) } ?: "No analyzed decisions yet")
+            }
+            Spacer(Modifier.height(8.dp))
+            Labelled("Checker play PR", h.checkerPr?.let { fmt(it, 2) } ?: "–")
+            Labelled("Cube PR", h.cubePr?.let { fmt(it, 2) } ?: "–")
         }
-        Spacer(Modifier.height(8.dp))
-        Labelled("Checker play PR", h.checkerPr?.let { fmt(it, 2) } ?: "–")
-        Labelled("Cube PR", h.cubePr?.let { fmt(it, 2) } ?: "–")
         Labelled("Decisions (checker / cube)", "${h.checkerDecisions} / ${h.cubeDecisions}")
         Labelled("Checker errors / blunders", "${h.checkerErrors} / ${h.checkerBlunders}")
         Labelled("Double errors / blunders", "${h.doubleErrors} / ${h.doubleBlunders}")
         Labelled("Take errors / blunders", "${h.takeErrors} / ${h.takeBlunders}")
         Labelled("Error rate (NJ/GNUBG, mEMG per move)", r.njErrorRate?.let { fmt(it, 1) } ?: "–")
-        h.pr?.let { Labelled("XG Elo equivalent", fmt(XgRules.eloEquivalent(it), 0)) }
+        if (!tiles) h.pr?.let { Labelled("XG Elo equivalent", fmt(XgRules.eloEquivalent(it), 0)) }
         Labelled("Computer PR (same games)", r.cpu.pr?.let { fmt(it, 2) } ?: "–")
         Text(
             "PR = 500 × average equity lost per non-obvious decision (XG definition). Lower is better.",
@@ -310,7 +347,7 @@ private fun PerformanceSection(r: StatsReport) {
 
 /** "12 Mar 2026 · vs Anna", for the point of a graph. */
 private fun tip(time: Long, match: Long?, names: Map<Long, String>): String =
-    tipDateFmt.format(Date(time)) + names[match]?.let { " · vs $it" }.orEmpty()
+    dateText(time) + names[match]?.let { " · vs $it" }.orEmpty()
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -340,7 +377,7 @@ private fun PrSection(r: StatsReport, names: Map<Long, String>, height: Dp, onOp
         if (points.size >= 2) {
             LineChart(
                 values = points.map { it.second },
-                labels = points.map { dateFmt.format(Date(it.first.time)) },
+                labels = points.map { chartDate(it.first.time) },
                 valueFormat = { fmt(it, 1) },
                 reference = avg,
                 referenceLabel = avg?.let { "average ${fmt(it, 1)}" },
@@ -373,7 +410,7 @@ private fun RatingSection(r: StatsReport, names: Map<Long, String>, onOpenMatch:
             Spacer(Modifier.height(8.dp))
             LineChart(
                 values = r.eloHistory.map { it.second },
-                labels = r.eloHistory.map { dateFmt.format(Date(it.first)) },
+                labels = r.eloHistory.map { chartDate(it.first) },
                 valueFormat = { fmt(it, 0) },
                 tips = r.eloHistory.mapIndexed { i, p -> tip(p.first, r.eloMatches.getOrNull(i), names) },
                 onPick = { i -> r.eloMatches.getOrNull(i)?.let(onOpenMatch) },
@@ -387,10 +424,12 @@ private fun RatingSection(r: StatsReport, names: Map<Long, String>, onOpenMatch:
 }
 
 @Composable
-private fun ResultsSection(r: StatsReport) {
+private fun ResultsSection(r: StatsReport, tiles: Boolean = false) {
     Section("Results") {
-        Labelled("Matches won", "${r.matchesWon} of ${r.matchesPlayed} (${pctOf(r.matchesWon, r.matchesPlayed)})")
-        Labelled("Games won", "${r.gamesWon} of ${r.gamesPlayed} (${pctOf(r.gamesWon, r.gamesPlayed)})")
+        if (!tiles) {
+            Labelled("Matches won", "${r.matchesWon} of ${r.matchesPlayed} (${pctOf(r.matchesWon, r.matchesPlayed)})")
+            Labelled("Games won", "${r.gamesWon} of ${r.gamesPlayed} (${pctOf(r.gamesWon, r.gamesPlayed)})")
+        }
         Labelled("Gammons won / lost", "${r.gammonsWon} / ${r.gammonsLost}")
         Labelled("Backgammons won / lost", "${r.backgammonsWon} / ${r.backgammonsLost}")
         if (r.moneyGames > 0) {
@@ -402,12 +441,12 @@ private fun ResultsSection(r: StatsReport) {
 }
 
 @Composable
-private fun LuckSection(r: StatsReport) {
+private fun LuckSection(r: StatsReport, tiles: Boolean = false) {
     val h = r.human
     Section("Luck") {
         LuckRows(LocalPlayerName.current, h, r.gamesPlayed)
         LuckRows("Computer", r.cpu, r.gamesPlayed)
-        Labelled("Net luck per game (you − computer)", if (r.gamesPlayed == 0) "–" else fmt((h.luck - r.cpu.luck) / r.gamesPlayed, 3))
+        if (!tiles) Labelled("Net luck per game (you − computer)", if (r.gamesPlayed == 0) "–" else fmt((h.luck - r.cpu.luck) / r.gamesPlayed, 3))
         if (r.adjustedMatchGames > 0) Labelled(
             "Luck-adjusted result per match game (MWC)",
             com.boldblot.backgammonplyground.ui.game.luckAdjustedText(r.adjustedMatchSum / r.adjustedMatchGames, money = false) + " (${r.adjustedMatchGames} games)",

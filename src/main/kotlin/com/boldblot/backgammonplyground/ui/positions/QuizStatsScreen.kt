@@ -1,5 +1,7 @@
 package com.boldblot.backgammonplyground.ui.positions
 
+import com.boldblot.backgammonplyground.ui.components.monthText
+import com.boldblot.backgammonplyground.ui.components.chartDate
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -47,17 +49,11 @@ import com.boldblot.backgammonplyground.core.QuizTally
 import com.boldblot.backgammonplyground.ui.components.GroupedBarChart
 import com.boldblot.backgammonplyground.ui.components.LineChart
 import com.boldblot.backgammonplyground.ui.components.fmt
-import java.text.SimpleDateFormat
 import java.time.LocalDate
-import java.util.Date
 import java.util.Locale
-import com.boldblot.backgammonplyground.core.MyAnswer
-import com.boldblot.backgammonplyground.data.AppJson
-import kotlinx.serialization.decodeFromString
 
 private enum class Period(val label: String, val days: Int) { WEEK("7 days", 7), MONTH("30 days", 30), ALL("All time", 0) }
 
-private val dayFmt = SimpleDateFormat("d MMM", Locale.getDefault())
 
 private fun pct(r: Double?) = if (r == null) "–" else "${fmt(r * 100, 0)}%"
 
@@ -88,16 +84,7 @@ fun QuizStatsBody(app: PlyGroundApp, onOpenFolder: (Long) -> Unit, onOpenLabel: 
     }
     LaunchedEffect(period, settings?.srsCountRepeats) {
         val countRepeats = settings?.srsCountRepeats ?: return@LaunchedEffect
-        val raw = app.positions.quizAnswers().map {
-            val parsed = it.answer?.let { a -> runCatching { AppJson.decodeFromString<MyAnswer>(a) }.getOrNull() }
-            QuizAnswer(
-                it.at, it.positionId,
-                runCatching { QuizAnswer.Verdict.valueOf(it.verdict) }.getOrDefault(QuizAnswer.Verdict.NEUTRAL),
-                it.error, it.cube, it.match,
-                timedOut = parsed?.timedOut == true,
-                repeat = parsed?.repeat == true,
-            )
-        }
+        val raw = app.positions.quizAnswers().map(::quizAnswerOf)
         val all = QuizStats.forStats(raw, countRepeats)
         val skipped = raw.size - all.size
         if (skipped > 0) AppLog.i("Quiz statistics: skipped $skipped repeat answer${if (skipped == 1) "" else "s"} (count repeats off)")
@@ -143,7 +130,7 @@ fun QuizStatsBody(app: PlyGroundApp, onOpenFolder: (Long) -> Unit, onOpenLabel: 
                 val shown = points.takeLast(60)
                 LineChart(
                     values = shown.map { (it.tally.rate ?: 0.0) * 100 },
-                    labels = shown.map { dayFmt.format(Date(LocalDate.ofEpochDay(it.day).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli())) + " · ${it.tally.answered} answers" },
+                    labels = shown.map { chartDate(LocalDate.ofEpochDay(it.day)) + " · ${it.tally.answered} answers" },
                     valueFormat = { fmt(it, 0) + "%" },
                 )
             }
@@ -163,7 +150,7 @@ fun QuizStatsBody(app: PlyGroundApp, onOpenFolder: (Long) -> Unit, onOpenLabel: 
                 val rolling = (if (byError) QuizStats.rollingError(rated, window) else QuizStats.rolling(rated, window)).takeLast(200)
                 if (rolling.size >= 2) LineChart(
                     values = rolling.map { if (byError) it.second * 1000 else it.second * 100 },
-                    labels = rolling.map { (i, _) -> "Answer ${i + 1} · " + dayFmt.format(Date(rated[i].at)) },
+                    labels = rolling.map { (i, _) -> "Answer ${i + 1} · " + chartDate(rated[i].at) },
                     valueFormat = { if (byError) fmt(it, 1) + " mEq" else fmt(it, 0) + "%" },
                     floorAt = 0.0, ceilingAt = if (byError) null else 100.0,
                 ) else Text("Needs more than $window answers in this period.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -183,9 +170,8 @@ fun QuizStatsBody(app: PlyGroundApp, onOpenFolder: (Long) -> Unit, onOpenLabel: 
                     unit.counts.forEach { n -> FilterChip(selected = count == n, onClick = { choose(unit, n) }, label = { Text("Last $n") }) }
                 }
                 val shown = remember(every, unit, count) { QuizStats.buckets(every, unit, count) }
-                val format = java.time.format.DateTimeFormatter.ofPattern(if (unit == QuizBucket.MONTH) "MMM ''yy" else "d MMM", Locale.getDefault())
                 GroupedBarChart(
-                    groups = shown.map { it.first.format(format) },
+                    groups = shown.map { if (unit == QuizBucket.MONTH) monthText(it.first) else chartDate(it.first) },
                     series = listOf("Answers" to shown.map { it.second.toDouble() }),
                     valueFormat = { fmt(it, 0) },
                     verticalLabels = true,

@@ -217,6 +217,13 @@ fun cubeActions(p: StudyPosition): List<DecisionKind> = when {
     else -> listOf(DecisionKind.TAKE, DecisionKind.PASS)
 }
 
+/** What [p] asks for: a play, or a cube decision (the answer to a double, or whether to double). */
+fun kindOf(p: StudyPosition): DecisionKind = when {
+    p.dice != null -> DecisionKind.CHECKER
+    p.doubled -> DecisionKind.TAKE
+    else -> DecisionKind.DOUBLE
+}
+
 fun cubeLabel(k: DecisionKind): String = when (k) {
     DecisionKind.NO_DOUBLE -> "No double"
     DecisionKind.DOUBLE -> "Double"
@@ -512,4 +519,10 @@ suspend fun evaluateMoves(
             "${values.size} valued in ${(System.nanoTime() - t0) / 1_000_000} ms",
     )
     return if (values.size == moves.size) a.withValues(board, player, values) else null
+}
+
+/** The folders each position is in (id and name), in the folders' own [order]. */
+internal fun foldersByPosition(links: List<com.boldblot.backgammonplyground.data.FolderLink>, order: List<Long>): Map<Long, List<Pair<Long, String>>> {
+    val place = order.withIndex().associate { (i, id) -> id to i }
+    return links.groupBy { it.positionId }.mapValues { (_, l) -> l.sortedBy { place[it.categoryId] ?: Int.MAX_VALUE }.map { it.categoryId to it.name } }
 }

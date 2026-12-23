@@ -50,6 +50,8 @@ import com.boldblot.backgammonplyground.ui.components.desktopVerticalScroll
 @Composable
 fun PositionPreview(
     settings: Settings, number: String, sp: StudyPosition, a: PositionAnalysis?, played: MyAnswer?, answer: MyAnswer?,
+    /** Above the board: the folders it is in, where the list knows them. */
+    top: (@Composable () -> Unit)? = null,
     extra: @Composable (show: (Move?) -> Unit) -> Unit,
 ) {
     val colors = boardColorsFor(settings)
@@ -63,6 +65,7 @@ fun PositionPreview(
     }.orEmpty()
     val show: (Move?) -> Unit = { m -> indexOf(m)?.let { selected = it } }
     Column(Modifier.fillMaxSize().desktopVerticalScroll().padding(horizontal = 10.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        top?.invoke()
         BoardView(
             board = sp.board, modifier = Modifier.fillMaxWidth().aspectRatio(1.38f), colors = colors, mirrored = settings.mirrorBoard,
             dice = listOfNotNull(sp.dice?.let { DiceView(Player.HUMAN, it.highFirst) }), cube = sp.setup.cube, cubeOffered = sp.doubled,

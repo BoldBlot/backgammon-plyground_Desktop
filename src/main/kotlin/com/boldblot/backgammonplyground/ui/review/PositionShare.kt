@@ -104,11 +104,15 @@ fun ReviewViewChips(view: ReviewView, hasMove: Boolean, onPick: (ReviewView) -> 
         modifier, horizontalArrangement = Arrangement.spacedBy(ChipGapH, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(ChipGapV),
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
-        AssistChip(onClick = { onPick(view.withArrows(!view.arrows)) }, label = { Text(if (view.arrows) "Board" else "Arrows", maxLines = 1, softWrap = false) })
-        AssistChip(
-            onClick = { onPick(view.withAfter(!after)) }, enabled = hasMove,
-            label = { Text(if (after) "Before" else "After", maxLines = 1, softWrap = false) },
-        )
+        com.boldblot.backgammonplyground.ui.components.Tooltip(if (view.arrows) "Show the board alone, without the arrows" else "Show the plays as arrows") {
+            AssistChip(onClick = { onPick(view.withArrows(!view.arrows)) }, label = { Text(if (view.arrows) "Board" else "Arrows", maxLines = 1, softWrap = false) })
+        }
+        com.boldblot.backgammonplyground.ui.components.Tooltip(if (after) "Show the position before the play" else "Show the position after the play") {
+            AssistChip(
+                onClick = { onPick(view.withAfter(!after)) }, enabled = hasMove,
+                label = { Text(if (after) "Before" else "After", maxLines = 1, softWrap = false) },
+            )
+        }
         if (onSave != null) {
             AssistChip(
                 onClick = onSave, label = { Text("Save") },
@@ -199,6 +203,7 @@ fun ShareCommands(
         study?.let { PositionIds.toXgid(it.setup.copy(doubled = it.doubled)) }, title,
         PositionShare.analysisLines(d, XgRules.errorFactor(matchLength)), capture, playedTag = tag,
         analysisLabel = (d.checker?.label ?: d.cubeEval?.label)?.ifBlank { null },
+        flipped = d.player == Player.CPU,
     )
 }
 
@@ -234,8 +239,10 @@ fun ShareCommands(
     analysisLabel: String? = null,
     /** Without [lines]: the top-5 entry still works and calls this (analyze first, or say why not). */
     noAnalysis: (() -> Unit)? = null,
+    /** [xgid] is written from the opponent's side, who decides here; on the board they are at the top. */
+    flipped: Boolean = false,
 ) {
-    com.boldblot.backgammonplyground.ui.shell.ShowPosition(xgid)
+    com.boldblot.backgammonplyground.ui.shell.ShowPosition(xgid, flipped)
     val scope = rememberCoroutineScope()
     val unit = LocalErrorUnit.current
     val chances = com.boldblot.backgammonplyground.ui.components.LocalShareChances.current
@@ -537,7 +544,7 @@ object PositionShare {
                 y += rowH + gap
                 continue
             }
-            val rowTint = if (l.played) tint(Quality.color(l.severity, false).toArgb()) else background
+            val rowTint = if (l.played) tint(Quality.row(l.severity).toArgb()) else background
             if (l.played) {
                 // The decision made: a tint of its error level's colour behind the play and its chances, and the level in its tag.
                 c.drawRect(Rect(pad / 2, y, w - pad / 2, y + rowH), paint(rowTint))
@@ -556,7 +563,7 @@ object PositionShare {
             c.string(row, textX, line1, font, paint(dark))
             c.string(eq(l.equity), w - pad - text * 5.5f, mid, mono, paint(dark), alignRight = true)
             if (l.diff < -0.0005f) {
-                c.string(err(l.diff, unit), w - pad, mid, mono, paint(Quality.color(l.severity, false).toArgb()), alignRight = true)
+                c.string(err(l.diff, unit), w - pad, mid, mono, paint(Quality.color(l.severity, darkPictures).toArgb()), alignRight = true)
             } else if (l.diff > 0.0005f) {
                 // The gain of an answer the opponent would wrongly allow, as in XG: grey, never an error colour.
                 c.string(err(l.diff, unit), w - pad, mid, mono, paint(grey), alignRight = true)

@@ -79,7 +79,7 @@ fun LuckMarker(luck: Float?, settings: Settings, opponent: Boolean, modifier: Mo
         BadLuck.TRIANGLE -> "▼"
         BadLuck.NONE -> return
     }
-    val colour = Quality.color(if (sign.lucky) Severity.NONE else Severity.BLUNDER, isDarkTheme())
+    val colour = if (sign.lucky) Quality.good(isDarkTheme()) else Quality.bad(isDarkTheme())
     Tooltip("${what.replaceFirstChar(Char::uppercase)}: ${if (really) "+" else ""}${errText(luck ?: 0f)}") {
         Row(modifier.semantics { contentDescription = what }, verticalAlignment = Alignment.CenterVertically) {
             repeat(sign.times) {

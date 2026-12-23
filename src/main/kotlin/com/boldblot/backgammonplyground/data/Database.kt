@@ -351,6 +351,10 @@ interface MatchDao {
     @Query("DELETE FROM blunders WHERE matchId = :matchId AND gameNumber = :gameNumber AND marked = 0")
     suspend fun deleteErrorsOfGame(matchId: Long, gameNumber: Int)
 
+    /** The errors of match [matchId] carry its opponent's key: they follow a change of the players' names. */
+    @Query("UPDATE blunders SET cpuLevel = :key WHERE matchId = :matchId")
+    suspend fun renameErrors(matchId: Long, key: String)
+
     @Transaction
     suspend fun deleteMatchWithGames(id: Long) {
         deleteGamesOf(id)

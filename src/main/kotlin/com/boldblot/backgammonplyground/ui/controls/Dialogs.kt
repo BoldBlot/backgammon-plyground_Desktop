@@ -1,5 +1,14 @@
 package com.boldblot.backgammonplyground.ui.controls
 
+import androidx.compose.ui.unit.coerceAtLeast
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
@@ -210,29 +219,66 @@ private fun Modifier.dialogField(singleLine: Boolean): Modifier {
     }
 }
 
+/**
+ * The app's one text field: as low as a button, the text in one size, its [label] above it and [supportingText] under it. The parameters
+ * have Material's names.
+ */
 @Composable
 fun OutlinedTextField(
     value: String, onValueChange: (String) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, readOnly: Boolean = false,
-    textStyle: TextStyle = LocalTextStyle.current, label: (@Composable () -> Unit)? = null, placeholder: (@Composable () -> Unit)? = null,
+    textStyle: TextStyle = MaterialTheme.typography.bodyMedium, label: (@Composable () -> Unit)? = null, placeholder: (@Composable () -> Unit)? = null,
     leadingIcon: (@Composable () -> Unit)? = null, trailingIcon: (@Composable () -> Unit)? = null, supportingText: (@Composable () -> Unit)? = null,
     isError: Boolean = false, visualTransformation: VisualTransformation = VisualTransformation.None, keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     keyboardActions: KeyboardActions = KeyboardActions.Default, singleLine: Boolean = false, maxLines: Int = if (singleLine) 1 else Int.MAX_VALUE,
     minLines: Int = 1, shape: Shape = LocalControls.current.shape, colors: TextFieldColors = OutlinedTextFieldDefaults.colors(),
-) = androidx.compose.material3.OutlinedTextField(
-    value, onValueChange, modifier.dialogField(singleLine), enabled, readOnly, textStyle, label, placeholder, leadingIcon, trailingIcon,
-    supportingText = supportingText, isError = isError, visualTransformation = visualTransformation, keyboardOptions = keyboardOptions,
-    keyboardActions = keyboardActions, singleLine = singleLine, maxLines = maxLines, minLines = minLines, shape = shape, colors = colors,
-)
+) = FieldFrame(modifier.dialogField(singleLine), label, supportingText, isError) {
+    val source = remember { MutableInteractionSource() }
+    BasicTextField(
+        value, onValueChange, Modifier.fillMaxWidth().fieldHeight(singleLine), enabled, readOnly, textStyle.merge(TextStyle(color = MaterialTheme.colorScheme.onSurface)),
+        keyboardOptions, keyboardActions, singleLine, maxLines, minLines, visualTransformation, interactionSource = source, cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+        decorationBox = { inner -> FieldBox(value, inner, enabled, singleLine, isError, visualTransformation, source, placeholder, leadingIcon, trailingIcon, shape, colors) },
+    )
+}
 
 @Composable
 fun OutlinedTextField(
     value: TextFieldValue, onValueChange: (TextFieldValue) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, readOnly: Boolean = false,
-    textStyle: TextStyle = LocalTextStyle.current, label: (@Composable () -> Unit)? = null, placeholder: (@Composable () -> Unit)? = null,
+    textStyle: TextStyle = MaterialTheme.typography.bodyMedium, label: (@Composable () -> Unit)? = null, placeholder: (@Composable () -> Unit)? = null,
     supportingText: (@Composable () -> Unit)? = null, isError: Boolean = false, keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     keyboardActions: KeyboardActions = KeyboardActions.Default, singleLine: Boolean = false, maxLines: Int = if (singleLine) 1 else Int.MAX_VALUE,
     minLines: Int = 1, shape: Shape = LocalControls.current.shape, colors: TextFieldColors = OutlinedTextFieldDefaults.colors(),
-) = androidx.compose.material3.OutlinedTextField(
-    value, onValueChange, modifier.dialogField(singleLine), enabled, readOnly, textStyle, label, placeholder,
-    supportingText = supportingText, isError = isError, keyboardOptions = keyboardOptions,
-    keyboardActions = keyboardActions, singleLine = singleLine, maxLines = maxLines, minLines = minLines, shape = shape, colors = colors,
+) = FieldFrame(modifier.dialogField(singleLine), label, supportingText, isError) {
+    val source = remember { MutableInteractionSource() }
+    BasicTextField(
+        value, onValueChange, Modifier.fillMaxWidth().fieldHeight(singleLine), enabled, readOnly, textStyle.merge(TextStyle(color = MaterialTheme.colorScheme.onSurface)),
+        keyboardOptions, keyboardActions, singleLine, maxLines, minLines, interactionSource = source, cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+        decorationBox = { inner -> FieldBox(value.text, inner, enabled, singleLine, isError, VisualTransformation.None, source, placeholder, null, null, shape, colors) },
+    )
+}
+
+/** One line is as low as the app's buttons. */
+@Composable
+private fun Modifier.fieldHeight(singleLine: Boolean): Modifier = if (singleLine) height(LocalControls.current.button.coerceAtLeast(32.dp)) else this
+
+/** The [label] above a field, in small text, and what stands under it. */
+@Composable
+private fun FieldFrame(
+    modifier: Modifier, label: (@Composable () -> Unit)?, supportingText: (@Composable () -> Unit)?, isError: Boolean, field: @Composable () -> Unit,
+) = Column(modifier.defaultMinSize(minWidth = 160.dp).widthIn(max = 480.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    val grey = MaterialTheme.colorScheme.onSurfaceVariant
+    label?.let { CompositionLocalProvider(LocalContentColor provides if (isError) MaterialTheme.colorScheme.error else grey) { ProvideTextStyle(MaterialTheme.typography.labelMedium, it) } }
+    field()
+    supportingText?.let { CompositionLocalProvider(LocalContentColor provides if (isError) MaterialTheme.colorScheme.error else grey) { ProvideTextStyle(MaterialTheme.typography.bodySmall, it) } }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FieldBox(
+    text: String, inner: @Composable () -> Unit, enabled: Boolean, singleLine: Boolean, isError: Boolean, transformation: VisualTransformation, source: MutableInteractionSource,
+    placeholder: (@Composable () -> Unit)?, leadingIcon: (@Composable () -> Unit)?, trailingIcon: (@Composable () -> Unit)?, shape: Shape, colors: TextFieldColors,
+) = OutlinedTextFieldDefaults.DecorationBox(
+    value = text, innerTextField = inner, enabled = enabled, singleLine = singleLine, visualTransformation = transformation, interactionSource = source, isError = isError,
+    placeholder = placeholder?.let { p -> { ProvideTextStyle(MaterialTheme.typography.bodyMedium, p) } }, leadingIcon = leadingIcon?.let { i -> { androidx.compose.foundation.layout.Box(Modifier.padding(start = 6.dp)) { i() } } }, trailingIcon = trailingIcon, colors = colors,
+    contentPadding = PaddingValues(horizontal = 8.dp, vertical = if (singleLine) 0.dp else 6.dp),
+    container = { OutlinedTextFieldDefaults.Container(enabled, isError, source, colors = colors, shape = shape) },
 )

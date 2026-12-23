@@ -1,5 +1,7 @@
 package com.boldblot.backgammonplyground.ui.shell
 
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -78,11 +80,11 @@ import com.boldblot.backgammonplyground.ui.theme.BrandRed
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.text.DateFormat
-import java.util.Date
+import com.boldblot.backgammonplyground.ui.components.dateText
+import com.boldblot.backgammonplyground.ui.components.dateTimeText
 
 /** Recent matches shown on the Start page. */
-private const val RECENT = 8
+private const val RECENT = 20
 
 /** What the Study block counts; [due] and [fresh] are null without spaced repetition. */
 private data class StudyCounts(val due: Int?, val fresh: Int?, val errors: Int)
@@ -171,20 +173,22 @@ fun StartScreen(
             }
         }
     }
-    val recentBlock: @Composable () -> Unit = { RecentCard(shell, recent) }
+    val recentBlock: @Composable (Int) -> Unit = { n -> RecentCard(shell, recent?.take(n)) }
     val studyBlock: @Composable () -> Unit = { StudyCard(shell, study) }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val two = maxWidth >= 900.dp
+        // As many recent matches as the page has room for beside the new game, over the study block.
+        val rows = ((maxHeight - 300.dp - if (match != null) 120.dp else 0.dp) / 28.dp).toInt().coerceIn(5, RECENT)
         Box(Modifier.fillMaxSize().desktopVerticalScroll(), contentAlignment = Alignment.TopCenter) {
             Column(Modifier.widthIn(max = 1100.dp).fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 continueBlock()
                 if (two) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Column(Modifier.weight(1f)) { newGame() }
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) { recentBlock(); studyBlock() }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) { recentBlock(rows); studyBlock() }
                 } else {
                     newGame()
-                    recentBlock()
+                    recentBlock(5)
                     studyBlock()
                 }
             }
@@ -248,7 +252,7 @@ private fun ContinueCard(m: MatchState, red: androidx.compose.material3.ButtonCo
             Column {
                 val length = if (m.rules.isMoney) "money game" else "${m.rules.length}-point match"
                 Text("${m.opponentLabel} · $length", style = MaterialTheme.typography.bodyMedium)
-                val started = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(m.startedAt))
+                val started = dateTimeText(m.startedAt)
                 Text(
                     "Score ${m.score[Player.HUMAN]}–${m.score[Player.CPU]} · game ${m.gameNumber} · started $started",
                     style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -300,7 +304,6 @@ private fun RecentCard(shell: ShellState, matches: List<MatchEntity>?) {
             OutlinedButton(onClick = { importMatch(shell) }, modifier = Modifier.padding(top = 6.dp)) { Text("Import matches…") }
             return@Card
         }
-        val date = DateFormat.getDateInstance(DateFormat.MEDIUM)
         matches.forEach { m ->
             Row(
                 Modifier.fillMaxWidth().clickable { shell.open(plainReview(m.id)) }.heightIn(min = 28.dp),
@@ -312,7 +315,7 @@ private fun RecentCard(shell: ShellState, matches: List<MatchEntity>?) {
                 Text(matchTitle(m), Modifier.weight(1f), style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text("${m.humanScore}–${m.cpuScore}", Modifier.width(48.dp), style = style, textAlign = TextAlign.End, maxLines = 1)
                 Text(pr?.let { "PR %.1f".format(it) }.orEmpty(), Modifier.width(64.dp), style = style, color = quiet, textAlign = TextAlign.End, maxLines = 1)
-                Text(date.format(Date(m.startedAt)), Modifier.width(100.dp), style = style, color = quiet, textAlign = TextAlign.End, maxLines = 1)
+                Text(dateText(m.startedAt), Modifier.width(100.dp), style = style, color = quiet, textAlign = TextAlign.End, maxLines = 1)
             }
         }
         Link("Match Library") { shell.libraryOpen = true }
@@ -338,5 +341,10 @@ private fun StudyCard(shell: ShellState, counts: StudyCounts?) {
 /** A line of a block that leads somewhere else. */
 @Composable
 private fun Link(label: String, onClick: () -> Unit) {
-    TextButton(onClick = onClick) { Text(label) }
+    // At the edge of the block's text, with an arrow.
+    TextButton(onClick = onClick, contentPadding = androidx.compose.foundation.layout.PaddingValues(end = 6.dp)) {
+        Text(label)
+        Spacer(Modifier.width(4.dp))
+        Icon(Icons.AutoMirrored.Filled.ArrowForward, null, Modifier.size(16.dp))
+    }
 }

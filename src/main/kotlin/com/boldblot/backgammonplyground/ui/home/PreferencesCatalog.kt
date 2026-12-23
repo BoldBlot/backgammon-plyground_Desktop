@@ -100,6 +100,8 @@ object Prefs {
             "far longer. An analysis of one position always plays them out.",
         also = "T-Roller, equity gap",
     )
+    val chancesBars = pref(SettingsGroup.ANALYSIS, "Bar of the chances with every play", "Off: a play shows both players' chances when you click it.", also = "win gammon backgammon list moves")
+    val playsOpen = pref(SettingsGroup.ANALYSIS, "Every play open, with both players' chances", "Off: only the play you click. Also in the View menu.", also = "expand expanded all moves hint win gammon backgammon list")
     val showCubeSpread = pref(
         SettingsGroup.ANALYSIS, "± beside cube decisions from played-out games", "Click the ± for the standard error of the games.",
         "Click the ± for the standard error of the games: a decision closer than that is a toss-up.",
@@ -108,7 +110,7 @@ object Prefs {
         SettingsGroup.ANALYSIS, "Deepest search once contact is broken", "Applies to the computer's play and the analysis during a game.",
         "In a pure race checker plays are never played out. 3-ply ranks them almost always as 4-ply does, several " +
             "times faster, so the analysis keeps up with quick plays at the end of a game. " +
-            "Games only: the computer's play and the analysis during a game (not the quiz, Analyze Position or Analyze " +
+            "Games only: the computer's play and the analysis during a game (not the quiz, Set up position or Analyze " +
             "again). Below 3-ply, cube decisions too.",
         also = "Races",
     )
@@ -151,7 +153,7 @@ object Prefs {
     )
     val gameThreads = pref(
         SettingsGroup.ENGINE, "Threads during a game", "For the computer's moves, hints and analyses while a game is in play.",
-        "While a game is in play: the computer's moves, hints and every analysis. Outside a game (Analyze Position, quizzes, " +
+        "While a game is in play: the computer's moves, hints and every analysis. Outside a game (Set up position, quizzes, " +
             "deep dive, reviews) they use all cores. Default: all cores.",
     )
     val backgroundThreads = pref(
@@ -285,6 +287,12 @@ object Prefs {
     val goodLuck = pref(SettingsGroup.DISPLAY, "Lucky rolls", "The mark in a review's list of moves.", LUCK_NOTE)
     val badLuck = pref(SettingsGroup.DISPLAY, "Unlucky rolls", "The mark in a review's list of moves.", LUCK_NOTE)
     val luckFromMySide = pref(SettingsGroup.DISPLAY, "Show the opponent's luck from my side", "Only the marks change, never the numbers.", LUCK_NOTE)
+    val severityPalette = pref(
+        SettingsGroup.DISPLAY, "Colours of mistakes", "In the lists, on the board's arrows and in shared pictures.",
+        "The colours of inaccuracies, errors and blunders: in the lists, on the board's arrows and signs, and in shared pictures. A colour that can't be read as text is made lighter or darker there.",
+        also = "inaccuracy error blunder, PlyGround, XG, eXtreme Gammon, GNU, Custom, palette",
+    )
+    val severityRows = pref(SettingsGroup.DISPLAY, "Colour the whole row of a mistake", "In a review's list of moves.", also = "highlight error blunder")
     val errorUnit = pref(
         SettingsGroup.DISPLAY, "Errors in", "In equity (Eq) or thousandths of it (mEq), everywhere in the app.",
         "How much equity a play or cube action loses, everywhere in the app: in equity (Eq) or in thousandths of it (mEq, as some programs show).",
@@ -302,8 +310,8 @@ object Prefs {
         "The column with the players and the game's chips. Put it on your bear-off side, where Roll and Double appear, to keep them all within easy reach.",
     )
     val moveButtons = pref(
-        SettingsGroup.DISPLAY, "Roll, Double, Undo and Done", "The keys and clicking the dice work either way.",
-        "The keys (Space, D, Backspace) and clicking the dice work either way.", also = "buttons on the board",
+        SettingsGroup.DISPLAY, "Roll, Double, Undo and Done", "And a quiz's cube answers. The keys and clicking the dice or the cube work either way.",
+        "And a quiz's answers to a cube question. The keys (Space, D, Backspace) and clicking the dice or the cube work either way.", also = "buttons on the board, take, pass, quiz",
     )
     val chipsInToolbar = pref(SettingsGroup.DISPLAY, "Hint, Resign, Mark, Max Bearoff and Keep rolling in the toolbar, not in the side panel")
 
@@ -341,7 +349,7 @@ object Prefs {
     val quizOwnDepths = pref(
         SettingsGroup.QUIZ, "Own quiz standard", "Off: the depths of Preferences → Analysis.",
         "Off: the quiz standard is the depths of Settings → Analysis. On: the depths below, for the quiz only (a position " +
-            "without analysis is analyzed at them too); games, Analyze Position and My positions keep Settings → Analysis.",
+            "without analysis is analyzed at them too); games, Set up position and My positions keep Settings → Analysis.",
     )
     val quizKeepForeign = pref(
         SettingsGroup.QUIZ, "Keep analyses from other programs", "Off: an XG or GNU analysis counts as below the standard.",
@@ -570,7 +578,7 @@ fun restoreDefaults(page: SettingsGroup, s: Settings): Settings {
         SettingsGroup.ANALYSIS -> s.copy(
             analysisEngine = d.analysisEngine, checkerPlies = d.checkerPlies, moveFilter = d.moveFilter, cubePlies = d.cubePlies, cubeFast = d.cubeFast,
             matchChecker = d.matchChecker, matchCube = d.matchCube, gamesOnErrorsOnly = d.gamesOnErrorsOnly, gamesGap = d.gamesGap,
-            showCubeSpread = d.showCubeSpread, raceDepth = d.raceDepth, analysisLimit = d.analysisLimit, playLimit = d.playLimit, cpuAnalysis = d.cpuAnalysis,
+            showCubeSpread = d.showCubeSpread, chancesBars = d.chancesBars, playsOpen = d.playsOpen, raceDepth = d.raceDepth, analysisLimit = d.analysisLimit, playLimit = d.playLimit, cpuAnalysis = d.cpuAnalysis,
         )
         SettingsGroup.ENGINE -> s.copy(
             slowModes = d.slowModes, puretdNet = d.puretdNet, cubefulCheckers = d.cubefulCheckers, gameThreads = d.gameThreads,
@@ -586,7 +594,7 @@ fun restoreDefaults(page: SettingsGroup, s: Settings): Settings {
             pastPositions = d.pastPositions, showPlayedBest = d.showPlayedBest, scoreAway = d.scoreAway, namesScale = d.namesScale, showPips = d.showPips,
             shareDark = d.shareDark, meter = d.meter, cpuArrows = d.cpuArrows, animation = d.animation, crawfordSign = d.crawfordSign,
             appTheme = d.appTheme, controlSize = d.controlSize, goodLuck = d.goodLuck, badLuck = d.badLuck, luckFromMySide = d.luckFromMySide,
-            errorUnit = d.errorUnit, shareChances = d.shareChances, boardTheme = d.boardTheme, customSlot = d.customSlot, checkerSide = d.checkerSide,
+            severityPalette = d.severityPalette, severityRows = d.severityRows, errorUnit = d.errorUnit, shareChances = d.shareChances, boardTheme = d.boardTheme, customSlot = d.customSlot, checkerSide = d.checkerSide,
             checkerStyle = d.checkerStyle, mirrorBoard = d.mirrorBoard, railRight = d.railRight, moveButtons = d.moveButtons, chipsInToolbar = d.chipsInToolbar,
         )
         SettingsGroup.QUIZ -> s.copy(

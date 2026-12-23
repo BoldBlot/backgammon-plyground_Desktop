@@ -12,7 +12,7 @@ set -uo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 LOG="${UI_LOG:-/tmp/plyground-ui.log}"
 # UI_WIN: the title of another window to drive (Match Library, Preferences...).
-win() { xdotool search --onlyvisible --name "${UI_WIN:-^Backgammon PlyGround [0-9]}" 2>/dev/null | tail -1; }
+win() { xdotool search --onlyvisible --name "${UI_WIN:-(^| – )Backgammon PlyGround$}" 2>/dev/null | tail -1; }
 case "${1:-}" in
   start)
     if [ -n "${UI_DIRECT:-}" ]; then

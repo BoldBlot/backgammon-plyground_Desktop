@@ -122,6 +122,8 @@ internal fun replaceRejudgedCard(
 
 data class QuizState(
     val loading: Boolean = true,
+    /** When the round began: its answers are those kept since. */
+    val startedAt: Long = 0,
     val settings: Settings = Settings(),
     /** The positions still to answer this round, the current one first. */
     val queue: List<SavedPosition> = emptyList(),
@@ -228,36 +230,10 @@ class QuizViewModel(
     private var all: List<SavedPosition> = emptyList()
     /** Positions deleted during the quiz: "Again" leaves them out. */
     private val gone = mutableSetOf<Long>()
-    // Before init: the first question can be asked while init runs.
+    /** Every card asked since the quiz opened. */
     private val seen = mutableSetOf<Long>()
     /** Cards answered since the quiz opened, as they are now: asked again, they compare with the latest answer. */
     private val latest = mutableMapOf<Long, SavedPosition>()
-
-    init {
-        viewModelScope.launch {
-            val s = app.settings.settings.first()
-            if (set != null) {
-                val cards = app.sets.cards(set.setId)
-                // A number of positions: that many at random, or in the set's order from where the last quiz stopped.
-                all = when {
-                    set.count <= 0 || set.count >= cards.size -> if (set.shuffle) cards.shuffled() else cards
-                    set.shuffle -> cards.shuffled().take(set.count)
-                    else -> (cards.drop(set.start) + cards.take(set.start)).take(set.count)
-                }
-                gameTitle = app.sets.set(set.setId)?.name
-            } else if (game != null) {
-                // The priority and the limit pick the decisions once; "Repeat" asks the same ones.
-                gameQuizDecisions(app, game.matchId)?.let { (m, ds) ->
-                    val (cards, their) = gameQuizCards(m, com.boldblot.backgammonplyground.core.GameQuiz.pick(ds, game.rules))
-                    all = cards; theirs = their; gameTitle = matchTitle(m)
-                }
-            } else all = spec.pick(quizPositions(app, spec.folders), s)
-            _state.update { it.copy(loading = false, settings = s) }
-            start()
-            // Settings opened from the quiz apply when it comes back (the round's cards stay as they are).
-            app.settings.settings.collect { n -> _state.update { it.copy(settings = n) } }
-        }
-    }
 
     /** The cards of the round asked last ([repeat] asks them again), and every card asked since the quiz opened ([another] leaves them out). */
     private var round: List<SavedPosition> = emptyList()
@@ -334,7 +310,7 @@ class QuizViewModel(
         val countRepeats = _state.value.settings.srsCountRepeats
         _state.update {
             QuizState(
-                loading = false, settings = it.settings, queue = list, total = list.size, finished = list.isEmpty(),
+                loading = false, startedAt = System.currentTimeMillis(), settings = it.settings, queue = list, total = list.size, finished = list.isEmpty(),
                 friend = friend, detached = detached, setQuiz = set != null, gameTitle = gameTitle, theirs = theirs, theirView = game?.theirView ?: TheirView.COLOUR,
                 timeLimitMs = spec.seconds * 1000L, unrecorded = !spec.record && !friend,
                 countRepeats = countRepeats, due = spec.order == QuizOrder.DUE && !detached,
@@ -1255,6 +1231,11 @@ class QuizViewModel(
         if (at <= 0) it else it.copy(viewing = at - 1, candidate = null, view = ReviewView.ARROWS)
     }
 
+    /** A mark of this round's row: that answered card (view only). */
+    fun view(i: Int) = _state.update {
+        if (i !in it.history.indices) it else it.copy(viewing = i, candidate = null, view = ReviewView.ARROWS)
+    }
+
     /** The arrow forward: the next answered card, then the current one again. */
     fun forward() = _state.update {
         val at = it.viewing ?: return@update it
@@ -1371,6 +1352,33 @@ class QuizViewModel(
                     deleted = (it.deleted - 1).coerceAtLeast(0), lastRemoved = null,
                 )
             }
+        }
+    }
+
+    // Last, after every property: what it starts can run right here, before the constructor is done.
+    init {
+        viewModelScope.launch {
+            val s = app.settings.settings.first()
+            if (set != null) {
+                val cards = app.sets.cards(set.setId)
+                // A number of positions: that many at random, or in the set's order from where the last quiz stopped.
+                all = when {
+                    set.count <= 0 || set.count >= cards.size -> if (set.shuffle) cards.shuffled() else cards
+                    set.shuffle -> cards.shuffled().take(set.count)
+                    else -> (cards.drop(set.start) + cards.take(set.start)).take(set.count)
+                }
+                gameTitle = app.sets.set(set.setId)?.name
+            } else if (game != null) {
+                // The priority and the limit pick the decisions once; "Repeat" asks the same ones.
+                gameQuizDecisions(app, game.matchId)?.let { (m, ds) ->
+                    val (cards, their) = gameQuizCards(m, com.boldblot.backgammonplyground.core.GameQuiz.pick(ds, game.rules))
+                    all = cards; theirs = their; gameTitle = matchTitle(m)
+                }
+            } else all = spec.pick(quizPositions(app, spec.folders), s)
+            _state.update { it.copy(loading = false, settings = s) }
+            start()
+            // Settings opened from the quiz apply when it comes back (the round's cards stay as they are).
+            app.settings.settings.collect { n -> _state.update { it.copy(settings = n) } }
         }
     }
 }

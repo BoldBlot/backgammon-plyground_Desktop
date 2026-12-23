@@ -46,6 +46,10 @@ fun DropdownMenu(
     }
 }
 
+/** A line between two groups of a menu. */
+@Composable
+fun MenuDivider() = androidx.compose.material3.HorizontalDivider(Modifier.padding(vertical = 4.dp))
+
 /** A row of a menu, with its shortcut [keys] at the right if it has one. */
 @Composable
 fun DropdownMenuItem(

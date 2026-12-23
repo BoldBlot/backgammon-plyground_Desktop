@@ -93,4 +93,46 @@ class WorkTabsTest {
         assertEquals(TabKind.POSITIONS, homeOf(TabKind.POSITION))
         assertNull(homeOf(TabKind.QUIZ))
     }
+
+    @Test
+    fun theLastTabsComeBackWithTheirNamesAndTheOneInFront() {
+        tabs.show("library", TabKind.LIBRARY)
+        tabs.open(plainReview(1))
+        tabs["match-1"]!!.apply { place = "review/1?game=2&decision=5"; name = "Final, 2nd | try" }
+        tabs.open("deepdive/4")
+        tabs.open(plainReview(2))
+        tabs["match-2"]!!.title = "Bo · 7 pt"
+        tabs.select("match-1")
+        val kept = decodeTabs(encodeTabs(tabs.saved()))
+        assertEquals("a deep dive can't come back", 3, kept.size)
+
+        val again = WorkTabs()
+        again.reopen(kept)
+        assertEquals(setOf(PLAY_TAB, "library", "match-1", "match-2"), again.list.map { it.key }.toSet())
+        assertEquals("match-1", again.current)
+        assertEquals("Final, 2nd | try", again["match-1"]!!.label)
+        assertEquals("the view's own name is there before the view is", "Bo · 7 pt", again["match-2"]!!.label)
+        assertEquals("a line of 0.7.1's first test version", listOf(SavedTab("position", null, true)), decodeTabs("position||front"))
+        assertEquals(listOf("review/1?game=2&decision=5"), again["match-1"]!!.requests.toList())
+        // Once more: what is open stays as it is.
+        again.reopen(kept)
+        assertEquals(4, again.list.size)
+        assertEquals(emptyList<SavedTab>(), decodeTabs(""))
+        assertEquals(emptyList<SavedTab>(), decodeTabs("nonsense %%% a|b"))
+    }
+
+    @Test
+    fun tabNamesAreCutOnlyInAFullRowAndTheLongestFirst() {
+        assertEquals(listOf(60, 200, 340), tabWidths(listOf(60, 200, 340), 600))
+        assertEquals(listOf(60, 170, 170), tabWidths(listOf(60, 200, 340), 400))
+        assertEquals(listOf(60, 200, 240), tabWidths(listOf(60, 200, 340), 500))
+        assertEquals(listOf(50, 50), tabWidths(listOf(80, 300), 100))
+    }
+
+    @Test
+    fun aPositionsTabSaysItsRollAndScore() {
+        assertEquals("52 · 3–4 to 7", positionTitle("52", doubled = false, matchLength = 7, score = listOf(3, 4)))
+        assertEquals("Take or pass · money", positionTitle(null, doubled = true, matchLength = 0, score = listOf(0, 0)))
+        assertEquals("Cube · 0–0 to 5", positionTitle(null, doubled = false, matchLength = 5, score = listOf(0, 0)))
+    }
 }

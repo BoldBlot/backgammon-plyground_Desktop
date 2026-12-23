@@ -38,6 +38,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
+/** Tool buttons show their icons alone: a toolbar with little room. */
+val LocalIconsOnly = androidx.compose.runtime.staticCompositionLocalOf { false }
+
 /** Between chips in a row, and between the rows of chips that wrap. */
 val ChipGapH = 10.dp
 val ChipGapV = 8.dp
@@ -86,6 +89,7 @@ val LocalToolIcons = androidx.compose.runtime.compositionLocalOf { 18 }
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun ToolButton(icon: ImageVector, label: String, enabled: Boolean = true, selected: Boolean = false, iconOnly: Boolean = false, warn: Boolean = false, keys: String? = null, tint: androidx.compose.ui.graphics.Color? = null, onClick: () -> Unit) {
+    @Suppress("NAME_SHADOWING") val iconOnly = iconOnly || LocalIconsOnly.current
     val shape = RoundedCornerShape(6.dp)
     val icons = LocalToolIcons.current
     var m = Modifier.height((icons + 14).dp)

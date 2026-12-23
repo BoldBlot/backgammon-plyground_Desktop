@@ -98,6 +98,14 @@ enum class ErrorUnit(val label: String) { EQ("Eq (0.026)"), MEQ("mEq (26.0)") }
 /** Preferences → Display: where a game's Roll, Double, Undo and Done are. */
 enum class ButtonPlace(val label: String) { BOARD("On the board"), PANEL("In the side panel"), BOTH("Both") }
 
+/** Preferences → Display: the colours of inaccuracies, errors and blunders. */
+enum class SeverityPalette(val label: String, val note: String) {
+    PLYGROUND("PlyGround", "Yellow inaccuracies, orange errors, red blunders."),
+    XG("XG", "As in eXtreme Gammon: green errors, red blunders; inaccuracies are grey, as XG doesn't colour them."),
+    GNU("GNU", "As in GNU Backgammon: green inaccuracies (its \"doubtful\"), blue errors, red blunders."),
+    CUSTOM("Custom", "Pick each colour yourself."),
+}
+
 /** Preferences → Display: what marks a lucky roll in the lists. */
 enum class GoodLuck(val label: String) { HORSESHOE("Horseshoe"), SMILEY("Smiley 😊"), CLOVER("Clover 🍀"), TRIANGLE("Green ▲"), NONE("None") }
 /** Preferences → Display: what marks an unlucky roll in the lists. */
@@ -391,6 +399,15 @@ data class Settings(
     val averageBasis: com.boldblot.backgammonplyground.core.AverageBasis = com.boldblot.backgammonplyground.core.AverageBasis.ORIGINAL_AND_LAST,
     /** A small ± beside cube decisions that came from played-out games: tap for their standard error. */
     val showCubeSpread: Boolean = false,
+    /** Desktop: a bar of the winning chances with every play of an analysis, not only the numbers of the play clicked. */
+    val chancesBars: Boolean = false,
+    /** Desktop: every play of an analysis is open with both players' chances, not only the one clicked. */
+    val playsOpen: Boolean = false,
+    /** The colours of inaccuracies, errors and blunders; [severityCustom] ("RRGGBB" x3) are used with [SeverityPalette.CUSTOM]. */
+    val severityPalette: SeverityPalette = SeverityPalette.PLYGROUND,
+    val severityCustom: String = "",
+    /** A review's list of moves: a mistake colours its whole row. */
+    val severityRows: Boolean = false,
     /** Shared pictures with an analysis print win / gammon / backgammon chances under each play (build 84). */
     val shareChances: Boolean = true,
     val blunderSort: BlunderSort = BlunderSort.BIGGEST,
@@ -907,6 +924,11 @@ class SettingsStore(file: File) {
         val quizKeepForeign = booleanPreferencesKey("quiz_keep_foreign")
         val averageBasis = stringPreferencesKey("average_basis")
         val showCubeSpread = booleanPreferencesKey("show_cube_spread")
+        val chancesBars = booleanPreferencesKey("chances_bars")
+        val playsOpen = booleanPreferencesKey("plays_open")
+        val severityPalette = stringPreferencesKey("severity_palette")
+        val severityCustom = stringPreferencesKey("severity_custom")
+        val severityRows = booleanPreferencesKey("severity_rows")
         val shareChances = booleanPreferencesKey("share_chances")
         val errorRate = floatPreferencesKey("mistake_errors")
         val blunderRate = floatPreferencesKey("mistake_blunders")
@@ -1138,6 +1160,11 @@ class SettingsStore(file: File) {
             quizKeepForeign = p[Keys.quizKeepForeign] ?: d.quizKeepForeign,
             averageBasis = p.enum(Keys.averageBasis, d.averageBasis),
             showCubeSpread = p[Keys.showCubeSpread] ?: d.showCubeSpread,
+            chancesBars = p[Keys.chancesBars] ?: d.chancesBars,
+            playsOpen = p[Keys.playsOpen] ?: d.playsOpen,
+            severityPalette = p.enum(Keys.severityPalette, d.severityPalette),
+            severityCustom = p[Keys.severityCustom] ?: d.severityCustom,
+            severityRows = p[Keys.severityRows] ?: d.severityRows,
             shareChances = p[Keys.shareChances] ?: d.shareChances,
             welcomeSeen = p[Keys.welcomeSeen] ?: d.welcomeSeen,
             blunderSort = p.enum(Keys.blunderSort, d.blunderSort),
@@ -1391,6 +1418,11 @@ class SettingsStore(file: File) {
             p[Keys.quizKeepForeign] = s.quizKeepForeign
             p[Keys.averageBasis] = s.averageBasis.name
             p[Keys.showCubeSpread] = s.showCubeSpread
+            p[Keys.chancesBars] = s.chancesBars
+            p[Keys.playsOpen] = s.playsOpen
+            p[Keys.severityPalette] = s.severityPalette.name
+            p[Keys.severityCustom] = s.severityCustom
+            p[Keys.severityRows] = s.severityRows
             p[Keys.shareChances] = s.shareChances
             p[Keys.blunderSort] = s.blunderSort.name
             p[Keys.positionsSort] = s.positionsSort.name

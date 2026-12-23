@@ -14,7 +14,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.LinearProgressIndicator
+import com.boldblot.backgammonplyground.ui.controls.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -36,27 +36,40 @@ import com.boldblot.backgammonplyground.ui.shell.ShellState
 @Composable
 fun QueueContent(app: PlyGroundApp, shell: ShellState) {
     val q by app.queue.state.collectAsState()
+    val work by app.work.items.collectAsState()
+    val folder by com.boldblot.backgammonplyground.ui.positions.FolderAnalysis.progress.collectAsState()
+    val finished by app.work.finished.collectAsState()
+    val jobs = work.values.sortedBy { it.kind.ordinal }
+    val count = com.boldblot.backgammonplyground.ui.shell.analysisCount(work.values, q.done, q.total, folder?.let { it.done to it.total }, finished)
     Column(Modifier.fillMaxSize().padding(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 when {
-                    q.left > 0 -> "${q.done} of ${q.total} done"
+                    count != null -> "Analyzing: ${count.first} of ${count.second}"
+                    jobs.isNotEmpty() -> "Analyzing"
                     q.done > 0 -> "Done: ${q.done} analyzed"
-                    else -> "Nothing in the queue"
+                    else -> "Nothing is being analyzed"
                 },
                 Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
             )
-            TextButton(onClick = app.queue::stop, enabled = q.left > 0) { Text("Stop all") }
+            TextButton(
+                onClick = { app.queue.stop(); app.work.stopAll(); if (folder != null) com.boldblot.backgammonplyground.ui.positions.FolderAnalysis.stop() },
+                enabled = q.left > 0 || jobs.isNotEmpty() || folder != null,
+            ) { Text("Stop all") }
         }
-        if (q.left > 0) LinearProgressIndicator(progress = { q.done / q.total.toFloat() }, modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp))
+        if (count != null) LinearProgressIndicator(progress = { count.first / count.second.coerceAtLeast(1).toFloat() }, modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp))
         Text(
-            if (q.left > 0) "It goes on in the background while you play or review. Closing PlyGround empties the queue; what is done is kept."
-            else "In a review, right-click a decision and choose Add to the analysis queue.",
+            if (count != null) "It goes on in the background while you play or review. What is done is kept."
+            else "Imported matches and the game you play are analyzed here by themselves. To queue a decision, right-click it in a review.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
         fun open(d: QueuedDecision) = shell.open("review/${d.game.matchId}?game=${d.game.number}&decision=${d.index}")
         ScrollingLazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+            items(jobs, key = { it.key }) { w -> JobRow(app, w) }
+            folder?.let { f ->
+                item(key = "folder") { StopRow("Folder “${f.folder}”, analyzed again: ${f.done} of ${f.total}") { com.boldblot.backgammonplyground.ui.positions.FolderAnalysis.stop() } }
+            }
             q.running?.let { d -> item(key = "running") { QueueRow(d, running = true, onOpen = { open(d) }) } }
             items(q.waiting, key = { "${it.game}-${it.index}" }) { d ->
                 QueueRow(d, running = false, onOpen = { open(d) }) {
@@ -65,6 +78,23 @@ fun QueueContent(app: PlyGroundApp, shell: ShellState) {
                 }
             }
         }
+    }
+}
+
+/** A match or a set in the background analysis, by its name. */
+@Composable
+private fun JobRow(app: PlyGroundApp, w: com.boldblot.backgammonplyground.engine.WorkItem) {
+    val id = w.key.takeIf { it.startsWith("match-") }?.removePrefix("match-")?.toLongOrNull()
+    val name by androidx.compose.runtime.produceState<String?>(null, id) { value = id?.let { app.repository.match(it) }?.let { m -> com.boldblot.backgammonplyground.ui.shell.matchTitle(m) } }
+    val line = com.boldblot.backgammonplyground.ui.components.workLine(w)
+    StopRow(name?.let { n -> (if (w.label == "Your match") "Your match, $n" else n) + line.removePrefix(w.label) } ?: line, w.stop)
+}
+
+@Composable
+private fun StopRow(text: String, onStop: () -> Unit) {
+    Row(Modifier.fillMaxWidth().height(34.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(text, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+        TextButton(onClick = onStop) { Text("Stop") }
     }
 }
 
